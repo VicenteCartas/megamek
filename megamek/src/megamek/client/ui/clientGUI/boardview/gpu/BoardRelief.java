@@ -1993,18 +1993,29 @@ final class BoardRelief {
     }
 
     private float[] fittedBand(Corner corner, float height) {
-        return corner.bands.computeIfAbsent(Float.floatToIntBits(height), key -> computeBandOffset(corner, height));
+        int key = Float.floatToIntBits(height);
+        float[] band = corner.bands.get(key);
+        if (band == null) {
+            band = computeBandOffset(corner, height);
+            corner.bands.put(key, band);
+        }
+        return band;
+    }
+
+    /** Whether a rock wall runs through this corner. */
+    private static boolean cliff(Corner corner) {
+        for (Site upper : corner.around) {
+            for (Site lower : corner.around) {
+                if (upper.level() > lower.level() && wall(upper, lower)) { return true; }
+            }
+        }
+        return false;
     }
 
     /** Whether a rock wall ends at this corner, between two natural banks. */
     private static boolean wallEnd(Corner corner) {
-        if (corner.low == corner.mid || corner.mid == corner.high) { return false; }
-        boolean wall = false;
-        for (Site upper : corner.around) {
-            if (upper.road() || upper.family() == CONCRETE) { return false; }
-            for (Site lower : corner.around) { wall |= upper.level() > lower.level() && wall(upper, lower); }
-        }
-        return wall;
+        return corner.low != corner.mid && corner.mid != corner.high && cliff(corner)
+              && Arrays.stream(corner.around).noneMatch(site -> site.road() || site.family() == CONCRETE);
     }
 
     private float[] computeBandOffset(Corner corner, float z) {
@@ -2067,6 +2078,21 @@ final class BoardRelief {
         if (length > limit) {
             result[0] *= limit / length;
             result[1] *= limit / length;
+        }
+        // Under the middle ground's level a wall's end stands on the step that runs on beside it. Drawn back to the wall's
+        // own face between the two levels, it would undercut the slope that comes down there.
+        if (z > corner.low * level && z < corner.mid * level && cliff(corner)) {
+            Site middle = null, low = null;
+            for (Site site : corner.around) {
+                if (site.level() == corner.mid) { middle = site; } else if (site.level() == corner.low) { low = site; }
+            }
+            Vector3 normal = bandNormal(middle, low);
+            float[] foot = fittedBand(corner, corner.low * level), head = fittedBand(corner, corner.mid * level);
+            float t = (z / level - corner.low) / (corner.mid - corner.low);
+            float out = result[0] * normal.x + result[1] * normal.y;
+            float along = lerp(foot[0], head[0], t) * -normal.y + lerp(foot[1], head[1], t) * normal.x;
+            result[0] = normal.x * out - normal.y * along;
+            result[1] = normal.y * out + normal.x * along;
         }
         return result;
     }
@@ -6191,8 +6217,8 @@ final class BoardRelief {
      * beside it as their own does, or the two would meet in a crease with a dark wedge on one side.
      */
     private static Vector3 besideBank(Corner corner, Edge own, Vector3 p, float weight, Vector3 normal) {
-        // A corner on water shares its light with the bank already.
-        if (weight <= 0 || corner.pinned || Arrays.stream(corner.around).anyMatch(site -> site != null && site.liquid())) { return normal; }
+        // A stream's corner shares its light with the bank already.
+        if (weight <= 0 || corner.pinned || corner.stream != null) { return normal; }
         for (int i = 0; i < 3; i++) {
             Site a = corner.around[i], b = corner.around[(i + 1) % 3];
             if (a == null || b == null || a.level() == b.level()) { continue; }
@@ -7498,7 +7524,9 @@ final class BoardRelief {
                 n++;
             }
         }
-        return wallOcclusion(edge.room > 0, edge.drop, h, d, around / n - offset);
+        // The two walls at a corner each see only their own rock, so neither hollows the corner they share.
+        float own = Math.min(1, Math.min(i, columns - i) / 2f);
+        return wallOcclusion(edge.room > 0, edge.drop, h, d, (around / n - offset) * own);
     }
 
     /**

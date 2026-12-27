@@ -114,12 +114,12 @@ class BoardSurfaceTest {
                     if (tile.liquid().present() || around.stream().noneMatch(other -> other.liquid().present())) {
                         continue;
                     }
-                    // The tops, banks and beds drawn over the hex by it and its neighbours, and their steps' slopes.
+                    // The tops, banks, beds and rocks drawn over the hex by it and its neighbours, and their steps' slopes.
                     float cx = BoardGeometry.centerX(tile.coords()), cy = BoardGeometry.centerY(tile.coords());
                     List<BoardSurface.Face> tops = new ArrayList<>(), slopes = new ArrayList<>();
                     for (BoardScene.Tile other : around) {
                         BoardSurface surface = cache.get(scene, other);
-                        tops.addAll(over(surface.faces, cx, cy));
+                        tops.addAll(over(surface.solid(), cx, cy));
                         slopes.addAll(over(BoardTacticalGeometry.lying(surface.walls(scene, floor)), cx, cy));
                     }
                     for (float dx = -42; dx <= 42; dx += 6) {

@@ -208,6 +208,26 @@ class BoardCliffTest {
         });
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = { 0, 1, 2, 3, 4, 5 })
+    void aCliffEndingBesideASlopeDoesNotUndercutIt(int edge) {
+        // Three levels fall across this edge. The hex beyond its end lies one level down and two above the cliff's foot.
+        Coords foot = CENTER.translated(BoardGeometry.edgeDirection(edge));
+        Coords beside = CENTER.translated(BoardGeometry.edgeDirection(edge + 1));
+        BoardScenes.withTransitions(true, () -> {
+            BoardScene scene = BoardScenes.scene(c -> BoardScenes.tile(c, BoardScene.Surface.SNOW,
+                  c.equals(CENTER) ? 3 : c.equals(beside) ? 2 : 0, -1, 0));
+            var relief = new BoardSurface(scene, scene.tile(CENTER)).relief;
+            Vector3 outward = BoardGeometry.center(foot, 0).sub(BoardGeometry.center(CENTER, 0)).nor();
+            float reached = Float.NEGATIVE_INFINITY;
+            for (float level = 2; level >= 0; level -= .1f) {
+                float out = relief.wetCliffContact(edge, 1, level * BoardGeometry.level()).dot(outward);
+                assertTrue(out > reached - BoardRelief.metres(.5f), "The slope overhangs its foot at level " + level);
+                reached = Math.max(reached, out);
+            }
+        });
+    }
+
     @Test
     void editingOnlyExitsRebuildsTheCliffAndItsNeighborSupport() {
         BoardScenes.withTransitions(true, () -> {
