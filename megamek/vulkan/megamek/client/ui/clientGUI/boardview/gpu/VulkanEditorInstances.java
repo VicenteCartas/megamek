@@ -45,10 +45,11 @@ final class VulkanEditorInstances {
     private VulkanFlags flags;
 
     /** Packing can reorder top draws. Read their owners after that permutation, before the upload. */
-    void index(BoardScene scene, VulkanScene.Batch batch, List<String> names, VulkanTrees trees, VulkanFlags flags) {
+    void index(BoardScene scene, float[] data, List<String> names, VulkanTrees trees, VulkanFlags flags) {
         this.flags = flags;
-        var data = batch.instances();
         for (int at = 0; at < data.length; at += STRIDE) {
+            // In a full pose the matrix occupies the name, route and floor fields.
+            if (VulkanPlacement.fullPose(data[at + 12])) { continue; }
             int name = (int) data[at + 8];
             boolean route = data[at + 9] != 0;
             if (name == 0 && !route) { continue; }

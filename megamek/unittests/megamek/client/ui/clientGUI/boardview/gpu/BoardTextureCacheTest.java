@@ -14,12 +14,14 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.megamek.render.math.Color;
 
 class BoardTextureCacheTest {
     @TempDir static Path cache;
@@ -34,6 +36,32 @@ class BoardTextureCacheTest {
     static void restoreCache() {
         if (previous == null) { System.clearProperty(BoardTextureCache.DIRECTORY_PROPERTY); }
         else { System.setProperty(BoardTextureCache.DIRECTORY_PROPERTY, previous); }
+    }
+
+    @Test
+    void removingARoofKeepsBothSignLayersUntilThePictureChanges() throws IOException {
+        var image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        BoardMaterialFiles.write(cache, "sign.png", image);
+        var source = new RigidGlb.Data();
+        RigidGlb.pictureMaterial(source, "sign", cache.resolve("sign.png").toFile());
+        var sign = VulkanModel.Material.read(source, source.materials.getFirst());
+        var roof = VulkanModel.Material.read(source, RigidGlb.plainMaterial(source, "roof", Color.WHITE, .8f));
+        var progress = new TerrainLoadProgress();
+        var installed = new VulkanTextures(List.of(roof, sign), progress, () -> false);
+        var kept = new VulkanTextures(List.of(sign), progress, () -> false, Map.of(), installed.palette,
+              installed.layers(), List.of(), List.of());
+        assertTrue(kept.resident());
+        assertEquals(installed.layer(sign), kept.layer(sign));
+        assertEquals(installed.layer(sign.emission()), kept.layer(sign.emission()));
+
+        image.setRGB(0, 0, 0xFFFFFF);
+        BoardMaterialFiles.write(cache, "sign.png", image);
+        var changed = new VulkanTextures(List.of(sign), progress, () -> false, Map.of(), kept.palette,
+              kept.layers(), List.of(), List.of());
+        assertFalse(changed.resident());
+        assertEquals(0, changed.layer(sign));
+        assertEquals(1, changed.layer(sign.emission()));
+        assertEquals(255, changed.albedo().get(0) & 255);
     }
 
     @Test

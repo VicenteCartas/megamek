@@ -50,8 +50,10 @@ final class VulkanDecalCheck {
 
     private VulkanScene.Revision next() {
         var board = Board.createEmptyBoard(6, 6);
-        // Pavement keeps loose stones out of the reference and painted captures.
+        // The cross extends south onto the next hex. Pave both so opaque paint cannot clear a
+        // loose stone between depth captures. Keep the north arm on grass for the coverage check.
         board.setHex(MARK, new Hex(0, "pavement:1", ""));
+        board.setHex(MARK.translated(3), new Hex(0, "pavement:1", ""));
         var bridge = new Hex(0, "bridge:1:09;bridge_cf:40;bridge_elev:2;bridge_road:1:09", "");
         var pool = new Hex(0, "water:2", "");
         var building = new Hex(0, "pavement:1;building:2;bldg_elev:3;bldg_cf:90", "");

@@ -45,8 +45,25 @@ final class VulkanTextures {
           GpuMaterialMaps.class, GodotMaterial.class, VehicleCutout.class, ColorMipmaps.class, MaterialPixels.class);
 
     /** Only the install owner publishes this description. It holds no model, full mip chain or device handle. */
-    record Palette(String[] keys, BitSet channels, float[] coordinates, int metals,
+    record Palette(String[] keys, BitSet channels, float[] coordinates, float[] relief, int metals,
           List<BoardTextureCache.Source> sources, Map<Integer, ByteBuffer> beds, float[][] treeAddresses) {
+        /** A collapse can retire the last user of a finish. Leave holes in the installed array
+         * when the surviving layers are still in order and the separate tree atlas is unchanged. */
+        private int[] survivingLayers(String[] incoming, BitSet required, int layers) {
+            if (layers >= coordinates.length
+                  || !Arrays.equals(keys, coordinates.length, keys.length, incoming, layers, incoming.length)) {
+                return null;
+            }
+            int[] slots = new int[layers];
+            int next = 0;
+            for (int i = 0; i < coordinates.length && next < layers; i++) {
+                if (!keys[i].equals(incoming[next])) { continue; }
+                if (channels.get(i) != required.get(next)) { return null; }
+                slots[next++] = i;
+            }
+            return next == layers ? slots : null;
+        }
+
         /** The old materials and impostors retain their order. Only the new square layers need CPU pixels. */
         private int insertion(String[] incoming, BitSet required, int layers) {
             int added = layers - coordinates.length;
@@ -329,7 +346,7 @@ final class VulkanTextures {
             metal = null;
             return;
         }
-        standard = new Planes(SIZE, SIZE, unique.size());
+        int squareLayers = unique.size();
         trees = atlases.isEmpty() ? null
               : new Planes(VulkanTreeProjection.WIDTH, VulkanTreeProjection.HEIGHT, atlases.size());
         VulkanModel[][] shapes = new VulkanModel[atlases.size()][];
@@ -339,37 +356,44 @@ final class VulkanTextures {
                 shapes[layer(card.ranges().getFirst().material())] = levels;
             }
         }
-        relief = reliefParameters(unique);
         unique.addAll(atlases);
         // Limit simultaneous decodes of full-size source maps. Workers write disjoint absolute layer slices.
         int workers = Math.min(unique.size(), Math.min(4, TerrainSettings.DEFAULT_WORKERS));
         progress.begin("textures", unique.size());
         var keys = new String[unique.size()];
         int first = -1;
-        if (previous != null && (previous.keys.length == keys.length || capacity >= layers())
+        if (previous != null && (previous.keys.length == keys.length || capacity >= squareLayers)
               && walls.stream().allMatch(wall -> previous.beds.containsKey(layer(wall)))) {
             for (int i = 0; i < keys.length; i++) {
-                keys[i] = cacheKey(unique.get(i), i < layers() ? null : shapes[i - layers()]);
+                keys[i] = cacheKey(unique.get(i), i < squareLayers ? null : shapes[i - squareLayers]);
             }
-            if (!cancelled.getAsBoolean() && previous.channels.equals(channels) && Arrays.equals(previous.keys, keys)
+            int[] surviving = capacity >= previous.coordinates.length && walls.isEmpty()
+                  ? previous.survivingLayers(keys, channels, squareLayers) : null;
+            boolean same = previous.channels.equals(channels) && Arrays.equals(previous.keys, keys);
+            if (!cancelled.getAsBoolean() && (same || surviving != null)
                   && previous.unchanged(workers, cancelled)) {
+                if (surviving != null) { slots.replaceAll((maps, slot) -> surviving[slot]); }
                 inherited = palette = previous;
                 treeAddresses = previous.treeAddresses;
                 insertion = -1;
                 beds = previous.beds;
                 coordinates = previous.coordinates;
+                relief = previous.relief;
+                standard = new Planes(SIZE, SIZE, coordinates.length);
                 metalLayers = previous.metals;
                 metal = null;
                 hits.set(keys.length);
                 return;
             }
             // The editor needs wall pixels and can share its images with a concurrent print.
-            if (capacity >= layers() && walls.isEmpty() && !Arrays.asList(keys).contains(null)) {
-                first = previous.insertion(keys, channels, layers());
+            if (capacity >= squareLayers && walls.isEmpty() && !Arrays.asList(keys).contains(null)) {
+                first = previous.insertion(keys, channels, squareLayers);
                 if (first >= 0 && !previous.unchanged(workers, cancelled)) { first = -1; }
             }
         }
         if (cancelled.getAsBoolean()) { throw new CancellationException(); }
+        standard = new Planes(SIZE, SIZE, squareLayers);
+        relief = reliefParameters(unique.subList(0, squareLayers));
         coordinates = new float[layers()];
         byte[][] metals = new byte[layers()][];
         var sources = ConcurrentHashMap.<BoardTextureCache.Source>newKeySet();
@@ -471,7 +495,7 @@ final class VulkanTextures {
         metalLayers = first < 0 ? count : previous.metals;
         beds = sectionBeds(walls);
         palette = Arrays.asList(keys).contains(null) ? null
-              : new Palette(keys, channels, coordinates, metalLayers, List.copyOf(sources), beds, treeAddresses);
+              : new Palette(keys, channels, coordinates, relief, metalLayers, List.copyOf(sources), beds, treeAddresses);
         metal = count == 0 ? null : ByteBuffer.allocateDirect(offset(LEVELS, count, 1));
         if (metal != null) {
             for (int level = 0; level < LEVELS; level++) {

@@ -262,20 +262,23 @@ final class VulkanEditorCheck {
         var state = new GpuBoardState();
         var scene = GpuEditorTerrainPreviews.scene(board);
         var revision = new VulkanScene.Load(scene, camera, BoardAtmosphere.DEFAULTS, state, false).build(cache);
-        // Simulate an installed array with room for the six debris finishes. Intact buildings still
-        // use the first facade after we remove its earliest occurrence.
+        // The first collapse can append six debris finishes. Keep their slots even when the last
+        // building using a particular roof or facade disappears.
         int layers = revision.textures().layers();
-        for (int y = 0; y < 2; y++) {
+        var concrete = VulkanScene.boardMaterial(BuildingRubble.CONCRETE);
+        for (int y = 0; y < board.getHeight(); y++) {
             board.collapseBuilding(new Coords(0, y));
             var changed = GpuEditorTerrainPreviews.scene(board);
             var load = new VulkanScene.Load(changed, camera, BoardAtmosphere.DEFAULTS, state, false);
+            var installed = revision.textures();
             load.palette = new VulkanScene.Palettes(revision, layers + 6);
             revision = load.build(cache);
             if (y == 0 && revision.textures().insertion != layers) {
                 throw new AssertionError("The first collapse shifted existing material layers");
             }
-            if (y == 1 && !revision.textures().resident()) {
-                throw new AssertionError("The second collapse restaged unchanged textures");
+            if (y > 0 && (!revision.textures().resident() || revision.textures().palette != installed.palette
+                  || revision.textures().coordinate(concrete) != installed.coordinate(concrete))) {
+                throw new AssertionError("Collapse " + (y + 1) + " restaged or renumbered installed textures");
             }
         }
     }

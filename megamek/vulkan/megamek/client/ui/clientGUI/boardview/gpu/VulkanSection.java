@@ -53,7 +53,8 @@ final class VulkanSection implements GpuHexSection.SideView, AutoCloseable {
                 for (int i = start + count - 1; i >= start; i--) {
                     int record = i * INSTANCE_FLOATS;
                     int hex = (int) batch.instances()[record + 13];
-                    int object = (int) batch.instances()[record + 8];
+                    int object = VulkanPlacement.fullPose(batch.instances()[record + 12]) ? 0
+                          : (int) batch.instances()[record + 8];
                     int head = data.size;
                     data.add(first[hex], draw, i, object);
                     data.add(batch.commands()[offset + 2], batch.commands()[offset], batch.commands()[offset + 3]);

@@ -2616,7 +2616,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         var batch = new Batch(points, order, instances.shrink(), jobs, parts, bounds.shrink(), commands, wire, geometry);
         if (editor != null) {
             var section = new VulkanSection.Index(scene, batch, trees, firstTranslucent, editor.identifiers);
-            picking.objects().instances.index(scene, batch, editor.identifiers, trees, flags);
+            picking.objects().instances.index(scene, batch.instances(), editor.identifiers, trees, flags);
             walls.forEach((family, wall) -> section.layer(family, textures.bed(wall.material()), wall.scale()));
             picking.objects().section = section;
         }
