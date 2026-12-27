@@ -181,8 +181,8 @@ class GpuWaterWavesTest {
         var cliff = BoardScenes.tile(at, BoardScene.Surface.ROCK, -2, -1, 0);
         var lake = BoardScenes.scene(p -> p.equals(at) ? cliff : BoardScenes.tile(p, BoardScene.Surface.SAND, -5, 3, 0));
         var raised = BoardScenes.newTile(at, -2, -1, false, 0, BoardScene.Surface.ROCK, List.of(tower), List.of());
-        var slope = GpuWaterExposure.prepare(lake, new BitSet());
-        var built = GpuWaterExposure.prepare(BoardScenes.replace(lake, raised), new BitSet());
+        var slope = GpuWaterExposure.prepare(lake, new BitSet(), new BitSet());
+        var built = GpuWaterExposure.prepare(BoardScenes.replace(lake, raised), new BitSet(), new BitSet());
         int i = 4 * ((2 * at.getY() + 1) * slope.width() + at.getX() + 1);
         assertEquals(62, Byte.toUnsignedInt(slope.offshore()[i + 1]));
         assertEquals(68, Byte.toUnsignedInt(built.offshore()[i + 1]));
@@ -201,7 +201,7 @@ class GpuWaterWavesTest {
         var sea = new BitSet();
         scene.tiles().stream().filter(tile -> tile.coords().getX() > 1 && tile.coords().getX() < 5)
               .forEach(tile -> sea.set(scene.index(tile.coords())));
-        var map = GpuWaterExposure.prepare(scene, sea);
+        var map = GpuWaterExposure.prepare(scene, sea, sea);
         int row = scene.height() * map.width();
         int[] share = java.util.stream.IntStream.range(0, 8)
               .map(x -> Byte.toUnsignedInt(map.offshore()[(row + x + 1) * 4 + 3])).toArray();
@@ -210,6 +210,8 @@ class GpuWaterWavesTest {
         assertEquals(255, share[3]);
         assertTrue(share[4] > share[5] && share[5] > 0 && share[4] < 255);
         assertEquals(0, share[6]);
+        var lake = GpuWaterExposure.prepare(scene, new BitSet(), sea);
+        assertEquals(128, Byte.toUnsignedInt(lake.offshore()[(row + 3) * 4 + 3]), "A still lake lies halfway");
     }
 
     @Test

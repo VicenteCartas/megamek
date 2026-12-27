@@ -14,7 +14,7 @@ layout(input_attachment_index=0, set=1, binding=0) uniform subpassInput sceneDep
 // SPRAY_LIGHTING
 
 void main() {
-    waterCoast = 0.0;
+    waterStill = waterCoast = 0.0;
     vec4 mixture = waterPalette(palette);
     vec3 dx = dFdx(world / u_boardScale.x), dy = dFdy(world / u_boardScale.x);
     float pixels = inversesqrt(max(1e-10, max(dot(dx, dx), dot(dy, dy))));

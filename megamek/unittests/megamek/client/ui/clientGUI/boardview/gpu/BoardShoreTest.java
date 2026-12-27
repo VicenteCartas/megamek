@@ -55,7 +55,7 @@ class BoardShoreTest {
         var mouth = center.translated(0, 3);
         var scene = BoardScenes.scene(c -> BoardScenes.tile(c, BoardScene.Surface.GRASS, 0,
               c.distance(center) <= 2 || c.equals(mouth) ? 1 : -1, 0));
-        var sea = TerrainShore.sea(scene, Map.of(mouth, new BoardFlow.Current(.1f, 0)));
+        var sea = TerrainShore.sea(scene, TerrainShore.stillWaters(scene, Map.of(mouth, new BoardFlow.Current(.1f, 0))));
         assertTrue(TerrainShore.openWaters(scene).get(scene.index(mouth)));
         assertFalse(sea.get(scene.index(mouth)), "A river's mouth is still the river");
         assertEquals(19, sea.cardinality());

@@ -46,6 +46,32 @@ class BoardFlowTest {
     }
 
     @Test
+    void aCornerTheMapCutsOffTheSeaHoldsStillWithIt() {
+        Map<Coords, Integer> water = new HashMap<>();
+        var corner = List.of(new Coords(0, 0), new Coords(1, 0), new Coords(0, 1));
+        var creek = List.of(new Coords(0, 8), new Coords(1, 8), new Coords(2, 8));
+        corner.forEach(coords -> water.put(coords, 0));
+        creek.forEach(coords -> water.put(coords, 0));
+        var inland = BoardFlow.calculate(scene(14, 12, water, Map.of(), Set.of()));
+        assertTrue(inland.keySet().containsAll(corner), "Nothing says that this map has a sea");
+
+        for (int x = 7; x < 14; x++) {
+            for (int y = 0; y < 12; y++) { water.put(new Coords(x, y), 0); }
+        }
+        var scene = scene(14, 12, water, Map.of(), Set.of());
+        var coast = BoardFlow.calculate(scene);
+        var sea = TerrainShore.sea(scene, TerrainShore.stillWaters(scene, coast));
+        for (Coords coords : corner) {
+            assertFalse(coast.containsKey(coords));
+            assertTrue(sea.get(scene.index(coords)));
+        }
+        for (Coords coords : creek) {
+            assertTrue(coast.containsKey(coords), "A creek reaches further inland than it is wide");
+            assertFalse(sea.get(scene.index(coords)));
+        }
+    }
+
+    @Test
     void aDryEditTwoHexesFromTheMouthInvalidatesTheWholeRiversCurrent() {
         Map<Coords, Integer> water = new HashMap<>();
         for (int y = 0; y < 12; y++) { water.put(new Coords(2, y), 0); }

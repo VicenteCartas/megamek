@@ -209,7 +209,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
               Float.intBitsToFloat(start), 0);
     }
 
-    VulkanMaterials.Water pack(Sink sink, boolean wetland, BoardScene scene, BitSet sea) {
+    VulkanMaterials.Water pack(Sink sink, boolean wetland, BoardScene scene, BitSet sea, BitSet still) {
         if (!hasSurface()) {
             layout = null;
             return wetland ? water(null, null) : null;
@@ -227,7 +227,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
             layout = new Layout(atlas.width(), atlas.height(), atlas.spacing(), atlas.firstX(), atlas.firstY(), digest);
         }
         emit(sink, layout);
-        var wind = GpuWaterExposure.prepare(scene, sea);
+        var wind = GpuWaterExposure.prepare(scene, sea, still);
         var pixels = ByteBuffer.allocate(wind.fetch().length + wind.offshore().length);
         pixels.put(wind.fetch()).put(wind.offshore()).flip();
         var exposure = new VulkanMaterials.Exposure(wind.width(), wind.height(), pixels, wind.mapping());

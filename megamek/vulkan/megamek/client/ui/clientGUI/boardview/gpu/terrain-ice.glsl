@@ -196,7 +196,7 @@ vec3 iceFinish(vec3 underlying, vec3 worldDx, vec3 worldDy, vec3 border, bool me
             vec3 light = u_illumination[1].rgb + sun * max(L.z, 0.0);
             if (localLights()) light += lavaIrradiance(v_cloudPosition, vec3(0.0, 0.0, 1.0));
             fragColor.a = 1.0;
-            return waterScatter(palette) * light * waterTransmission(palette, levels);
+            return waterScatter(palette, levels) * light * waterTransmission(palette, levels);
         }
         // A vertical section exposes blue ice and trapped air. Project along the face and down through
         // the slab so that the top's snow pattern cannot stretch into stripes on a deep frozen river.

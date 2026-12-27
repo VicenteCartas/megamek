@@ -22,16 +22,18 @@ const float WATER_PATH = 1.7;
 // The surface never hides more than this share of what lies below it, so units stay readable in deep water. Beds
 // take the rest of their column's absorption themselves, which keeps the look of the water physical.
 const float WATER_MAX_OPACITY = 0.5;
-// Still, coastal water hides more: a bed is tinted as under running water whatever lies over it (its hex cannot follow
-// the surface's gradual change of kind), so the coast's veil is the surface's own, up to this share.
+// Still, coastal water hides more, up to this share.
 const float WATER_COAST_OPACITY = 0.75;
 
-// Clear water comes in three kinds that grade into one another, at 6 m a level. A river or a pond (waterCoast 0) is
-// green: dissolved plant matter takes the blue faster than the green, and its stones fade out within 6 m. A sea or a
-// large lake along its coast (waterCoast 1) is clear, turquoise over its sand and teal below. Far from land
-// (waterOpen 1) it is the open sea, blue. Whoever shades water sets both before these functions (waterSea,
-// waterOffshore).
-float waterCoast = 1.0, waterOpen = 0.0;
+// Clear water comes in four kinds that grade into one another, at 6 m a level. A river (waterStill 0) carries silt and
+// dissolved plant matter: a dull green that hides its stones within 6 m. A still lake or pond (waterStill 1) is a
+// clearer, cooler green. A sea or a large lake along its coast (waterCoast 1) is turquoise over its sand and teal
+// below. Far from land (waterOpen 1) it is the open sea, the clearest and blue. Whoever shades water sets all three
+// before these functions (waterClearness, waterOffshore).
+float waterStill = 1.0, waterCoast = 1.0, waterOpen = 0.0;
+vec3 waterKind(vec3 river, vec3 lake, vec3 coast, vec3 open) {
+    return mix(mix(mix(river, lake, waterStill), coast, waterCoast), open, waterOpen);
+}
 
 // The board file's tint is a dye in clear water. The purer its colour, the more it replaces the water's own green and
 // blue; a grey one only lightens or darkens them.
@@ -66,9 +68,9 @@ vec3 waterDyed(vec3 clear) {
 }
 
 vec3 waterAbsorption(vec4 weights) {
-    vec3 clear = mix(vec3(1.9, .72, .95), vec3(2.6, .42, .34), waterCoast);
+    vec3 clear = waterKind(vec3(1.7, .60, .85), vec3(2.0, .50, .66), vec3(2.6, .38, .34), vec3(2.3, .32, .20));
     // A dye lets its own colour pass and takes the others.
-    clear = max(mix(clear, vec3(dot(clear, vec3(1.0 / 3.0))), waterDye()) - log(max(u_waterTint, .02)), vec3(.4));
+    clear = max(mix(clear, vec3(dot(clear, vec3(1.0 / 3.0))), waterDye()) - log(max(u_waterTint, .02)), vec3(.2));
     return weights.x * clear + weights.y * vec3(.75, 1.25, 2.4)
           + weights.z * vec3(.7, 1.4, 2.2) + weights.w * vec3(1.8, .82, 2.8);
 }
@@ -76,18 +78,22 @@ vec3 waterAbsorption(float palette) { return waterAbsorption(waterPalette(palett
 
 // Linear colour of light scattered back out of a deep column lit by white light. Decode the authored palette
 // before mixing its constituents; optical transmission and scattered light then share the scene's linear space.
-vec3 waterScatter(vec4 weights) {
-    vec3 clear = mix(mix(toLinear(vec3(.080, .212, .150)), toLinear(vec3(.016, .300, .410)), waterCoast),
-          toLinear(vec3(.010, .170, .360)), waterOpen);
+// The bed's light, scattered once more on its way up, brightens a shallower column. It outlives what a real river lets
+// through, so that a player can tell 6 m from 24 m.
+vec3 waterScatter(vec4 weights, float levels) {
+    vec3 clear = waterKind(toLinear(vec3(.045, .135, .09)), toLinear(vec3(.03, .13, .115)),
+          toLinear(vec3(.01, .14, .22)), toLinear(vec3(.008, .09, .32)));
+    vec3 lit = waterKind(toLinear(vec3(.24, .385, .285)), toLinear(vec3(.19, .44, .40)),
+          toLinear(vec3(.11, .55, .605)), toLinear(vec3(.03, .54, .79)));
+    clear += 1.3 * exp(-.83 * levels) * smoothstep(.1, .8, levels) * lit;
     return weights.x * waterDyed(clear) + weights.y * toLinear(vec3(.50, .36, .20))
           + weights.z * toLinear(vec3(.40, .16, .065)) + weights.w * toLinear(vec3(.17, .30, .055));
 }
-vec3 waterScatter(float palette) { return waterScatter(waterPalette(palette)); }
 
 // Shallow water over a pale bed glows with the bed's light scattered back through it.
 vec3 waterShallows(vec4 weights) {
-    vec3 clear = mix(mix(toLinear(vec3(.20, .57, .54)), toLinear(vec3(.18, .58, .58)), waterCoast),
-          toLinear(vec3(.08, .62, .66)), waterOpen);
+    vec3 inland = toLinear(vec3(.20, .57, .54));
+    vec3 clear = waterKind(inland, inland, toLinear(vec3(.18, .58, .58)), toLinear(vec3(.08, .62, .66)));
     return weights.x * waterDyed(clear) + weights.y * toLinear(vec3(.66, .44, .20))
           + weights.z * toLinear(vec3(.64, .30, .12)) + weights.w * toLinear(vec3(.32, .50, .12));
 }
@@ -115,10 +121,12 @@ vec3 waterTransmission(vec4 palette, float levels) {
 }
 vec3 waterTransmission(float palette, float levels) { return waterTransmission(waterPalette(palette), levels); }
 
+float waterVeil() { return mix(WATER_MAX_OPACITY, WATER_COAST_OPACITY, waterCoast); }
+
 // What a submerged surface keeps of its own color: the hue its column passes, less the brightness the surface above
-// removes, which is all of it up to WATER_MAX_OPACITY.
+// removes, which is all of it up to waterVeil.
 vec3 waterBedTint(vec4 palette, float levels) {
     vec3 kept = waterTransmission(palette, levels);
-    return kept / max(max(max(kept.r, kept.g), kept.b), 1.0 - WATER_MAX_OPACITY);
+    return kept / max(max(max(kept.r, kept.g), kept.b), 1.0 - waterVeil());
 }
 vec3 waterBedTint(float palette, float levels) { return waterBedTint(waterPalette(palette), levels); }

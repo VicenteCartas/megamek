@@ -55,6 +55,8 @@ final class BoardFlow {
             lakes.add(entry.getKey());
             level.forEach(other -> lakes.add(other.coords()));
         }
+        TerrainShore.cutCorners(scene, TerrainShore.openBodies(scene)).stream()
+              .forEach(index -> lakes.add(scene.tiles().get(index).coords()));
         Map<Coords, Coords> downstream = new HashMap<>();
         Map<Coords, Vector2> balanced = new HashMap<>();
         Set<Coords> visited = new HashSet<>();
@@ -314,7 +316,7 @@ final class BoardFlow {
     }
 
     /** The plateau's mouths: its hexes at the board's edge, side by side. */
-    private static List<List<BoardScene.Tile>> mouths(List<BoardScene.Tile> boundary) {
+    static List<List<BoardScene.Tile>> mouths(List<BoardScene.Tile> boundary) {
         List<List<BoardScene.Tile>> mouths = new ArrayList<>();
         Set<Coords> grouped = new HashSet<>();
         for (BoardScene.Tile start : boundary) {
@@ -427,7 +429,7 @@ final class BoardFlow {
         return 1;
     }
 
-    private static boolean edge(BoardScene scene, Coords coords) {
+    static boolean edge(BoardScene scene, Coords coords) {
         return coords.getX() == 0 || coords.getX() == scene.width() - 1 || coords.getY() == 0
               || coords.getY() == scene.height() - 1;
     }

@@ -11,8 +11,8 @@ import megamek.common.board.Coords;
  * Four linear sweeps, rebuilt when water coverage, elevations or the skyline change. The board continues beyond its edge as
  * copies of its edge hexes, as the shore field already assumes: a lake or sea that reaches the edge has unlimited fetch
  * across it, never a bank, while a river leaving the board stays as narrow as it was. The lower half of the same
- * texture holds distance offshore (R), the nearby and distant skyline (GB) for wind shelter, and how much of the
- * water around is the sea's (A).
+ * texture holds distance offshore (R), the nearby and distant skyline (GB) for wind shelter, and the kind of the
+ * water around, from a river's to the sea's (A).
  */
 final class GpuWaterExposure {
     private GpuWaterExposure() { }
@@ -26,7 +26,7 @@ final class GpuWaterExposure {
     /** Two tightly packed RGBA8 halves, fetch first. Height and world-to-UV mapping span the whole texture. */
     record Prepared(int width, int height, byte[] fetch, byte[] offshore, float[] mapping) { }
 
-    private record Lattice(int width, int height, int[] levels, boolean[] land, byte[] skyline, boolean[] sea) {
+    private record Lattice(int width, int height, int[] levels, boolean[] land, byte[] skyline, byte[] clarity) {
         Prepared pixels() {
             float stepX = BoardGeometry.width() * .75f, stepY = BoardGeometry.height() * .5f;
             float dx = stepX / BoardRelief.metres(1), dy = stepY / BoardRelief.metres(1);
@@ -49,39 +49,40 @@ final class GpuWaterExposure {
                 }
                 coast[i * 4 + 1] = skyline[i];
                 coast[i * 4 + 2] = (byte) Math.max(top, peak - 1);
-                coast[i * 4 + 3] = seaShare(x, y);
+                coast[i * 4 + 3] = clearness(x, y);
             }
             return new Prepared(width, 2 * height, fetch(levels, width, height, dx, dy), coast, mapping);
         }
 
         /**
-         * The sea's share of the water within about a hex, so a river's mouth turns from its own colour to the sea's
-         * gradually. Land counts for neither: the water beside it keeps its full share up to the waterline.
+         * The kind of the water within about a hex: 0 a river, one half a still lake or pond, 1 the sea. A river's mouth
+         * turns from its own colour to the other's gradually. Land counts for none: the water beside it keeps its kind
+         * up to the waterline.
          */
-        private byte seaShare(int x, int y) {
-            int salt = 0, water = 0;
+        private byte clearness(int x, int y) {
+            int clear = 0, water = 0;
             for (int row = Math.max(0, y - 2); row <= Math.min(height - 1, y + 2); row++) {
                 for (int col = Math.max(0, x - 1); col <= Math.min(width - 1, x + 1); col++) {
                     int i = row * width + col;
-                    if (sea[i]) { salt++; }
+                    clear += clarity[i];
                     if (!land[i]) { water++; }
                 }
             }
-            return (byte) (water == 0 ? 0 : Math.round(255f * salt / water));
+            return (byte) (water == 0 ? 0 : Math.round(255f * clear / (2 * water)));
         }
     }
 
     /** Pure CPU preparation for renderers that upload the field with the board revision. */
-    static Prepared prepare(BoardScene scene, BitSet sea) {
-        return lattice(scene, sea).pixels();
+    static Prepared prepare(BoardScene scene, BitSet sea, BitSet still) {
+        return lattice(scene, sea, still).pixels();
     }
 
-    private static Lattice lattice(BoardScene scene, BitSet sea) {
+    private static Lattice lattice(BoardScene scene, BitSet sea, BitSet still) {
         int w = scene == null ? 1 : scene.width() + 2, h = scene == null ? 1 : scene.height() * 2 + 4;
         int[] next = new int[w * h];
         Arrays.fill(next, LAND);
         boolean[] dry = new boolean[w * h];
-        boolean[] salt = new boolean[w * h];
+        byte[] clarity = new byte[w * h];
         byte[] skyline = new byte[w * h];
         if (scene != null) {
             for (int y = 0; y < h; y++) {
@@ -102,7 +103,8 @@ final class GpuWaterExposure {
                         }
                     }
                     skyline[y * w + x] = (byte) Math.clamp(tile.elevation() + Math.round(roof) + 64, 0, 255);
-                    salt[y * w + x] = sea.get(scene.index(tile.coords()));
+                    int index = scene.index(tile.coords());
+                    clarity[y * w + x] = (byte) (sea.get(index) ? 2 : still.get(index) ? 1 : 0);
                     dry[y * w + x] = !tile.liquid().present() || tile.liquid().molten();
                     boolean open = tile.liquid().present() && !tile.liquid().molten() && !tile.frozen();
                     // The canonical rounded drop handles its own flow. Suppress wind swell smoothly before it.
@@ -115,7 +117,7 @@ final class GpuWaterExposure {
                 }
             }
         }
-        return new Lattice(w, h, next, dry, skyline, salt);
+        return new Lattice(w, h, next, dry, skyline, clarity);
     }
 
     /**

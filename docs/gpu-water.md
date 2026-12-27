@@ -469,7 +469,8 @@ Falls that touch count their crest coordinate on from one to the next
 corner. A pool takes its foam from every fall within two hexes. Foam persists
 between surges, travels outward and drifts past the boil in rafts and flecks. The
 spray also spreads the sunlight over the pool, so shadows are softer near a fall.
-The sheet fades into the boil as it enters the pool. Both renderers draw the pools first,
+The sheet fades into the boil as it enters the pool, and from straight above, where the whole fall is on edge, over
+much more of its height, so no hard ribbon lies on the foam. Both renderers draw the pools first,
 then the falling sheets and finally the spray.
 
 In Vulkan, the gradient of the landing distance steers ripples away from the
@@ -563,26 +564,42 @@ their relief. A clear sky is pale and bright low down and deep blue overhead (`w
 the next wave and through it the sky, never the land. Up close finer ripples cross the shortest simulated waves.
 With water effects off no wave moves, but the still ripples of the detail map keep pools from lying dead flat.
 
-Clear water comes in three kinds that grade into one another, at 6 m a level
-(`water-column.glsl`, the file-scope `waterCoast` and `waterOpen` that whoever shades
-water sets first):
+Clear water comes in four kinds that grade into one another, at 6 m a level
+(`waterKind` in `water-column.glsl`; whoever shades water sets the file-scope `waterStill`, `waterCoast` and
+`waterOpen` first). The colours are what a midday view from straight above shows at depths 1 to 4 (sRGB):
 
-| Kind | Where | Bed light kept at 1 / 2 levels (green) | Tone |
-|---|---|---|---|
-| Inland (`waterCoast` 0) | rivers, ponds and small lakes | 25 % / 7 % | green, over gravel |
-| Coastal (`waterCoast` 1) | a sea or a large lake along its coast | 46 % / 23 % | turquoise over sand, then teal |
-| Open sea (`waterOpen` 1) | the same water far from land | as coastal | blue |
+| Kind | Where | Bed light kept at 1 / 2 levels (green) | Depth 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|---|
+| River (`waterStill` 0) | running water | 36 % / 13 % | 69 95 79 | 60 82 70 | 57 75 67 | 57 71 66 |
+| Lake (`waterStill` 1) | ponds and small lakes | 43 % / 18 % | 47 92 83 | 39 80 72 | 35 69 64 | 34 63 59 |
+| Coast (`waterCoast` 1) | a sea or a large lake along its coast | 52 % / 27 % | 37 122 123 | 28 101 107 | 27 82 93 | 27 73 89 |
+| Open sea (`waterOpen` 1) | the same water far from land | 58 % / 34 % | 31 122 135 | 23 95 120 | 24 81 116 | 25 68 112 |
 
-`TerrainShore.sea` decides between the first two once per hex: the sea is open water (a body with a hex three or more
-steps from its shore) that holds still. The same set of hexes gets the beaches and the sandy floor, so the colour of
-the water and of its bed change together. Deciding by the current at each pixel instead would draw a rim of sea water
-along the slow edges of every river. `GpuWaterExposure` stores the sea's share of the water within about a hex in the
-alpha of its lower half (`waterSea`, `water-wave.glsl`), so a river's mouth blends into the sea, and land counts for
-neither. `waterOpen` rises smoothly from 0 within 60 m of land through 0.5 at 120 m to 1 at 180 m (`waterOffshore`):
-far earlier than in nature, so that open water reads on the map. That distance is the red of the same lower half, two
-chamfer sweeps over its lattice when water coverage changes; it follows the coastline, where the four directional
-fetches would draw a box. The absorption and the tones are set by eye. The existing depth field and opacity cap
-remain in use, the cut at the board edge uses the same kinds, and turning off water effects leaves them intact.
+The sea follows clear natural water: over pale sand it is turquoise at 6 m and turns to a deep blue by 24 m, because
+the bed's light still counts there. A real lowland river or a green pond is opaque below 1 to 3 m, so all its depths
+look alike. For play they do not here: `waterScatter` adds the bed's light scattered once more on its way up, which
+fades with depth (`exp(-.83 * levels)`) in every kind. Steps of depth differ by 9 or more (CIE Lab distance) at sea and
+by 3 to 11 inland; a river's depths 3 and 4 are the hardest to tell apart, since the sky it mirrors sets a floor.
+The large-scale variation of tone stays small (`waterBody`), or it would read as a change of depth.
+
+`TerrainShore` decides the kind once per hex. The sea (`sea`) is open water that holds still: a body with a hex three or
+more steps from its shore, and the corners of it that the map cuts off (`cutCorners`). Such a corner lies at the level
+of open water that makes up most of the water there, leaves the board by one mouth and reaches no further inland than
+that mouth is wide; `BoardFlow` gives it no current. A river is longer or crosses the board. The same set of hexes gets
+the beaches and the sandy floor, so the colour of the water and of its bed change together. Deciding by the current at
+each pixel instead would draw a rim of other water along the slow edges of every river. `GpuWaterExposure` averages the
+kind within about a hex into the alpha of its lower half (0 a river, one half a still lake, 1 the sea;
+`waterClearness`, `water-wave.glsl`), so a river's mouth blends into the sea, and land counts for none.
+`waterOpen` rises smoothly from 0 within 60 m of land through 0.5 at 120 m to 1 at 180 m (`waterOffshore`). In nature
+the sea does turn from green or turquoise to blue offshore, as silt, dissolved matter and plankton thin out, but over
+kilometres; here it happens early so that open water reads on the map. That distance is the red of the same lower half,
+two chamfer sweeps over its lattice when water coverage changes; it follows the coastline, where the four directional
+fetches would draw a box. The absorption and the tones are set by eye against published attenuation of clear oceanic
+and coastal water. The bed under a coast loses exactly what its column absorbs (`waterVeil`). The cut at the board edge
+shows the deep tone of the same kinds, and turning off water effects leaves them intact.
+
+Anything that stands on the bed dims with it: a Mek on the floor of a lake three levels deep is hardly visible, one in
+the sea shows as a pale shape.
 
 `GpuOcean` runs three 128×128 cascades over 250, 55 and 12.5 metre patches, side
 by side in one texture, so each transform stage is one draw for all of them: 16

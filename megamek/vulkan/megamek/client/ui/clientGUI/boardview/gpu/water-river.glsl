@@ -272,7 +272,7 @@ void waterBody(vec4 mixture, float depth, vec3 kept, vec3 scatter, vec3 facets, 
     float column = max(absorbed, .3 * (1.0 - .8 * mixture.x * waterDye()) * smoothstep(0.0, mix(.10, .06, inland), depth));
     // Deep water varies a little in tone over a few hexes, as depth and silt do, and troughs run darker than
     // the crests beside them.
-    float shade = mix(.70, 1.22, broad) * mix(.88, 1.12, crest);
+    float shade = mix(.80, 1.14, broad) * mix(.88, 1.12, crest);
     vec3 deep = scatter * shade;
     // Shallow water takes its colour from the bed seen through it. The column adds only its own deep colour, as
     // much as it absorbs of the bed, so depth darkens the water rather than painting it. Air carried under the
@@ -283,7 +283,7 @@ void waterBody(vec4 mixture, float depth, vec3 kept, vec3 scatter, vec3 facets, 
     // A gravel bed returns less light through that veil than a bright sandy shelf.
     vec3 fill = mix(1.6, 1.25 * shade, inland) * (column - absorbed) * shallows;
     body = (mix(deep, shallows, .35 * milk) * taken + fill) * facets;
-    float veil = mix(WATER_MAX_OPACITY, WATER_COAST_OPACITY, waterCoast);
+    float veil = waterVeil();
     bodyAlpha = min(column, veil);
     // Only a trace of fine suspended variation: broad bright/dark patches would look like giant river waves.
     float clarity = 1.0 + .08 * grain * running;

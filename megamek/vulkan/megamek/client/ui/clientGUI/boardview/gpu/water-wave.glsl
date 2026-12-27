@@ -44,9 +44,9 @@ float waterOffshore(vec2 world) {
     return smoothstep(60.0, 180.0, textureLod(u_waterExposure, uv, 0.0).r * WATER_OFFSHORE);
 }
 
-// Whether the water here is a sea's or a large lake's (1) or a river's or a pond's (0): TerrainShore.sea, blended over
-// about a hex where the two meet.
-float waterSea(vec2 world) {
+// How clear the water here is by its kind: 0 a river's, one half a still lake's or pond's, 1 a sea's or a large lake's
+// (TerrainShore), blended over about a hex where two meet.
+float waterClearness(vec2 world) {
     vec2 uv = world * u_waterExposureMap.xy + u_waterExposureMap.zw + vec2(0.0, .5);
     return textureLod(u_waterExposure, uv, 0.0).a;
 }

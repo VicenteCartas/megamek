@@ -1,8 +1,10 @@
 /* Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later */
 package megamek.client.ui.clientGUI.boardview.gpu;
 
-import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import megamek.common.board.Coords;
@@ -43,12 +45,19 @@ final class TerrainShore {
         return WaterField.speed(current) < .0499f;
     }
 
+    /** The hexes of open water, {@link #openBodies} and their {@link #cutCorners}. */
+    static BitSet openWaters(BoardScene scene) {
+        BitSet open = openBodies(scene);
+        open.or(cutCorners(scene, open));
+        return open;
+    }
+
     /**
-     * The hexes of open water: every connected body of clear water at one level that holds a hex three or more hex
+     * The hexes of every connected body of clear water at one level that holds a hex three or more hex
      * steps from the nearest hex that is not its water (land, another liquid, ice, another level). Beyond the board
      * the water runs on. A sea or a large lake is open water; a river arm, a pond and a small lake are not.
      */
-    static BitSet openWaters(BoardScene scene) {
+    static BitSet openBodies(BoardScene scene) {
         // Only the first two rings from land disqualify a seed. No distance field is needed offshore.
         BitSet coastal = new BitSet(scene.tiles().size());
         for (var tile : scene.tiles()) {
@@ -68,27 +77,51 @@ final class TerrainShore {
         }
         // One offshore seed opens its entire connected body, including any narrow inlets.
         BitSet open = new BitSet(scene.tiles().size());
-        ArrayDeque<BoardScene.Tile> queue = new ArrayDeque<>();
         for (var seed : scene.tiles()) {
-            if (!clearWater(seed)) { continue; }
             int start = scene.index(seed.coords());
-            if (coastal.get(start) || open.get(start)) { continue; }
-            open.set(start);
-            queue.add(seed);
-            while (!queue.isEmpty()) {
-                var tile = queue.remove();
-                for (int direction = 0; direction < 6; direction++) {
-                    var next = scene.neighbor(tile, direction);
-                    if (!clearWater(next) || next.elevation() != seed.elevation()) { continue; }
-                    int index = scene.index(next.coords());
-                    if (!open.get(index)) {
-                        open.set(index);
-                        queue.add(next);
-                    }
+            if (clearWater(seed) && !coastal.get(start) && !open.get(start)) { body(scene, seed, open); }
+        }
+        return open;
+    }
+
+    /** The connected clear water at the seed's level, which joins what has been seen. */
+    private static List<BoardScene.Tile> body(BoardScene scene, BoardScene.Tile seed, BitSet seen) {
+        List<BoardScene.Tile> body = new ArrayList<>(List.of(seed));
+        seen.set(scene.index(seed.coords()));
+        for (int i = 0; i < body.size(); i++) {
+            for (int direction = 0; direction < 6; direction++) {
+                var next = scene.neighbor(body.get(i), direction);
+                if (!clearWater(next) || next.elevation() != seed.elevation()) { continue; }
+                int index = scene.index(next.coords());
+                if (!seen.get(index)) {
+                    seen.set(index);
+                    body.add(next);
                 }
             }
         }
-        return open;
+        return body;
+    }
+
+    /**
+     * The corners of the open water that the map cuts off. Most of the clear water at their level is open, and they
+     * leave the board by one mouth and reach no further inland than it is wide: a river is longer or crosses the board.
+     */
+    static BitSet cutCorners(BoardScene scene, BitSet open) {
+        var levels = new HashMap<Integer, Integer>();   // open hexes less the others, by level
+        for (var tile : scene.tiles()) {
+            if (clearWater(tile)) { levels.merge(tile.elevation(), open.get(scene.index(tile.coords())) ? 1 : -1, Integer::sum); }
+        }
+        BitSet corners = new BitSet(scene.tiles().size()), seen = (BitSet) open.clone();
+        for (var tile : scene.tiles()) {
+            if (!clearWater(tile) || levels.get(tile.elevation()) < 0 || !BoardFlow.edge(scene, tile.coords())
+                  || seen.get(scene.index(tile.coords()))) { continue; }
+            var body = body(scene, tile, seen);
+            var rim = body.stream().filter(water -> BoardFlow.edge(scene, water.coords())).toList();
+            if (body.size() <= rim.size() * rim.size() && BoardFlow.mouths(rim).size() == 1) {
+                body.forEach(water -> corners.set(scene.index(water.coords())));
+            }
+        }
+        return corners;
     }
 
     /**
@@ -96,12 +129,19 @@ final class TerrainShore {
      * its water blue. Running water, a pond and a small lake keep the soil bank's earth and gravel under clear, greener
      * water.
      */
-    static BitSet sea(BoardScene scene, Map<Coords, BoardFlow.Current> currents) {
+    static BitSet sea(BoardScene scene, BitSet still) {
         BitSet sea = openWaters(scene);
-        for (var tile : scene.tiles()) {
-            if (!stillWater(tile, currents)) { sea.clear(scene.index(tile.coords())); }
-        }
+        sea.and(still);
         return sea;
+    }
+
+    /** The hexes of still water: seas, lakes and ponds, but no river. */
+    static BitSet stillWaters(BoardScene scene, Map<Coords, BoardFlow.Current> currents) {
+        BitSet still = new BitSet(scene.tiles().size());
+        for (var tile : scene.tiles()) {
+            if (stillWater(tile, currents)) { still.set(scene.index(tile.coords())); }
+        }
+        return still;
     }
 
     /** Only the first ring can contribute a sandy shore to this tile. */

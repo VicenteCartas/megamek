@@ -2411,7 +2411,8 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
             }
         }
         if (planting.mud()) { variants[tundraStart + 4] = terrainSurface("mud-ground"); }
-        var sea = TerrainShore.sea(scene, currents);
+        var still = TerrainShore.stillWaters(scene, currents);
+        var sea = TerrainShore.sea(scene, still);
         var beaches = planting.riverbed() ? beachEdges(scene, sea) : null;
         if (beaches != null) { variants[tundraStart + 5] = terrainSurface(TerrainShore.BEACH_MATERIAL); }
         // Keep the terrain and coat layers ahead of model materials in the texture array.
@@ -2564,7 +2565,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         var iceBoxes = waterRegions.values().toArray(BoundingBox[]::new);
         waterRegions.clear();
         int opaqueDraws = draws.size();
-        var liquid = water.pack(this, planting.wetland(), scene, sea);
+        var liquid = water.pack(this, planting.wetland(), scene, sea, still);
         endHex();
         var waterBoxes = waterRegions.values().toArray(BoundingBox[]::new);
         waterRegions = null;

@@ -175,6 +175,7 @@ void main() {
     FallingWater stream;
     bool loose = fall && tint.w < 0.0;
     float spill = 0.0;
+    float overhead = smoothstep(.72, .97, V.z);
     vec4 broad = textureLod(u_surfaceNoise, rainNoiseAt(p * .008 + .29), 0.0);
     if (fall) {
         // From above the curtain is on edge everywhere, so only the level part of the view can turn it away.
@@ -184,9 +185,11 @@ void main() {
         spill = stream.spill;
         // The last bit sinks into the boil, except for an eye so low that it would see the rock there.
         // The fall's height follows from its time and the part of it already fallen.
-        if (tint.r > .5) {
-            float left = 4.9 * texCoord.y * texCoord.y * (1.0 / tint.r - 1.0);
-            stream.cover *= mix(1.0, smoothstep(.0, .8, left), smoothstep(.12, .35, V.z));
+        if (tint.r > .2) {
+            float height = 4.9 * texCoord.y * texCoord.y / tint.r, left = height * (1.0 - tint.r);
+            // From straight above the whole fall is on edge: there most of it dissolves into the boil.
+            float boil = mix(.8, max(.8, .75 * height), overhead);
+            stream.cover *= mix(1.0, smoothstep(.0, boil, left), smoothstep(.12, .35, V.z));
         }
     }
     vec2 uv = (world.xy * surface.y - surface.zw) / vec2(textureSize(u_field, 0).xy);
@@ -289,8 +292,10 @@ void main() {
           agitation, broad, small, uv, fieldPerHex);
 
     if (cut && !gl_FrontFacing || loose && stream.cover < .1) discard;
-    waterCoast = (1.0 - spill) * waterSea(world.xy);
-    waterOpen = spill < 1.0 ? waterOffshore(world.xy) : 0.0;
+    float clearness = 2.0 * (1.0 - spill) * waterClearness(world.xy);
+    waterStill = min(clearness, 1.0);
+    waterCoast = max(clearness - 1.0, 0.0);
+    waterOpen = waterCoast > 0.0 ? waterCoast * waterOffshore(world.xy) : 0.0;
     vec3 sunlight = sunlightAt(world);
     vec3 sun = directLight(sunlight, dot(face, L));
     vec3 sky = u_illumination[1].rgb;
@@ -301,8 +306,9 @@ void main() {
         // A board-edge section shows the column below its surface, without surface glints.
         if (localLights()) light += lavaIrradiance(world, vec3(0.0, 0.0, 1.0));
         vec3 kept = waterTransmission(palette, tint.y);
-        float alpha = 1.0 - (1.0 - WATER_MAX_OPACITY) * max(max(kept.r, kept.g), kept.b);
-        vec3 scatter = waterScatter(palette) * light * kept;
+        float alpha = 1.0 - (1.0 - waterVeil()) * max(max(kept.r, kept.g), kept.b);
+        // The section shows the deep water's own colour, without the light a near bed adds.
+        vec3 scatter = waterScatter(palette, 9.0) * light * kept;
         // The opaque snapshot stores untinted rock. A ray through the cut can hit a bed much
         // deeper than the entry point, or leave the board entirely and return no bed light.
         float z = texelFetch(u_depth, ivec2(gl_FragCoord.xy), 0).r;
@@ -820,7 +826,7 @@ void main() {
             vec3 body;
             float opacity;
             vec3 kept = waterTransmission(palette, optical);
-            waterBody(palette, optical, kept, waterScatter(palette), light, broad.r, crest, river.milk,
+            waterBody(palette, optical, kept, waterScatter(palette, optical), light, broad.r, crest, river.milk,
                   small.b, running, body, opacity);
             // Suspended material pools in the shallows of chemical ponds. Follow
             // the continuous bed depth and move only the fine scum with the surface.
@@ -878,8 +884,10 @@ void main() {
             // A gap in the sheet sees the finished lower pool, which isn't in the
             // opaque refraction snapshot. Only send the stream's own light to the blend.
             // The tongue is deep where it bends over the lip and thins out as it speeds up.
-            vec3 kept = waterTransmission(palette, .1 + .5 * stream.volume + 1.1 * smoothstep(.1, .5, stream.volume) * (1.0 - smoothstep(.3, 1.1, texCoord.y)));
-            vec3 scatter = mix(waterScatter(palette), waterShallows(palette), .25);
+            float thick = .1 + .5 * stream.volume
+                  + 1.1 * smoothstep(.1, .5, stream.volume) * (1.0 - smoothstep(.3, 1.1, texCoord.y));
+            vec3 kept = waterTransmission(palette, thick);
+            vec3 scatter = mix(waterScatter(palette, thick), waterShallows(palette), .25);
             float clarity = dot(kept, vec3(.2126, .7152, .0722));
             through = spill * clarity * (1.0 - foam) * (1.0 - fresnel);
             // Bubbles and folds in the tongue change its tone. Its light has crossed the water, so a shadow on it is soft.
@@ -899,8 +907,9 @@ void main() {
                 // A hole must not hide the fold of the curtain behind it. The wet rock in it stands in the shade of the water.
                 float shade = .68 * smoothstep(.15, .6, tint.g) * smoothstep(.1, .6, texCoord.y) * (1.0 - tint.r);
                 float closed = 1.0 - (1.0 - coverage) * (1.0 - shade);
-                // The sheet hides the mist behind it. So its thin sides need more than a trace of water.
-                if (closed < .55 - .37 * shade && texCoord.y > .1) discard;
+                // The sheet hides the mist behind it. So its thin sides need more than a trace of water, but not where
+                // it fades from above.
+                if (closed < (.55 - .37 * shade) * (1.0 - overhead) && texCoord.y > .1) discard;
                 color *= coverage / max(closed, .01);
                 coverage = closed;
             }
