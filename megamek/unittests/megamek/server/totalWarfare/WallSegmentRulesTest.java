@@ -354,10 +354,10 @@ class WallSegmentRulesTest {
         assertFalse(WallRules.hasOverlappingSegment(wall, ORIGIN.translated(0), 0, 0));
     }
 
-    @Test void bridgeRemnantsRemainSupportedByEitherOriginalBankButAnIsolatedMiddleCollapses() {
+    @Test void bridgeRemnantsStandOnEitherOriginalBankUntilMoreThanHalfTheBridgeIsGone() {
         var manager = manager(IBuilding.BRIDGE, 1, 0, 0);
         var bridge = (BuildingEntity) manager.getGame().getEntity(1);
-        var cells = java.util.stream.IntStream.range(0, 5).mapToObj(q -> new CubeCoords(q, 0, -q)).toList();
+        var cells = java.util.stream.IntStream.rangeClosed(-3, 3).mapToObj(q -> new CubeCoords(q, 0, -q)).toList();
         bridge.configureConstruction(BuildingType.MEDIUM, IBuilding.BRIDGE, 1, 40, 0, cells);
         cells.forEach(cell -> bridge.getDesign().getBridgeDecks().put(cell, 3));
         bridge.updateBuildingEntityHexes(0, manager);
@@ -372,5 +372,8 @@ class WallSegmentRulesTest {
         assertTrue(bridge.isIn(positions.get(0)));
         assertTrue(bridge.isIn(positions.get(4)));
         assertFalse(manager.getGame().getBoard().getHex(positions.get(2)).containsTerrain(Terrains.BRIDGE));
+        manager.collapseBuilding(bridge, manager.getGame().getPositionMapMulti(), positions.get(4), new Vector<>());
+        assertTrue(positions.stream().noneMatch(bridge::isIn), "four of seven hexes gone (TW p. 62)");
+        assertTrue(bridge.isDoomed());
     }
 }

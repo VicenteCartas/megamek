@@ -169,7 +169,33 @@ class StructureCollapseServerTest {
     /** A bridge's spans fall with those that cut them off from both banks (TO:AR p. 115): the shell names them too. */
     @Test
     void theShellThatCutsABridgesSpansOffNamesThem() throws Exception {
-        int[] factors = { 1000, 1000, 1, 1000, 1000, 1, 1000, 1000, 1000 };
+        bridge(1000, 1000, 1, 1000, 1000, 1, 1000, 1000, 1000);
+        fire(new Coords(8, 3));
+        fire(new Coords(8, 6));
+        game.setPhase(GamePhase.OFFBOARD);
+        manager.handleAttacks();
+        assertEquals(List.of(List.of(at(8, 3)), List.of(at(8, 6), at(8, 4), at(8, 5))), collapses());
+        assertPhaseEndBringsDownWhatWasNamed();
+    }
+
+    /**
+     * A bridge stands on its far bank while half of it does. The shell that leaves less, with the span it cuts off,
+     * brings down all the rest (TW p. 62).
+     */
+    @Test
+    void theShellThatTakesMoreThanHalfABridgeNamesTheRest() throws Exception {
+        bridge(1, 1000, 1000, 1, 1000, 1000, 1000);
+        fire(new Coords(8, 1));
+        fire(new Coords(8, 4));
+        game.setPhase(GamePhase.OFFBOARD);
+        manager.handleAttacks();
+        assertEquals(List.of(Set.of(at(8, 1)), Set.of(at(8, 4), at(8, 2), at(8, 3), at(8, 5), at(8, 6), at(8, 7))),
+              collapses().stream().map(Set::copyOf).toList());
+        assertPhaseEndBringsDownWhatWasNamed();
+    }
+
+    /** A bridge down the column 8 from the row 1, with a construction factor for each hex, on the board. */
+    private void bridge(int... factors) {
         for (int index = 0; index < factors.length; index++) {
             Hex hex = hexes[(index + 1) * WIDTH + 8];
             hex.addTerrain(new Terrain(Terrains.BRIDGE, 1, true, 1 | 1 << 3));
@@ -177,12 +203,6 @@ class StructureCollapseServerTest {
             hex.addTerrain(new Terrain(Terrains.BRIDGE_ELEV, 1));
         }
         startBoard();
-        fire(new Coords(8, 3));
-        fire(new Coords(8, 6));
-        game.setPhase(GamePhase.OFFBOARD);
-        manager.handleAttacks();
-        assertEquals(List.of(List.of(at(8, 3)), List.of(at(8, 6), at(8, 4), at(8, 5))), collapses());
-        assertPhaseEndBringsDownWhatWasNamed();
     }
 
     /** Shells of one bay, which a miss scatters apart: each names what it hit, and the one off the board nothing. */

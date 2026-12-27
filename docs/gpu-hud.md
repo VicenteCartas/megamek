@@ -422,7 +422,7 @@ card in the report log.
 
 The rules bring a structure whose CF an attack took down only as the phase ends, but it falls as that attack lands. The
 server names them on the attack (`ResolvedAttack#collapses`: the hexes it took to CF 0 and those that fall with them, as
-the rest of a building past half its hexes). `GpuBoardSource#attackCollapses` puts them on the `Combat` event with the hit
+the rest of a building or bridge past half its hexes). `GpuBoardSource#attackCollapses` puts them on the `Combat` event with the hit
 that pushes them, `UnitPlayback#takeHits` hands each shot's over once, at its own contact or when it is skipped, and
 `VulkanFallClock#hit` starts them, a nuclear round's with its front. The structure is gone from the board from then on,
 and its debris lies there until the phase's end brings the rubble. `GpuBoardSource#fallen` keeps those hexes until then:

@@ -69,7 +69,6 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
     private static final MMLogger LOGGER = MMLogger.create(BuildingCollapseHandler.class);
     private final ExpandedBuildingCollapseHandler expandedCollapse;
     private final Set<IBuilding> subsurfaceCascades = new HashSet<>();
-    private final Set<IBuilding> resolvingBridgeSpans = new HashSet<>();
 
     /**
      * A WiGE flying over a building collapses the building hex when its tonnage times this factor exceeds the hex's
@@ -611,11 +610,13 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
             gameManager.entityUpdate(mobile.getId());
         }
         expandedCollapse.collapsed(collapseSnapshot, Set.of(), true, vPhaseReport);
-        if (bldg.getBldgClass() == IBuilding.BRIDGE) {
+        boolean bridge = bldg.getBldgClass() == IBuilding.BRIDGE;
+        if (collapseAll && bridge) {
             collapseDisconnectedBridgeSpans(bldg, vPhaseReport);
-        } else if (collapseAll && losesTheRest(bldg, bldg.getCollapsedHexCount())) {
+        }
+        if (collapseAll && losesTheRest(bldg, bldg.getCollapsedHexCount())) {
             collapseRemainingBuilding(bldg, vPhaseReport);
-        } else if (bldg instanceof MobileStructure mobile && mobile.isSplit()) {
+        } else if (!bridge && bldg instanceof MobileStructure mobile && mobile.isSplit()) {
             vPhaseReport.addAll(gameManager.destroyEntity(mobile, "structure split by destroyed hexes"));
         }
     }
@@ -626,8 +627,8 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
     }
 
     /**
-     * Whether the loss of {@code hexes} of its hexes brings down the rest of the building: more than half of them (TW
-     * p. 176). Mobile Structures use the split-footprint destruction rule (TO:AUE p.40).
+     * Whether the loss of {@code hexes} of its hexes brings down the rest of the building or bridge: more than half of
+     * them (TW p. 176, p. 62). Mobile Structures use the split-footprint destruction rule (TO:AUE p.40).
      */
     private static boolean losesTheRest(IBuilding building, int hexes) {
         return !(building instanceof MobileStructure) && hexes * 2 > building.getOriginalHexCount();
@@ -638,11 +639,9 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
      * {@link #collapseBuilding} brings down with the building's others, all of them gone.
      */
     static Set<Coords> fallingWithTheRest(IBuilding building, Set<Coords> standing) {
-        if (building.getBldgClass() == IBuilding.BRIDGE) {
-            return cutOffSpans(building, standing);
-        }
-        return losesTheRest(building, building.getOriginalHexCount() - standing.size())
-              && !(building instanceof AbstractBuildingEntity authored && cavesIn(authored)) ? standing : Set.of();
+        Set<Coords> cutOff = building.getBldgClass() == IBuilding.BRIDGE ? cutOffSpans(building, standing) : Set.of();
+        return losesTheRest(building, building.getOriginalHexCount() - standing.size() + cutOff.size())
+              && !(building instanceof AbstractBuildingEntity authored && cavesIn(authored)) ? standing : cutOff;
     }
 
     /**
@@ -899,17 +898,13 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
         }
     }
 
-    /** A bridge remnant survives only while connected to either original bank (TO:AR p.115). */
+    /**
+     * A bridge remnant survives only while connected to either original bank (TO:AR p.115), and only until more than half
+     * the bridge is gone (losesTheRest), its fallen remnants included.
+     */
     private void collapseDisconnectedBridgeSpans(IBuilding bridge, Vector<Report> reports) {
-        if (!resolvingBridgeSpans.add(bridge)) {
-            return;
-        }
-        try {
-            for (Coords hex : cutOffSpans(bridge, bridge.getCoordsList())) {
-                collapseBuilding(bridge, getGame().getPositionMapMulti(), hex, false, reports);
-            }
-        } finally {
-            resolvingBridgeSpans.remove(bridge);
+        for (Coords hex : cutOffSpans(bridge, bridge.getCoordsList())) {
+            collapseBuilding(bridge, getGame().getPositionMapMulti(), hex, false, reports);
         }
     }
 
