@@ -41,7 +41,8 @@ and reeds. Quicksand is bare mineral silt; mud is darker wet soil without reeds.
 Hummocks change shading normals, not physical terrain or the board's water flags.
 A pool shrinks from slopes, dry neighbours and the lip it would drain over, and keeps one crisp waterline: half a
 film of water would light up as a white rim. Water stands in the mud's hollows on level ground only. On its banks the mud has drained dull, and the drained hollows
-between are slick clay.
+between are slick clay. A green cushion of peat moss follows most of a marsh pool's bank, so the pool lies in the bog
+rather than being cut out of it.
 
 Fields and reed marshes retain their theme's natural surface family, usually
 grass. Mud and quicksand classify as dirt. Cultivation fades before a steep face;

@@ -23,6 +23,9 @@ WetlandFloor wetlandFloor(vec3 world, vec3 worldDx, vec3 worldDy, vec3 face, boo
     // Moss can anchor to saturated banks between marsh levels; reflecting pools still need level support.
     float anchored = max(supported, smoothstep(.15, .80, face.z) * .9);
     float hummock = smoothstep(.50, .67, wet) * (1.0 - bare) * emerged * anchored;
+    // Peat moss drinks at the pools: a green cushion follows most of their banks, open mud the rest.
+    float cushion = smoothstep(.405, .45, wet) * (1.0 - smoothstep(.47, .62, wet)) * smoothstep(.36, .60, broad + .5 * (grain - .5))
+          * (1.0 - bare) * (1.0 - sand) * emerged * supported;
     // Pools shrink where a slope, a dry neighbour or a draining lip takes their water. They keep a crisp waterline.
     float held = supported * smoothstep(.94, .995, face.z);
     // A draining lip breaks into peat shelves before the drop. Leave uphill/shore waterlines level.
@@ -31,7 +34,7 @@ WetlandFloor wetlandFloor(vec3 world, vec3 worldDx, vec3 worldDy, vec3 face, boo
         float retreat = mix(2.5, 7.0, biomeNoise(world.xy / 2.0 + 19.0));
         held *= smoothstep(retreat * .2, retreat, rim);
     }
-    float water = (1.0 - smoothstep(.40 - aa, .42 + aa, wet + .42 * (1.0 - held))) * (1.0 - bare * .45 - quick * .2);
+    float water = (1.0 - smoothstep(.39 - aa, .43 + aa, wet + .42 * (1.0 - held))) * (1.0 - bare * .45 - quick * .2);
     // Use the same texture-height competition as grass/soil contacts, preserving the native slope's detail.
     float deposits = materialWeights(vec4(1.0 - wetland, wetland, 0.0, 0.0),
           vec4(materialHeight, soilHeight, 0.0, 0.0)).y;
@@ -43,7 +46,7 @@ WetlandFloor wetlandFloor(vec3 world, vec3 worldDx, vec3 worldDy, vec3 face, boo
     float crumbs = mix(.60, 1.38, soilHeight) * mix(.80, 1.20, grain);
     vec3 peat = mix(toLinear(vec3(.20, .16, .105)), toLinear(vec3(.32, .275, .185)), broad) * crumbs;
     vec3 silt = mix(toLinear(vec3(.29, .25, .175)), toLinear(vec3(.40, .345, .245)), broad) * crumbs;
-    vec3 moss = mix(toLinear(vec3(.20, .225, .085)), toLinear(vec3(.33, .315, .16)), broad) * crumbs;
+    vec3 moss = mix(toLinear(vec3(.20, .235, .085)), toLinear(vec3(.33, .335, .155)), broad) * crumbs;
     vec3 mud = mix(peat, silt, quick);
     // SAND can coexist with swamp/mud. Keep damp mineral grains and ripples on its exposed margins.
     mud = mix(mud, color * .68, sand);
@@ -53,7 +56,7 @@ WetlandFloor wetlandFloor(vec3 world, vec3 worldDx, vec3 worldDy, vec3 face, boo
     // Small duckweed rafts follow the sheltered margins, leaving the centres visibly open.
     algae *= smoothstep(.48, .64, grain) * .72;
     shallow = mix(shallow, moss, algae);
-    vec3 marsh = mix(mix(mud, moss, hummock), shallow, water);
+    vec3 marsh = mix(mix(mud, moss * (1.0 + .18 * cushion), max(hummock, .9 * cushion)), shallow, water);
     color *= 1.0 - saturation * (1.0 - wetland) * .25;
     color = mix(color, marsh, wetland);
     float pool = water * (1.0 - algae) * wetland * emerged;
@@ -61,7 +64,7 @@ WetlandFloor wetlandFloor(vec3 world, vec3 worldDx, vec3 worldDy, vec3 face, boo
     // Saturated peat is porous and fibrous, not a continuous glossy water coating. Moss and duckweed
     // retain their rough surface; only the exposed pool mask below receives the water BRDF.
     float peatRoughness = mix(.80, .72, quick) + (grain - .5) * .06;
-    roughness = mix(roughness, mix(peatRoughness, .93, max(hummock, algae * water)), wetland);
+    roughness = mix(roughness, mix(peatRoughness, .93, max(max(hummock, cushion * (1.0 - water)), algae * water)), wetland);
     vec3 slope = vec3(0.0);
     // A completely open pool uses the ripple normal alone.
     if (pool != 1.0) {
