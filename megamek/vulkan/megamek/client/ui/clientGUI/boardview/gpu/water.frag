@@ -315,7 +315,9 @@ void main() {
         vec3 bed = vec3(0.0);
         if (z > 0.0) {
             float submerged = max(0.0, tint.y + submergedDepth(V, z));
-            bed = incident(gl_FragCoord.xy) * waterBedTint(palette, submerged);
+            float unit;
+            bed = incident(gl_FragCoord.xy, unit);
+            bed *= waterBedTint(palette, submerged, unit);
         }
         color = mix(bed, scatter, alpha);
     } else {
@@ -797,7 +799,9 @@ void main() {
             float hidden = beyond * (1.0 - wetBank);
             if (z <= 0.0 && (V.z <= 0.0 || descent > 0.0)) hidden = 1.0;
             vec3 scattered = .28 * waterShallows(palette) * light;
-            bed = mix(incident(pixel), scattered, hidden);
+            float unit;
+            bed = mix(incident(pixel, unit), scattered, hidden);
+            unit *= 1.0 - hidden;
             // The colour is the column the light actually crosses: down to whatever the refracted ray reaches, a bed,
             // a rock or a unit, and back up along that ray. From above, that is its depth. Where the snapshot lacks
             // what lies below (sky, terrain beyond the pool, a fall's lower pool), the column's own depth stands in.
@@ -818,6 +822,7 @@ void main() {
                 float bank = 1.0 - smoothstep(.14, .34, shore);
                 float missed = grazing * bank * smoothstep(.008, .10, depth - seen) * smoothstep(.0, .017, seen);
                 bed = mix(bed, scattered, missed);
+                unit *= 1.0 - missed;
                 seen = mix(seen, depth, missed);
             }
             // .5628: the squared ratio of refractive indices. Below the surface the ray is steeper than V.
@@ -859,7 +864,7 @@ void main() {
             opacity = mix(opacity, .85, aerated);
             // The refraction snapshot also contains rocks and objects with no bank profile.
             // Apply the column tint once, across the entire visible bed.
-            vec3 transmission = waterBedTint(palette, optical);
+            vec3 transmission = waterBedTint(palette, optical, unit);
             // Air in fast water scatters light from the bed. With motion off, estimate
             // that loss of clarity from the slope. Shallow margins stay transparent.
             float scatter = (effects ? descent * (.34 + .66 * river.milk) : .83 * smoothstep(.09, .60, tilt))

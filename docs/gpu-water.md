@@ -598,8 +598,11 @@ fetches would draw a box. The absorption and the tones are set by eye against pu
 and coastal water. The bed under a coast loses exactly what its column absorbs (`waterVeil`). The cut at the board edge
 shows the deep tone of the same kinds, and turning off water effects leaves them intact.
 
-Anything that stands on the bed dims with it: a Mek on the floor of a lake three levels deep is hardly visible, one in
-the sea shows as a pale shape.
+Rocks and wrecked structures on the bed dim with it. Units do not, or players would lose them from depth 3 on: a unit
+keeps its own colours in at least half of its light in a river or a lake and a quarter in the sea, at any depth
+(`waterVeil`), with the water's scattered light over it. `unit.frag` marks its pixels in the opaque snapshot by writing
+an alpha one code below opaque, which shows nowhere else, and `incident` returns that mark to the water, its cut at the
+board edge and the ice (`waterBedTint`).
 
 `GpuOcean` runs three 128×128 cascades over 250, 55 and 12.5 metre patches, side
 by side in one texture, so each transform stage is one draw for all of them: 16

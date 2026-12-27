@@ -19,10 +19,10 @@ vec3 waterDepthGradient(float z) {
 
 // Light crosses the column down to the bed and back up to the board camera: optical path per level of depth.
 const float WATER_PATH = 1.7;
-// The surface never hides more than this share of what lies below it, so units stay readable in deep water. Beds
-// take the rest of their column's absorption themselves, which keeps the look of the water physical.
+// The surface never hides more than this share of what lies below it. Units keep the rest, so players find them in
+// deep water. Beds take their column's whole absorption, which keeps the look of the water physical.
 const float WATER_MAX_OPACITY = 0.5;
-// Still, coastal water hides more, up to this share.
+// The sea hides more, up to this share.
 const float WATER_COAST_OPACITY = 0.75;
 
 // Clear water comes in four kinds that grade into one another, at 6 m a level. A river (waterStill 0) carries silt and
@@ -125,8 +125,9 @@ float waterVeil() { return mix(WATER_MAX_OPACITY, WATER_COAST_OPACITY, waterCoas
 
 // What a submerged surface keeps of its own color: the hue its column passes, less the brightness the surface above
 // removes, which is all of it up to waterVeil.
-vec3 waterBedTint(vec4 palette, float levels) {
+// A unit (share {@code unit} of the pixel) keeps its own colours in all that the surface leaves of it.
+vec3 waterBedTint(vec4 palette, float levels, float unit) {
     vec3 kept = waterTransmission(palette, levels);
-    return kept / max(max(max(kept.r, kept.g), kept.b), 1.0 - waterVeil());
+    return mix(kept / max(max(max(kept.r, kept.g), kept.b), 1.0 - waterVeil()), vec3(1.0), unit);
 }
-vec3 waterBedTint(float palette, float levels) { return waterBedTint(waterPalette(palette), levels); }
+vec3 waterBedTint(float palette, float levels, float unit) { return waterBedTint(waterPalette(palette), levels, unit); }

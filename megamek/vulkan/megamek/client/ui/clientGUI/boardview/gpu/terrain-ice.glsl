@@ -395,7 +395,9 @@ vec3 iceFinish(vec3 underlying, vec3 worldDx, vec3 worldDy, vec3 border, bool me
             float levels = z > 0.0 ? submergedDepth(towardEye(v_cloudPosition), z) : 8.0;
             waterCoast = 0.0;
             // Far sheets have no bed. Do not transmit sky colour through them.
-            vec3 bed = z > 0.0 ? incident(gl_FragCoord.xy) * waterBedTint(0.0, levels) : vec3(0.0);
+            float unit;
+            vec3 bed = incident(gl_FragCoord.xy, unit) * float(z > 0.0);
+            bed *= waterBedTint(0.0, levels, unit);
             float glazing = .45 + .25 * cloudy;
             vec3 footing = mix(ICE_GROUND * vec3(.55, .63, .7), bare, glazing);
             vec3 shoal = mix(mix(footing, snowColor, snow), ICE_JOINT, joint) * lit;

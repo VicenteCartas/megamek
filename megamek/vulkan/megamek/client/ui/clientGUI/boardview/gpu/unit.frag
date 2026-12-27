@@ -114,7 +114,8 @@ void main() {
         float threshold = fract(52.982 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
         if (threshold < transition.w) { discard; }
     }
-    outColor = vec4(toDisplay(linear), 1.0);
+    // One code below opaque marks a unit for the water over it (liquid-view.glsl).
+    outColor = vec4(toDisplay(linear), 254.0 / 255.0);
     outID = objectID;
 #endif
 }
