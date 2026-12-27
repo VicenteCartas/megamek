@@ -343,7 +343,8 @@ phase on flowing or agitated pixels, break up the foam and scatter the highlight
 Even dense foam is torn into lace, because a whole patch reads as something floating on the river. In a rapid the bed
 heaps the water into rolls with dark tongues between them, and fixed eddies bend the threads of foam, which would
 otherwise line up the tiles of the detail map (`water-river.glsl`). Foam gathers along some reaches of a bank and
-leaves long quiet ones between them, except on a descent.
+leaves long quiet ones between them, except on a descent. More than about ten metres from the bank a rock's wake
+keeps all its foam (`VulkanSprayCheck`).
 The moving phases pick up fresh texture at zero weight as the cycle repeats.
 On a descent the foam travels across the shelf and down the face. Both
 phases use the undisturbed elevation as well as horizontal travel, including

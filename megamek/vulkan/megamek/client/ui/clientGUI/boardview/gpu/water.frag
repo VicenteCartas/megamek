@@ -654,8 +654,10 @@ void main() {
             wash = max(wash, .61 * max(riffle, thin * rim));
             float flecks = smoothstep(.115, .39, strands + .13 * carried.r + .06 * riffle + .19 * river.capillary.y);
             carriedFoam = max(carriedFoam, .78 * riffle * flecks);
-            // Foam gathers along some reaches of a bank and leaves long quiet ones between them.
-            carriedFoam *= mix(.12, 1.0, max(descent, smoothstep(.44, .60, broad.g)));
+            // Foam gathers along some reaches of a bank and leaves long quiet ones between them. A wake in open
+            // water keeps its own.
+            float reach = max(smoothstep(.44, .60, broad.g), smoothstep(.20, .36, shore));
+            carriedFoam *= mix(.12, 1.0, max(descent, reach));
             // Thin the drifting lace over slow shallows before adding fresh foam at a standing crest.
             carriedFoam *= 1.0 - .65 * drag;
             // The arriving jet folds over the rising face. Let the flat runout show through
