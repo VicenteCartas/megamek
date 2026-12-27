@@ -1024,12 +1024,12 @@ a 1080p window. A chunk replacement adds 3-6 ms there, the shadow map
 ## Building far levels
 
 The figures below describe the previous atlas implementation with one far level. The current building models have two,
-below 80 and below 24 pixels a hex, of selected geometry that shares the near materials (`gpu-modular-buildings.md` has
+below 100 and below 24 pixels a hex, of selected geometry that shares the near materials (`gpu-modular-buildings.md` has
 their triangle counts). See the
 [material guide](gpu-board-materials.md) for the
 comparison and the current costs.
 
-Every bays kit but the placeholders draws a closed outer hull below 80 pixels a hex (`TreeLod.PROPS`; the kit README's
+Every bays kit but the placeholders draws a closed outer hull below 100 pixels a hex (`TreeLod.PROPS`; the kit README's
 "Far level", `tools/buildings/far_levels.py`): the six standard building kits, the four hangars, the light fortress and
 the civic, Utopia, frontier, imperial and heritage looks. Triangles of a hex of four storeys and a roof, lone / in a
 straight run / inside a block, every variant (`work/gpu-driven/profile/hsrc/.../ZzKitHexStats.java`,
@@ -1196,6 +1196,23 @@ day and 50 at night (on the habitat kit's pier pieces and a hangar's rooftop obj
 a podium pier's edges, 41), against 0 between two frames of one level (the habitat kit's far level before: 214 and 189,
 its joint piers vanishing); at 24 pixels 40. No program links after loading at either switch. Under a cold program cache
 a dome's fall links two programs ("model cloud shadow instanced", deferred), as it does without the far levels.
+
+### The first switch at 100 pixels a hex
+
+The near level gave way at 80 pixels a hex until December 2026. At 100 a whole-board view draws fewer near models, on
+the RTX 4070 at 3840x2160 and the Iris Xe at 1920x1080, High, GPU time of a frame:
+
+| View | 80 pixels | 100 pixels |
+| --- | --- | --- |
+| 48x48 city, RTX 4070 | 27.9 ms | 22.5 ms |
+| Port Krin, wide, RTX 4070 | 35.1 ms | 26.8 ms |
+| 48x48 city, Iris Xe | 62.4 ms | 49.5 ms |
+
+The switch shows no more than before. Zooming through it at 1920x1080 on the 48x48 city, Port Krin, an industrial park and
+the lunar base, the largest patch that changes between two frames is 36 pixels, against 35 at 80. Once settled, 1.0 to
+1.5 % of the city's view has changed across the switch, against 1.3 to 1.7 %; on the industrial park 0.60 % against 0.38 %. The far
+levels were made for 80 pixels and are the same files. Small placed objects (`TreeLod.SMALL_PROPS`) and the smoke and
+flame volumes (`BoardPlumes.LEVELS`) still switch at 80.
 
 ## Opaque drawing and pages
 

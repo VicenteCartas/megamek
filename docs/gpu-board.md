@@ -263,7 +263,7 @@ A wall between two posts or ends is divided into whole, equal bays, so its windo
 posts ends in a flat pier. A bay is an instance too: `GeneratedMesh.Form` names its shape and `Panel` places one, with a
 stretch along the wall that makes the bays fit. The farthest level keeps its walls in the share's own mesh.
 The glass has one level; the rest of a share three (`BoardMultiHexBuilding.LODS`, one a `TreeLod.PROPS` band): the near
-one, whose bolts are instances of one shared model; from 80 pixels a hex the same shapes without what shows under a third of a pixel (`detail`), fasteners, the sides
+one, whose bolts are instances of one shared model; from 100 pixels a hex the same shapes without what shows under a third of a pixel (`detail`), fasteners, the sides
 of facade relief, cap shoulders and plate joints; from 24 pixels besides the struts as their outer faces, the ring beam
 in half its segments round the nearer one's, passages without hoops, coarser tubes and a storey's windows as one band.
 Facades keep their backing at every level: where a corridor meets a podium or a passage cuts a facade, it closes the

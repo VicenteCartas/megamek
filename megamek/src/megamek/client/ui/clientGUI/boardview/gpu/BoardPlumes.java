@@ -17,6 +17,7 @@ final class BoardPlumes {
     static final float FLAME_LEVELS = 3;
     static final float SMOKE_LEVELS = 8;
     static final float SPREAD = 1.4f;
+    private static final float[] LEVELS = { 80, 24 };
     private static final Comparator<Volume> BACK_TO_FRONT = Comparator.comparingDouble((Volume v) -> v.depth).reversed();
     private final Map<Coords, Volume> sources = new HashMap<>();
     final List<Volume> visible = new ArrayList<>();
@@ -115,8 +116,8 @@ final class BoardPlumes {
     int visibleCount() { return visible.size(); }
     int lodCount(int level) { return lodCounts[level]; }
 
-    /** Uses the existing three-level board-prop thresholds/hysteresis; geometry and gameplay do not change with LOD. */
-    static int lod(float pixels, int previous) { return TreeLod.level(TreeLod.PROPS, pixels, previous); }
+    /** Three levels with the hysteresis every board model has; geometry and gameplay do not change with LOD. */
+    static int lod(float pixels, int previous) { return TreeLod.level(LEVELS, pixels, previous); }
 
     void collect(Camera camera) {
         visible.clear();

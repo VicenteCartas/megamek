@@ -20,9 +20,9 @@ final class TreeLod {
     private static final float[] BROADLEAF = { 160, PIXELS[1], PIXELS[2], PIXELS[3] };
     /** A tree's impostor: its last level that draws. */
     static final int IMPOSTOR = 3;
-    static final float[] PROPS = { 80, 24 };
+    static final float[] PROPS = { 100, 24 };
     /**
-     * A small placed object's levels: the props', and a fourth under 8 pixels. A bench, a sign
+     * A small placed object's levels: the near one down to 80 pixels, and a fourth under 8. A bench, a sign
      * or a parked car is that small in most views, hundreds at once, and its third level must still pass for the
      * object at 24 pixels (object_lods.py makes the fourth of a file that lacks one).
      */

@@ -467,7 +467,7 @@ final class BoardIndustrial {
     }
 
     /**
-     * Its levels of detail (TreeLod#PROPS): near; middle (24-80 px a hex: the near machines, the pipes as flat strips,
+     * Its levels of detail (TreeLod#PROPS): near; middle (24-100 px a hex: the near machines, the pipes as flat strips,
      * no fittings); far (under 24 px: the far machines, a run one straight strip, #farRun); farthest (under PIPES_OFF:
      * the far machines alone, #level).
      */

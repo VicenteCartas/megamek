@@ -45,9 +45,9 @@ record VulkanEidCheck(VulkanBoardRenderer board, VulkanTarget target, VulkanComm
             check.steady(reference, scene, path.resolve(name + "-eid-near.png"), 2);
             check.pan(camera, reference);
 
-            // Cross the 80 px structure threshold in shaded mode. EID must be stable from the toggle onward.
+            // Cross the 100 px structure threshold in shaded mode. EID must be stable from the toggle onward.
             board.eid(false);
-            camera.camera.zoom = BoardGeometry.width() / 95;
+            camera.camera.zoom = BoardGeometry.width() / 115;
             camera.update();
             render(board, target, commands, readback, 3);
             camera.camera.zoom = BoardGeometry.width() / 65;

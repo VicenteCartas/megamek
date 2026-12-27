@@ -31,7 +31,7 @@ described in `data/models/buildings/README.md`. A structure asset names its file
 its weight (`TilesetScenery.genericFuelTank`), as a generic building's does; the Classic model tileset has no entry for it.
 
 A kit's level of detail follows a hex's width on screen (`GpuTerrain.Prop#detail`, `TreeLod.prop`: the near level above
-80 pixels, the middle one down to 24, the far one below), whatever its own bounds, so every hex of every kit building
+100 pixels, the middle one down to 24, the far one below), whatever its own bounds, so every hex of every kit building
 switches at one zoom. Both far levels are made from the near one with its own materials, tints and lights
 (`tools/buildings/far_levels.py`, the kit README's "Far levels"). The middle level is the near mesh without what no view
 shows or what is thinner than half a pixel; the far one reduces a wall bay to one flat face with its windows, bands and
@@ -185,7 +185,7 @@ matching rims at the joints. They keep the cooling tower and chimney mouths open
 octagonal cap, and the works bay's three roof vents. Baked panels and bands carry the smaller details. At the far
 level, repeated courses form one shaft prism. The two farthest plant levels share this kit on the GPU.
 
-Each plant has its own pipework mesh; its valves and pipe joints are instances of shared pieces (`BoardIndustrial.lay`). The four levels follow the hex width on screen with hysteresis. Below 80 px
+Each plant has its own pipework mesh; its valves and pipe joints are instances of shared pieces (`BoardIndustrial.lay`). The four levels follow the hex width on screen with hysteresis. Below 100 px
 the runs become strips, below 24 px the strips straighten, and below 16 px the pipes disappear. Near pipework has
 an 8 MB board budget (`BoardIndustrial.NEAR_PIPEWORK_BYTES`), spent on the chunks nearest the focus first.
 Outside the budget the machines keep their level and only the pipes switch to strips. Near pipework is fine from
