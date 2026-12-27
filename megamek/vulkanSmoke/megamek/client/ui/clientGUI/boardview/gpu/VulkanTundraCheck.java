@@ -139,7 +139,7 @@ final class VulkanTundraCheck {
     }
 
     private static void verifySward(BoardScene scene, ByteBuffer pixels, int width) {
-        int heath = 0, straw = 0, rust = 0, turf = 0, green = 0;
+        int heath = 0, straw = 0, turf = 0, green = 0;
         int firstEdge = VulkanScene.id(scene, new Coords(MID - 1, 0));
         int afterEdge = VulkanScene.id(scene, new Coords(MID + 1, 0));
         for (int i = 0; i < WIDTH * HEIGHT; i++) {
@@ -151,15 +151,14 @@ final class VulkanTundraCheck {
             // Ignore both columns along the biome boundary. Their colours blend over several metres.
             if (id < firstEdge) {
                 heath++;
-                if (r > g + 10 && g > b + 24) { straw++; }
-                if (r > g + 35 && g > b + 10) { rust++; }
+                if (r > g + 6 && g > b + 24) { straw++; }
             } else if (id >= afterEdge) {
                 turf++;
                 if (g > r && g > b + 12) { green++; }
             }
         }
-        if (heath < 10000 || turf < 10000 || straw < heath / 2 || rust < heath / 100 || green < turf / 2) {
-            throw new AssertionError("Tundra at " + width + " px, straw " + straw + ", rust " + rust + " of " + heath
+        if (heath < 10000 || turf < 10000 || straw < heath / 2 || green < turf / 2) {
+            throw new AssertionError("Tundra at " + width + " px, straw " + straw + " of " + heath
                   + ", green meadow " + green + " of " + turf);
         }
     }

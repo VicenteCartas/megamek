@@ -48,7 +48,7 @@ final class VulkanFungalGroundCheck {
     }
 
     private static void verifyLayers(BoardScene scene, ByteBuffer pixels, int hour) {
-        int[] samples = new int[3], cyan = new int[3];
+        int[] samples = new int[3], cool = new int[3], cyan = new int[3];
         for (int i = 0; i < WIDTH * HEIGHT; i++) {
             int id = pixels.getInt(4 * (WIDTH * HEIGHT + i));
             if (id == 0) { continue; }
@@ -59,18 +59,21 @@ final class VulkanFungalGroundCheck {
             int r = pixels.get(4 * i) & 255;
             int g = pixels.get(4 * i + 1) & 255;
             int b = pixels.get(4 * i + 2) & 255;
+            if (b > r + 18) { cool[band]++; }
             if (g > r + 14 && b > r + 22) { cyan[band]++; }
         }
-        // The lower felt is grey-violet. Turquoise veins are more common on level ground and
-        // spread into broad colonies on the raised crust. Allow for filtering and GPU differences.
+        // The sunken felt is plum. Pale blue lichen is common on level ground, and only the raised crust turns
+        // cyan. Allow for filtering and GPU differences.
         for (int count : samples) {
             if (count < 20000) { throw new AssertionError("Missing fungal plateau"); }
         }
-        float low = (float) cyan[0] / samples[0];
-        float mid = (float) cyan[1] / samples[1];
+        float low = (float) cool[0] / samples[0];
+        float mid = (float) cool[1] / samples[1];
+        float plain = (float) cyan[1] / samples[1];
         float high = (float) cyan[2] / samples[2];
-        if (low > .07f || mid < low + .10f || high < mid + .10f) {
-            throw new AssertionError("Fungal cover at " + hour + "h, cyan shares " + low + ", " + mid + ", " + high);
+        if (low > .10f || mid < low + .15f || high < plain + .30f) {
+            throw new AssertionError("Fungal cover at " + hour + "h, blue shares " + low + ", " + mid
+                  + ", cyan shares " + plain + ", " + high);
         }
     }
 }
