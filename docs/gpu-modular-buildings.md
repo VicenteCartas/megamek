@@ -37,7 +37,8 @@ switches at one zoom. Both far levels are made from the near one with its own ma
 shows or what is thinner than half a pixel; the far one reduces a wall bay to one flat face with its windows, bands and
 doors on it. Lamps and lit windows stay at every level. Their JSON's `hull` leaves out the roof body past the near level
 (`BayKit`); every level seats its roof at the same height (`GeneratedKit.seated`). A lone hex of four storeys of the
-six standard building kits draws about 8,600 to 25,700 triangles near, 900 to 8,100 in the middle and 600 to 1,100 far.
+Medium, Heavy, Hardened and Castle Brian kits draws about 5,600 to 11,400 triangles near, 2,700 to 4,500 in the middle and
+800 to 1,100 far.
 
 Every kit may carry connection pieces (`data/models/buildings/README.md`). The hex's own exits pick them
 (`ConnectedKit.reach`): a connected side runs the structure's whole height, lowered to the top of a neighbour of the
