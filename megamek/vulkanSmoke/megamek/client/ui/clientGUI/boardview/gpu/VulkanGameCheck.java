@@ -251,7 +251,7 @@ final class VulkanGameCheck {
                 if (step == Step.EDITED) {
                     // Cross a preset boundary that changes the texture array and must retire the old installation.
                     var preset = expected.on(BoardSwitch.GROUND_SECOND_LAYER)
-                          ? BoardSwitches.Preset.MEDIUM : BoardSwitches.Preset.HIGH;
+                          ? BoardSwitches.Preset.LOW : BoardSwitches.Preset.HIGH;
                     expected = BoardSwitches.of(preset);
                     var display = session.input().battle().tuning.displayRows();
                     display.<TuningChoice<BoardSwitches.Preset>>findActor("tuning-quality").setSelected(preset);
