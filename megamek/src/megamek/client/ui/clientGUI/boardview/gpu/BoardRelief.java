@@ -6224,6 +6224,9 @@ final class BoardRelief {
             if (a == null || b == null || a.level() == b.level()) { continue; }
             Site upper = a.level() > b.level() ? a : b, lower = upper == a ? b : a;
             float low = lower.level() * BoardGeometry.level(), high = upper.level() * BoardGeometry.level();
+            // A bank between the same levels turns as this one does.
+            if (upper.level() == own.upper.level() && lower.level() == own.lower.level()
+                  && !wall(own.upper, own.lower)) { continue; }
             if (upper == own.upper && lower == own.lower || p.z < low || p.z > high || wall(upper, lower)
                   || upper.family() == CONCRETE || lower.family() == CONCRETE || room(upper, lower) <= 0) { continue; }
             float contact = bankContact(high - low);
