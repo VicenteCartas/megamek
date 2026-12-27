@@ -1204,14 +1204,17 @@ the RTX 4070 at 3840x2160 and the Iris Xe at 1920x1080, High, GPU time of a fram
 
 | View | 80 pixels | 100 pixels |
 | --- | --- | --- |
-| 48x48 city, RTX 4070 | 27.9 ms | 22.5 ms |
-| Port Krin, wide, RTX 4070 | 35.1 ms | 26.8 ms |
-| 48x48 city, Iris Xe | 62.4 ms | 49.5 ms |
+| 48x48 city, RTX 4070 | 28.7 ms | 21.9 ms |
+| Port Krin, wide, RTX 4070 | 35.0 ms | 25.8 ms |
+| 48x48 city, Iris Xe | 62.0 ms | 50.4 ms |
 
 The switch shows no more than before. Zooming through it at 1920x1080 on the 48x48 city, Port Krin, an industrial park and
-the lunar base, the largest patch that changes between two frames is 36 pixels, against 35 at 80. Once settled, 1.0 to
-1.5 % of the city's view has changed across the switch, against 1.3 to 1.7 %; on the industrial park 0.60 % against 0.38 %. The far
-levels were made for 80 pixels and are the same files. Small placed objects (`TreeLod.SMALL_PROPS`) and the smoke and
+the lunar base, by day and at night, at most 1.6 % of the view has changed across it at either threshold, and the largest
+patch that changes between two frames is 36 pixels, against 35 at 80 (aviation lights that flash meanwhile aside).
+The far levels are made for 80 pixels. The light building's middle level was a flat picture 2.4 units before its real
+walls: at night 6.2 % of a view of its towers changed, and the near walls went dark for the quarter second of the
+dissolve, in the shadow of the flat ones. It is now made as the other kits' is (150 to 200 triangles a bay for 8), which the
+figures at 100 include: 1.3 ms of the city's on the RTX 4070, 1.5 ms on the Iris Xe. Small placed objects (`TreeLod.SMALL_PROPS`) and the smoke and
 flame volumes (`BoardPlumes.LEVELS`) still switch at 80.
 
 ## Opaque drawing and pages
