@@ -474,11 +474,6 @@ final class GpuAttackEffects {
         artilleryBlasts.scorches(receiver);
     }
 
-    /** Each nuclear round's blast, once, as it goes off: its attack's result and the hex it landed in. */
-    void artilleryStrikes(java.util.function.BiConsumer<megamek.common.ResolvedAttack, Coords> receiver) {
-        artilleryBlasts.strikes(receiver);
-    }
-
     void setSmokeLight(Color light) {
         explosions.setSmokeLight(light);
     }

@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import megamek.common.board.Coords;
 import megamek.common.weapons.handlers.AreaEffectHelper;
@@ -57,6 +59,32 @@ final class VulkanPlayback {
         return change != null && !change.collapses().isEmpty();
     }
 
+    /**
+     * The hexes whose buildings and tanks the queued attacks bring down: the board keeps their pieces ready, so that each
+     * falls as its own shot lands, however soon after another. A bridge's span is part of the terrain and cannot.
+     */
+    Set<Coords> armed() { return armed(false); }
+
+    /**
+     * Those the installed board needs next: what the shots under way bring down, else, with no terrain to clear for area
+     * rounds, whose board is armed as well, all the rest.
+     */
+    Set<Coords> arming() {
+        var next = armed(true);
+        return next.isEmpty() && (damage == null || damage.incoming().isEmpty()) ? armed() : next;
+    }
+
+    private Set<Coords> armed(boolean underWay) {
+        if (terrain == null || !busy()) { return Set.of(); }
+        return playback.doomed(underWay).stream().filter(at -> {
+            var tile = terrain.tile(at);
+            return !falls.condemned(at) && tile != null && tile.cover().structure() > 0 && BoardBridge.feature(tile) == null;
+        }).collect(Collectors.toSet());
+    }
+
+    /** What the board built with {@code scene} shows by now: its {@code armed} structures fall in place. */
+    BoardScene fallen(BoardScene scene, Predicate<Coords> armed) { return falls.fallen(scene, armed); }
+
     VulkanFalls.Source fallSource() {
         return installedFalls == null || skipped || history.speed() == UnitMotion.Speed.INSTANT
               ? null : installedFalls.source(spans);
@@ -73,12 +101,16 @@ final class VulkanPlayback {
     /**
      * The terrain to prepare ahead: the one the volley under way changes, without the dressing that the area rounds
      * landing with that change clear. Rounds that land sooner, and those of a volley that changes nothing else, clear
-     * the terrain shown now.
+     * the terrain shown now. What the next shot brings down goes with it, unless it falls in place.
      */
     BoardScene preparingTerrain() {
         var next = playback.preparingTerrain();
         Set<Coords> incoming = damage == null ? Set.of() : damage.incoming();
-        if (!incoming.isEmpty() && (next == null || !damage.incomingLast())) { next = terrain; }
+        var doomed = playback.falling().stream().filter(at -> installedFalls == null || !installedFalls.falls(at))
+              .collect(Collectors.toSet());
+        if (!incoming.isEmpty() && (next == null || !damage.incomingLast())
+              || !doomed.isEmpty() && (next == null || !playback.fallingLast())) { next = terrain; }
+        if (next != null) { next = falls.forecast(next, doomed); }
         if (next == null || incoming.isEmpty() && dressing.captured(next)) {
             forecast = null;
             return null;
@@ -186,7 +218,6 @@ final class VulkanPlayback {
         if (speed == UnitMotion.Speed.INSTANT) {
             // Completed contacts still mark the ground when their transient animation is skipped.
             skipped = true;
-            falls.clear();
             resetEffects = true;
             effectSeconds = 0;
         } else if (!replaced && playback.clockRunning()) {
@@ -199,11 +230,12 @@ final class VulkanPlayback {
             var strikes = playback.takeDetonations();
             var broken = playback.takeBrokenTrees();
             if (!strikes.isEmpty()) { detonations.addAll(strikes); }
-            if (!skipped && !playback.reviewing() && !history.replaying()) {
-                strikes.forEach(falls::strike);
-                broken.forEach(falls::broken);
-            }
+            // Only the live queue hands these over, never a review.
+            strikes.forEach(falls::strike);
+            playback.takeHits().forEach(falls::hit);
+            broken.forEach(falls::broken);
         }
+        if (skipped) { falls.skip(); }
         playing = busy();
         // The next unit's sensor ranges, plan and firing lines wait as well, like the movement a playback hides.
         if (landing) { scene = scene.duringPlayback(scene, true); }
@@ -262,7 +294,6 @@ final class VulkanPlayback {
         if (combat == null && pendingContacts) { playback.takeCompletedAttacks(); }
         board.falls().track(falls, atmosphere().gravity());
         if (combat != null) {
-            combat.strikes = skipped || playback.reviewing() || history.replaying() ? null : falls;
             combat.impactShake = tuning != null && tuning.impactShake() && playback.clockRunning()
                   && !skipped && history.speed() != UnitMotion.Speed.INSTANT;
             if (pendingContacts || resetEffects || effectSeconds > 0) {

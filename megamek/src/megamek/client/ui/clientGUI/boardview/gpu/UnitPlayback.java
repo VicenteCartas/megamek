@@ -51,6 +51,8 @@ final class UnitPlayback {
     private final Map<UUID, BoardScene.Detonation> detonations = new LinkedHashMap<>();
     /** The checkpoints shown since the last take that show trees an attack broke (#takeBrokenTrees). */
     private final List<BoardScene.SceneUpdate> brokenTrees = new ArrayList<>();
+    /** The shots that landed since the last take and bring structures down (#takeHits). */
+    private final List<BoardScene.Combat> hits = new ArrayList<>();
     private boolean detonationStarted;
     private final UnitVolley volley = new UnitVolley();
     private record Reaction(BoardScene.Movement movement, double start) { }
@@ -331,6 +333,8 @@ final class UnitPlayback {
                         motions.get(reaction.movement().entityId()).advance(
                               Math.max(0, combatSeconds - Math.max(previousCombat, reaction.start())), 1);
                     }
+                    bringingDown().filter(shot -> combatSeconds + 1e-7 >= shot.terrainSeconds()).forEach(this::strike);
+                    collectFalls();
                     applySceneUpdates();
                     if (attachment != null) {
                         attachment.seconds = (float) Math.min(attachment.duration(), combatSeconds - attachmentStart);
@@ -460,6 +464,49 @@ final class UnitPlayback {
         return result;
     }
 
+    /** The shots whose structures come down since the last take, each once as it lands, or as it is skipped. */
+    List<BoardScene.Combat> takeHits() {
+        var result = List.copyOf(hits);
+        hits.clear();
+        return result;
+    }
+
+    /** The shots under way whose structures still stand. */
+    private Stream<UnitAttack> bringingDown() {
+        return attacks.stream().filter(shot -> !shot.struck && !shot.event.collapses().isEmpty());
+    }
+
+    private void strike(UnitAttack shot) {
+        shot.struck = true;
+        hits.add(shot.event);
+    }
+
+    /**
+     * The hexes of the structures the live queue is still to bring down with an attack or a detonation, or only those the
+     * shots under way do.
+     */
+    Set<megamek.common.board.Coords> doomed(boolean underWay) {
+        var queued = pending.stream().flatMap(event -> underWay ? Stream.empty()
+              : event instanceof BoardScene.Combat combat ? combat.collapses().stream()
+              : event instanceof BoardScene.Detonation strike ? strike.collapses().stream() : Stream.empty());
+        return hexes(Stream.concat(bringingDown().flatMap(shot -> shot.event.collapses().stream()), queued));
+    }
+
+    /** The hexes of the structures the shots under way bring down next. */
+    Set<megamek.common.board.Coords> falling() {
+        double next = nextFall();
+        return hexes(bringingDown().filter(shot -> shot.terrainSeconds() <= next).flatMap(shot -> shot.event.collapses().stream()));
+    }
+
+    /** Whether those fall as their volley's terrain change shows ({@link #preparingTerrain}), not sooner. */
+    boolean fallingLast() { return nextFall() + 1e-7 >= combatTerrainRelease; }
+
+    private double nextFall() { return bringingDown().mapToDouble(UnitAttack::terrainSeconds).min().orElse(Double.POSITIVE_INFINITY); }
+
+    private static Set<megamek.common.board.Coords> hexes(Stream<BoardScene.TileTransition.Collapse> falls) {
+        return falls.map(BoardScene.TileTransition.Collapse::coords).collect(Collectors.toSet());
+    }
+
     BoardScene.Detonation detonation() {
         return review == null && active instanceof BoardScene.Detonation event ? event : null;
     }
@@ -472,6 +519,7 @@ final class UnitPlayback {
     }
 
     private void completeAttack(UnitAttack shot) {
+        if (!shot.struck && !shot.event.collapses().isEmpty()) { strike(shot); }
         if (!GpuGroundDamage.COMBAT_SCARS || !shot.shot() || shot.defensive()) { return; }
         shot.seconds = shot.duration;
         completedAttacks.putIfAbsent(shot.event.result().id(), shot);
@@ -801,7 +849,8 @@ final class UnitPlayback {
     }
 
     /**
-     * Adjacent shots from the same pose or flight pass form one volley; movement and physical actions are barriers.
+     * Adjacent shots from the same pose or flight pass form one volley; movement and physical actions are barriers, but
+     * not a unit's fall with what one of the shots brings down (#collectFalls).
      * A death that directly follows the hit that caused it joins that hit's action and plays from its landing.
      */
     private void collectVolley() {
@@ -810,7 +859,8 @@ final class UnitPlayback {
             BoardScene.Combat next = null;
             boolean following = true;
             for (var event : pending) {
-                if (event instanceof BoardScene.SceneUpdate) { continue; }
+                if (event instanceof BoardScene.SceneUpdate
+                      || event instanceof BoardScene.Movement move && move.forced() && Double.isFinite(fallStart(move))) { continue; }
                 if (event instanceof BoardScene.Combat casualty && casualty.result().kind() == megamek.common.ResolvedAttack.Kind.DEATH) {
                     if (following && killer(casualty) != null) {
                         next = casualty;
@@ -894,8 +944,13 @@ final class UnitPlayback {
         }
         if (!(active instanceof BoardScene.Combat) && !(active instanceof BoardScene.Detonation)
               || !beforeTerrainRelease()) { return null; }
-        if (volleyScene != null) { return volleyScene; }
-        return pending.peekFirst() instanceof BoardScene.SceneUpdate update ? update.scene() : null;
+        var scene = volleyScene;
+        // The release takes every checkpoint that waits behind the volley, and the falls and shoves between them.
+        for (var event : pending) {
+            if (event instanceof BoardScene.SceneUpdate update) { scene = update.scene(); }
+            else if (!(attack != null && event instanceof BoardScene.Movement move && move.forced())) { break; }
+        }
+        return scene;
     }
 
     /**
@@ -1128,6 +1183,7 @@ final class UnitPlayback {
         completedAttacks.clear();
         detonations.clear();
         brokenTrees.clear();
+        hits.clear();
         resetQueue();
         review(null);
         paused = false;
@@ -1139,6 +1195,53 @@ final class UnitPlayback {
         overlayState = null;
         presentationScene = null;
         checkpoints = false;
+    }
+
+    /** A forced move plays with the action under way, from {@code start} on its clock, or on after the unit's last one. */
+    private void react(BoardScene.Movement movement, double start) {
+        boolean continuing = reactions.stream().anyMatch(reaction -> reaction.movement().entityId() == movement.entityId());
+        var motion = start(movement);
+        if (continuing) {
+            for (int index = 0; index < reactions.size(); index++) {
+                var reaction = reactions.get(index);
+                if (reaction.movement().entityId() == movement.entityId()) {
+                    reactions.set(index, new Reaction(movement, reaction.start()));
+                    break;
+                }
+            }
+            combatDuration = Math.max(combatDuration, combatSeconds + motion.remainingSeconds());
+        } else {
+            reactions.add(new Reaction(movement, start));
+            combatDuration = Math.max(combatDuration, start + motion.remainingSeconds());
+            motion.advance(Math.max(0, combatSeconds - start), 1);
+        }
+    }
+
+    /**
+     * A unit falls with the structure it stands on as the shot that brings that down lands, though others of the volley
+     * are still in flight, or as a strike's front reaches it; its fall waits behind them in the queue.
+     */
+    private void collectFalls() {
+        for (var iterator = pending.iterator(); iterator.hasNext(); ) {
+            var event = iterator.next();
+            if (event instanceof BoardScene.SceneUpdate) { continue; }
+            if (!(event instanceof BoardScene.Movement move && move.forced())) { return; }
+            double start = fallStart(move);
+            if (combatSeconds + 1e-7 >= start) {
+                iterator.remove();
+                react(move, start);
+            }
+        }
+    }
+
+    private double fallStart(BoardScene.Movement move) {
+        var from = move.path().getFirst();
+        if (move.path().getLast().elevation() >= from.elevation()) { return Double.POSITIVE_INFINITY; }
+        if (active instanceof BoardScene.Detonation strike && hexes(strike.collapses().stream()).contains(from.coords())) {
+            return combatContact + arrival(strike.result(), from.coords());
+        }
+        return attacks.stream().filter(shot -> hexes(shot.event.collapses().stream()).contains(from.coords()))
+              .mapToDouble(UnitAttack::terrainSeconds).min().orElse(Double.POSITIVE_INFINITY);
     }
 
     /** Checkpoints after an action become visible at arrival/impact, before its recovery or completion hold. */
@@ -1168,23 +1271,7 @@ final class UnitPlayback {
                   && pending.peekFirst() instanceof BoardScene.Movement movement && movement.forced()) {
                 // Behind a hit or a structure coming down: what it moved, a unit knocked back or falling, moves with it.
                 pending.removeFirst();
-                double start = combatContact;
-                boolean continuing = reactions.stream().anyMatch(reaction -> reaction.movement().entityId() == movement.entityId());
-                var motion = start(movement);
-                if (continuing) {
-                    for (int index = 0; index < reactions.size(); index++) {
-                        var reaction = reactions.get(index);
-                        if (reaction.movement().entityId() == movement.entityId()) {
-                            reactions.set(index, new Reaction(movement, reaction.start()));
-                            break;
-                        }
-                    }
-                    combatDuration = Math.max(combatDuration, combatSeconds + motion.remainingSeconds());
-                } else {
-                    reactions.add(new Reaction(movement, start));
-                    combatDuration = Math.max(combatDuration, start + motion.remainingSeconds());
-                    motion.advance(Math.max(0, combatSeconds - start), 1);
-                }
+                react(movement, combatContact);
             } else if (attack != null && !completed && attachment == null
                   && pending.peekFirst() instanceof BoardScene.AttachmentChange change) {
                 pending.removeFirst();

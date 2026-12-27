@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.FutureTask;
 import javax.swing.SwingUtilities;
@@ -19,8 +20,11 @@ import megamek.client.ui.boardeditor.BoardEditorSession.Action;
 import megamek.client.ui.boardeditor.BoardEditorSession.Command;
 import megamek.common.Hex;
 import megamek.common.NuclearDetonation;
+import megamek.common.ResolvedAttack;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import megamek.common.units.Targetable;
+import megamek.common.units.UnitLocation;
 import org.megamek.render.vulkan.VulkanBuffer;
 import org.megamek.render.vulkan.VulkanTarget;
 
@@ -38,6 +42,9 @@ final class VulkanFallCheck {
     private int step;
     private float roof;
     private ByteBuffer settled;
+    /** For the board armed for a shot (inPlace). */
+    private final VulkanFallClock clock = new VulkanFallClock();
+    private VulkanFalls.Source fallen;
 
     private VulkanFallCheck(BoardSource.Frame before, BoardSource.Frame destroyed, int expectedSites) {
         this.before = before;
@@ -86,7 +93,8 @@ final class VulkanFallCheck {
         VulkanBridgeFallCheck.verify();
         verify(device, offsets, false);
         verify(device, offsets, true);
-        System.out.println("Verified Vulkan bridge fragments, strike timing, single and mass collapse, pause and skip");
+        inPlace(device, offsets);
+        System.out.println("Verified Vulkan bridge fragments, strike timing, single and mass collapse, in place too, pause and skip");
     }
 
     private static void verify(String device, boolean offsets, boolean district) throws Exception {
@@ -94,14 +102,81 @@ final class VulkanFallCheck {
         SwingUtilities.invokeAndWait(task);
         var check = task.get();
         check.front();
-        var camera = check.camera;
+        view(check.camera, district);
+        VulkanBoardSession.run(device, null, VulkanTarget.Mode.READBACK, check.camera, ignored -> check.load(),
+              false, offsets, null, check::sample);
+    }
+
+    private static void view(BoardCamera camera, boolean district) {
         camera.resize(SIZE, SIZE);
         camera.setPerspective(false);
         camera.setIsometric(false);
         camera.camera.zoom = BoardGeometry.width() / (district ? 38 : 150);
         camera.center(BoardGeometry.center(CENTER, 0));
-        VulkanBoardSession.run(device, null, VulkanTarget.Mode.READBACK, camera, ignored -> check.load(),
-              false, offsets, null, check::sample);
+    }
+
+    /**
+     * A board armed for the shots to come (VulkanFalls#capture) looks like any other until one lands. That one's building
+     * then falls without new terrain, and leaves the ruins and the ground that terrain built without it shows: only the
+     * light baked into the ground still knows the building. The debris lies there through every board that follows.
+     */
+    private static void inPlace(String device, boolean offsets) throws Exception {
+        var task = new FutureTask<>(() -> setup(true));
+        SwingUtilities.invokeAndWait(task);
+        var check = task.get();
+        view(check.camera, true);
+        VulkanBoardSession.run(device, null, VulkanTarget.Mode.READBACK, check.camera, ignored -> check.arm(),
+              false, offsets, null, check::strike);
+    }
+
+    private VulkanScene.Revision arm() {
+        timeline.accept(before, 0, true);
+        var terrain = BoardScene.Landscape.of(clock.present(before.scene()), timeline.atmosphere(), timeline.landscape());
+        var request = new VulkanScene.Load(terrain, camera, timeline.atmosphere(), null, false, BoardSwitches.BASE, false);
+        if (step == 1) { request.armed = Set.of(CENTER, OTHER, CENTER.translated(0)); }
+        request.fallSource = fallen;
+        return request.build(cache);
+    }
+
+    private boolean strike(VulkanBoardSession view) throws IOException {
+        var board = view.board();
+        timeline.installed(view);
+        timeline.apply(board, true);
+        board.falls().track(clock, 1);
+        // The next board can start to build before this one's first frame.
+        if (step == 2) { fallen = board.falls().source(board.picking().bridges()); }
+        try (var buffer = new VulkanBuffer(view.gpu(), view.target().readbackBytes(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
+            var now = copy(render(view, buffer));
+            if (step == 0) {
+                settled = now;
+            } else if (step == 1) {
+                if (!settled.equals(now)) { throw new AssertionError("Arming a board changed its picture"); }
+                var scene = before.scene();
+                var fall = BoardScene.TileTransition.collapse(scene, scene.tile(CENTER), null);
+                var target = new UnitLocation(-1, CENTER, 0, 0, scene.boardId());
+                var result = new ResolvedAttack(new UUID(5, 6), ResolvedAttack.Kind.SHOT, target, target,
+                      Targetable.TYPE_BUILDING, 0, "ISAC20", 0, true);
+                clock.hit(new BoardScene.Combat(result, null, null, new BoardScene.Waypoint(CENTER, 0, 0), false, false, false,
+                      null, List.of(fall)));
+                clock.advance(.32, null, 0);
+                var falling = copy(render(view, buffer));
+                if (now.equals(falling) || board.falls().source(board.picking().bridges()).moving().size() != 1) {
+                    throw new AssertionError("Its own building, and no other, falls as the shot lands");
+                }
+                clock.advance(20, null, 0);
+                settled = copy(render(view, buffer));
+                fallen = board.falls().source(board.picking().bridges());
+            } else if (!shapes(settled).equals(shapes(now))) {
+                throw new AssertionError("A building fallen in place differs from terrain built without it");
+            }
+        }
+        return ++step < 4;
+    }
+
+    /** A picture's owners and depths. */
+    private static ByteBuffer shapes(ByteBuffer picture) {
+        int colour = Integer.BYTES * SIZE * SIZE;
+        return picture.slice(colour, picture.remaining() - colour);
     }
 
     private VulkanScene.Revision load() {
@@ -213,7 +288,7 @@ final class VulkanFallCheck {
 
     private static List<VulkanModel> fallen(VulkanFalls.Source source) {
         var falls = new VulkanFalls();
-        falls.capture(source.scene());
+        falls.capture(source.scene(), Set.of());
         var meshes = new ArrayList<VulkanModel>();
         falls.prepare(source, source.bridges(), new GpuAssets(), (mesh, ignored) -> meshes.add(mesh));
         return meshes;

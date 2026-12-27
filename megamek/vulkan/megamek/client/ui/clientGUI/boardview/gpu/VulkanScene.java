@@ -592,6 +592,8 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         final VulkanProps.Planting planting;
         final BoardPlanting roots;
         VulkanFalls.Source fallSource;
+        /** The hexes whose structures are to fall in place ({@link VulkanFalls#capture}). */
+        Set<Coords> armed = Set.of();
         Palettes palette = Palettes.EMPTY;
         final TerrainLod lod;
         final boolean classic, hasLimbs;
@@ -674,7 +676,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         load.progress.task.begin("layout", 1);
         GpuMaterialMaps.refresh();
         var builder = new VulkanScene(scene, cache != null && !load.playing, load.classic);
-        if (cache != null && !load.classic) { builder.falls.capture(scene); }
+        if (cache != null && !load.classic) { builder.falls.capture(scene, load.armed); }
         load.progress.task.begin("currents", 1);
         float floor = BoardGeometry.floor(scene);
         var snapshot = cache == null ? null : new Snapshot(builder, load, floor);
@@ -1602,6 +1604,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
                   && (winter || scene.tile(at).surface() == BoardScene.Surface.SNOW);
             output.items[first + 11] = (building && unpowered.get(scene.index(at)) ? -1 : 1) * (snow ? 2 : 1);
         }
+        if (falls.arms(at, currentFeature)) { output.items[first + 9] = 1; }
         // Negative x marks structures for surface damage. White retains the original -1.
         output.items[first + 12] = buildingPaint - (1 << 24);
         output.items[first + 15] = placedGroup == null ? groups.size() : placedGroup.index;
@@ -2283,6 +2286,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
             model.mesh().order().append(indices, 0);
         }
         cutaways.index(scene, instances, first);
+        falls.index(instances, first);
     }
 
     private Revision finish(Picking picking, VulkanRoads roads, VulkanWater water, VulkanWater magma, Load load,

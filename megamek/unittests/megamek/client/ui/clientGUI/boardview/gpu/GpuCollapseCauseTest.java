@@ -4,7 +4,6 @@ package megamek.client.ui.clientGUI.boardview.gpu;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
@@ -27,9 +26,12 @@ import javax.swing.SwingUtilities;
 import megamek.client.AbstractClient;
 import megamek.client.Client;
 import megamek.client.ui.clientGUI.boardview.BoardClientState;
+import megamek.common.HexTarget;
 import megamek.common.MMRandom;
 import megamek.common.Player;
 import megamek.common.Report;
+import megamek.common.ToHitData;
+import megamek.common.actions.ArtilleryAttackAction;
 import megamek.common.actions.WeaponAttackAction;
 import megamek.common.board.Board;
 import megamek.common.board.BoardLocation;
@@ -43,11 +45,14 @@ import megamek.common.loaders.MekFileParser;
 import megamek.common.moves.MovePath;
 import megamek.common.net.packets.Packet;
 import megamek.common.options.OptionsConstants;
+import megamek.common.rolls.TargetRoll;
 import megamek.common.units.BuildingTarget;
 import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementType;
+import megamek.common.units.Mek;
 import megamek.common.units.ProneCause;
 import megamek.common.units.Targetable;
+import megamek.common.weapons.handlers.artillery.ArtilleryWeaponDistantFireHandler;
 import megamek.server.Server;
 import megamek.server.totalWarfare.TWGameManager;
 import org.junit.jupiter.api.Test;
@@ -64,8 +69,8 @@ import org.mockito.Answers;
  * and the fall comes after it. Either way the playback puts the unit on the structure, brings the structure down under
  * it and drops it with the structure.
  * <p>
- * An attack: the server names the structures an attack's damage brought down, which the rules bring down at the phase's
- * end. A strong hit pushes the structure only when its collapse follows that hit's animation.
+ * An attack: the server names the structures an attack's damage brought down. Each falls as that attack lands, though the
+ * rules bring it down only as the phase ends, which then plays only the falls no attack is named for.
  */
 class GpuCollapseCauseTest {
     private static final int LOCAL = 0, OPPONENT = 1;
@@ -145,35 +150,163 @@ class GpuCollapseCauseTest {
     }
 
     /**
-     * An Atlas two hexes south of a light building (CF 10) brings it down with its AC/20 (20 a hit): the server names
-     * the building on that shot. As the phase's last shot it pushes the building away from the Atlas; a medium laser
-     * fired after it, whose animation comes between them, leaves the building coming straight down.
+     * An Atlas two hexes south of a light building (CF 10) brings it down with its AC/20 (20 a hit): the building comes
+     * down with that shot, pushed away from the Atlas, whether or not a medium laser is fired after it.
      */
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
-    void aStrongHitPushesWhatItBringsDownOnlyRightBeforeItComesDown(boolean laserAfter) throws Exception {
+    void aStrongHitPushesWhatItBringsDown(boolean laserAfter) throws Exception {
         var atlas = new Coords(11, 10);
         var frames = play("Atlas AS7-D.mtf", atlas, 0, Map.of("1209", "bldg_elev:2;building:1:0;bldg_cf:10"),
               GamePhase.FIRING, (manager, game, attacker) ->
                     fire(manager, game, attacker, laserAfter ? List.of("ISAC20", "ISMediumLaser") : List.of("ISAC20")));
         var events = frames.moved().timeline();
-        var collapse = events.stream().filter(event -> event instanceof BoardScene.TileTransition transition
-              && transition.collapses(ROOF)).map(BoardScene.TileTransition.class::cast).findFirst().orElseThrow(
-              () -> new AssertionError("The building comes down: " + events));
-        var shots = events.subList(0, events.indexOf(collapse)).stream()
-              .filter(BoardScene.Combat.class::isInstance).map(BoardScene.Combat.class::cast).toList();
-        assertEquals(laserAfter ? 2 : 1, shots.size(), "Its shots play before it comes down: " + events);
+        var shots = shots(frames);
+        assertEquals(laserAfter ? 2 : 1, shots.size(), brief(events));
         assertEquals(List.of(BoardLocation.of(ROOF, 0)), shots.getFirst().result().collapses(),
               "The server names what the AC/20 brought down");
-        var fall = collapse.collapses().getFirst();
-        if (laserAfter) {
-            assertEquals(List.of(), shots.getLast().result().collapses());
-            assertEquals(0, fall.strength(), "The laser's animation comes between: it comes straight down");
-            assertNull(fall.from());
-        } else {
-            assertEquals(1, fall.strength(), .01f, "An AC/20 pushes at full strength");
-            assertEquals(atlas, fall.from().coords(), "It falls away from the Atlas");
+        var fall = shots.getFirst().collapses().getFirst();
+        assertEquals(ROOF, fall.coords());
+        assertEquals(1, fall.strength(), .01f, "An AC/20 pushes at full strength");
+        assertEquals(atlas, fall.from().coords(), "It falls away from the Atlas");
+        assertTrue(events.stream().noneMatch(BoardScene.TileTransition.class::isInstance), "It falls once: " + brief(events));
+    }
+
+    /** A point-blank shot lands in the movement phase, and units still use the building until that ends: it falls then. */
+    @Test
+    void whatAShotOfTheMovementPhaseTakesDownStandsUntilThatPhaseEnds() throws Exception {
+        var frames = play("Atlas AS7-D.mtf", new Coords(11, 10), 0, Map.of("1209", "bldg_elev:2;building:1:0;bldg_cf:10"),
+              GamePhase.MOVEMENT, (manager, game, attacker) -> {
+                  // As the server does for the time of the shot (TWGameManager#processPointblankShotCFR).
+                  game.setPhase(GamePhase.FIRING);
+                  fire(manager, game, attacker, List.of("ISAC20"));
+                  manager.send(new Packet(megamek.common.net.enums.PacketCommand.PHASE_CHANGE, GamePhase.MOVEMENT_REPORT));
+              });
+        var shot = shots(frames).getFirst();
+        assertEquals(List.of(BoardLocation.of(ROOF, 0)), shot.result().collapses());
+        assertEquals(List.of(), shot.collapses());
+        assertEquals(List.of(ROOF), frames.moved().timeline().stream().filter(BoardScene.TileTransition.class::isInstance)
+              .flatMap(event -> ((BoardScene.TileTransition) event).collapses().stream())
+              .map(BoardScene.TileTransition.Collapse::coords).toList());
+    }
+
+    /**
+     * An Atlas's three Thumper shells of one phase, each on a light building of its own: each building comes down as its
+     * own shell goes off, the next one's shell still in flight. The end of the phase, when the rules bring all three
+     * down, plays no second fall and holds up nothing.
+     */
+    @Test
+    void eachShellBringsItsOwnBuildingDownAsItLands() throws Exception {
+        var targets = List.of(ROOF, new Coords(11, 12), new Coords(6, 11));
+        var building = "bldg_elev:2;building:1:0;bldg_cf:10";
+        var frames = shell(targets, targets.stream().collect(
+              java.util.stream.Collectors.toMap(Coords::getBoardNum, at -> building)), gunner -> { });
+        var shells = shots(frames);
+        assertEquals(targets.stream().map(at -> List.of(BoardLocation.of(at, 0))).toList(),
+              shells.stream().map(shell -> shell.result().collapses()).toList(), "Each shell takes its own building");
+        var played = played(frames);
+        for (int index = 0; index < targets.size(); index++) {
+            assertEquals(played.landed().get(shells.get(index).result().id()), played.fell().get(targets.get(index)), .03,
+                  "Building " + index + " comes down as its shell lands");
         }
+        assertEquals(List.of(), frames.moved().timeline().stream().filter(BoardScene.TileTransition.class::isInstance).toList(),
+              "The phase's end brings nothing more down");
+    }
+
+    /**
+     * A Storm Raider stands on the roof at 1209, which one shell takes down, and a Dervish on a building that the next
+     * leaves too weak to carry it (CF 45), for which the server names no attack. The Storm Raider falls with its building
+     * as that shell lands, and only once, though the game has it up there until the phase ends; the Dervish's building
+     * holds until then and comes down under it.
+     */
+    @Test
+    void aUnitFallsOnceWithTheStructureItStandsOn() throws Exception {
+        var weak = new Coords(11, 12);
+        var frames = shell(List.of(ROOF, weak), Map.of(ROOF.getBoardNum(), "bldg_elev:2;building:2:0;bldg_cf:75",
+              weak.getBoardNum(), "bldg_elev:2;building:3:0;bldg_cf:120"), gunner -> {
+                  onRoof(add(gunner.getGame(), "Storm Raider STM-R4.mtf", 2, ROOF));
+                  onRoof(add(gunner.getGame(), "Dervish DV-11DK.mtf", 3, weak));
+              });
+        var events = frames.moved().timeline();
+        var shells = shots(frames);
+        assertEquals(List.of(List.of(BoardLocation.of(ROOF, 0)), List.of()),
+              shells.stream().map(shell -> shell.result().collapses()).toList());
+        assertEquals(List.of("[2.0, 0.0] standing", "[0.0, 0.0] lying"), falls(events, 2), "Down with its roof, then off its feet");
+        assertEquals(List.of("[2.0, 0.0] lying"), falls(events, 3), "Down with its roof as the phase ends");
+        assertEquals(List.of(weak), events.stream().filter(BoardScene.TileTransition.class::isInstance)
+              .flatMap(event -> ((BoardScene.TileTransition) event).collapses().stream())
+              .map(BoardScene.TileTransition.Collapse::coords).toList(), "The phase's end brings down only the building left");
+        var played = played(frames);
+        double first = played.landed().get(shells.getFirst().result().id()), last = played.landed().get(shells.getLast().result().id());
+        assertEquals(first, played.fell().get(ROOF), .03);
+        assertEquals(first, played.down().get(2), .7, "The Storm Raider falls with its building: " + played.down());
+        assertTrue(played.down().get(2) < last, "Before the next shell lands");
+        assertTrue(played.fell().get(weak) > last && played.down().get(3) > last, "The Dervish's holds: " + played.down());
+    }
+
+    /** A unit's falls in the timeline: the elevations it falls from and to, and how it ends up. */
+    private static List<String> falls(List<BoardScene.Animation> events, int unit) {
+        return events.stream().filter(BoardScene.Movement.class::isInstance).map(BoardScene.Movement.class::cast)
+              .filter(move -> move.entityId() == unit).map(move -> move.path().stream().map(BoardScene.Waypoint::elevation).toList()
+                    + (move.path().getLast().proneCause() == ProneCause.NONE ? " standing" : " lying")).toList();
+    }
+
+    private static void onRoof(Entity unit) {
+        unit.setElevation(2);
+        // The shells that take the roof from under it must not destroy it.
+        for (int location = 0; location < unit.locations(); location++) { unit.initializeArmor(80, location); }
+    }
+
+    /** An Atlas far off fires a Thumper shell at each of the targets in turn, and the phase resolves, to its end. */
+    private static Frames shell(List<Coords> targets, Map<String, String> structures, Outfit others) throws Exception {
+        return play("Atlas AS7-D.mtf", new Coords(3, 3), 3, structures, GamePhase.OFFBOARD, atlas -> {
+            atlas.addEquipment(EquipmentType.get("ISThumper"), Mek.LOC_LEFT_ARM);
+            atlas.addEquipment(EquipmentType.get("ISThumperAmmo"), Mek.LOC_RIGHT_ARM);
+            others.add(atlas);
+        }, (manager, game, atlas) -> {
+            int tube = atlas.getWeaponList().stream().filter(gun -> gun.getType() == EquipmentType.get("ISThumper"))
+                  .findFirst().map(atlas::getEquipmentNum).orElseThrow();
+            for (Coords at : targets) {
+                var target = new HexTarget(at, game.getBoard(), Targetable.TYPE_HEX_ARTILLERY);
+                var action = new ArtilleryAttackAction(MOVER, target.getTargetType(), target.getId(), tube, game);
+                action.setTurnsTilHit(0);
+                game.addAttack(new ArtilleryWeaponDistantFireHandler(
+                      new ToHitData(TargetRoll.AUTOMATIC_SUCCESS, "a sure hit"), action, game, manager));
+            }
+            call(manager, "handleAttacks");
+            call(manager, "applyBuildingDamage");
+        });
+    }
+
+    /**
+     * When each shot of a played timeline landed, each structure started to fall and each unit on a roof was down on the
+     * ground, in playback seconds.
+     */
+    private record Played(Map<java.util.UUID, Double> landed, Map<Coords, Double> fell, Map<Integer, Double> down) { }
+
+    private static Played played(Frames frames) {
+        var played = new Played(new java.util.HashMap<>(), new java.util.HashMap<>(), new java.util.HashMap<>());
+        var playback = new UnitPlayback();
+        playback.accept(frames.initial().timeline(), frames.initial().scene(), ignored -> false);
+        playback.accept(frames.moved().timeline(), frames.moved().scene(), ignored -> false);
+        double clock = 0;
+        for (int tick = 0; tick < 5000 && playback.busy(); tick++) {
+            playback.advance(.02, UnitMotion.Speed.NORMAL);
+            double now = clock += .02 * UnitMotion.Speed.NORMAL.rate;
+            for (var shot : playback.attacks()) {
+                if (shot.seconds >= shot.contactSeconds) { played.landed().putIfAbsent(shot.event.result().id(), now); }
+            }
+            var falls = new ArrayList<BoardScene.TileTransition.Collapse>();
+            playback.takeHits().forEach(shot -> falls.addAll(shot.collapses()));
+            if (playback.transition() != null) { falls.addAll(playback.transition().collapses()); }
+            falls.forEach(fall -> played.fell().putIfAbsent(fall.coords(), now));
+            for (int unit : List.of(2, 3)) {
+                var motion = playback.motions.get(unit);
+                if (motion != null && motion.position().z < BoardGeometry.LEVEL * .1f) { played.down().putIfAbsent(unit, now); }
+            }
+        }
+        assertFalse(playback.busy());
+        return played;
     }
 
     /**
@@ -266,6 +399,10 @@ class GpuCollapseCauseTest {
             assertEquals(1, fall.strength(), .01f, fall.coords() + " comes down at full strength");
             assertEquals(groundZero, fall.from().coords(), fall.coords() + " falls away from ground zero");
         }
+    }
+
+    private static List<BoardScene.Combat> shots(Frames frames) {
+        return frames.moved().timeline().stream().filter(BoardScene.Combat.class::isInstance).map(BoardScene.Combat.class::cast).toList();
     }
 
     /** The timeline in short: each event's kind and, for a scene change, the hexes it brings down. */
@@ -389,6 +526,16 @@ class GpuCollapseCauseTest {
      */
     private static Frames play(String unit, Coords start, int facing, Map<String, String> structures, GamePhase phase,
           ServerWork work) throws Exception {
+        return play(unit, start, facing, structures, phase, ignored -> { }, work);
+    }
+
+    /** What a play adds to its unit before the game starts. */
+    private interface Outfit {
+        void add(Entity unit) throws Exception;
+    }
+
+    private static Frames play(String unit, Coords start, int facing, Map<String, String> structures, GamePhase phase,
+          Outfit outfit, ServerWork work) throws Exception {
         Compute.setRNG(new MMRandom() {
             private final java.util.Random others = new java.util.Random(7);
             @Override public int randomInt(int maxValue) { return maxValue == 6 ? 4 : others.nextInt(maxValue); }
@@ -419,9 +566,10 @@ class GpuCollapseCauseTest {
             game.addPlayer(player.getId(), player);
             client.getGame().addPlayer(player.getId(), player.copy());
         }
-        Entity mover = add(game, unit, start);
+        Entity mover = add(game, unit, MOVER, start);
         mover.setFacing(facing);
         mover.setSecondaryFacing(facing);
+        outfit.add(mover);
         mover.loadAllWeapons();
         game.setupTeams();
         game.createVictoryConditions();
@@ -459,16 +607,15 @@ class GpuCollapseCauseTest {
             work.run(manager, game, mover);
             long done = System.nanoTime();
             collapseTaken = Long.MAX_VALUE;
-            // A collapse no path follows waits out the source's hold; its timer then captures it. Each added structure
-            // that comes down does so in a scene change of its own.
+            // A collapse no path follows waits out the source's hold; its timer then captures it. The scene shows each
+            // added structure gone by then.
             List<Coords> added = structures.keySet().stream().map(hex ->
                   new Coords(Integer.parseInt(hex.substring(0, 2)) - 1, Integer.parseInt(hex.substring(2)) - 1)).toList();
             List<BoardScene.Animation> timeline = new ArrayList<>();
             GpuBoardSource.Frame moved = null;
             for (long deadline = System.nanoTime() + 5_000_000_000L; System.nanoTime() < deadline
-                  && (timeline.stream().noneMatch(BoardScene.TileTransition.class::isInstance)
-                        || !added.stream().allMatch(at -> timeline.stream().anyMatch(event ->
-                              event instanceof BoardScene.TileTransition transition && transition.collapses(at)))); ) {
+                  && (moved == null || (added.isEmpty() ? timeline.stream().noneMatch(BoardScene.TileTransition.class::isInstance)
+                        : !gone(moved.scene(), added))); ) {
                 Thread.sleep(50);
                 SwingUtilities.invokeAndWait(() -> { });
                 moved = source.takeFrame();
@@ -487,6 +634,12 @@ class GpuCollapseCauseTest {
         }
     }
 
+    /** Whether the structures or woods at the hexes are gone from the scene. */
+    private static boolean gone(BoardScene scene, List<Coords> hexes) {
+        return hexes.stream().map(scene::tile).noneMatch(tile -> BoardScene.TileTransition.structure(tile)
+              || tile.features().stream().anyMatch(feature -> feature.kind() == BoardScene.FeatureKind.TREE));
+    }
+
     /** The packet as the client receives it: a copy, never the server's own objects. */
     private static Packet received(Packet packet) throws Exception {
         var bytes = new ByteArrayOutputStream();
@@ -494,9 +647,9 @@ class GpuCollapseCauseTest {
         try (var in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) { return (Packet) in.readObject(); }
     }
 
-    private static Entity add(Game game, String file, Coords position) throws Exception {
+    private static Entity add(Game game, String file, int id, Coords position) throws Exception {
         Entity entity = new MekFileParser(new File("testresources/megamek/common/units/" + file)).getEntity();
-        entity.setId(MOVER);
+        entity.setId(id);
         entity.setOwner(game.getPlayer(LOCAL));
         entity.setPosition(position);
         entity.setDeployed(true);

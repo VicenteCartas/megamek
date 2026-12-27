@@ -1303,9 +1303,8 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
 
         /**
          * A building, fuel tank or bridge span coming down at {@code coords}, as its tile stood {@code before}: pushed
-         * by the hit that brought it down, if it follows that attack's animation, of {@code strength} 0 to 1 coming
-         * {@code from} where it was fired (null, 0: it comes straight down under its own weight), with the units that
-         * stood on it as {@code loads}.
+         * by the hit that brought it down, of {@code strength} 0 to 1 coming {@code from} where it was fired (null, 0: it
+         * comes straight down under its own weight), with the units that stood on it as {@code loads}.
          */
         record Collapse(Coords coords, Tile before, float strength, Waypoint from, List<Waypoint> loads) {
             Collapse {
@@ -1313,7 +1312,7 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
             }
         }
 
-        /** The hit that brought a structure down, which its collapse falls away from when it follows that hit. */
+        /** The hit that brought a structure down, which its collapse falls away from. */
         record Hit(float strength, Waypoint from) { }
 
         /**
@@ -1366,6 +1365,12 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
                 }
             }
             return changes.isEmpty() && collapses.isEmpty() ? null : new TileTransition(after.boardId(), changes, collapses);
+        }
+
+        /** This change without the structures at {@code fallen}, which are down already; null when nothing is left of it. */
+        TileTransition without(java.util.Set<Coords> fallen) {
+            var left = collapses.stream().filter(collapse -> !fallen.contains(collapse.coords())).toList();
+            return changes.isEmpty() && left.isEmpty() ? null : new TileTransition(boardId, changes, left);
         }
 
         /** The structure on {@code old} coming down after {@code hit} (null: its own weight), with who stood on it. */
@@ -1434,13 +1439,19 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
     /**
      * Target type is captured with the visible event, independently of its chosen model or sprite. An attacker off the
      * map (off-board artillery) has no place on the board to show, so the camera frames only its target.
-     * {@code attackerClan} decides a mixed-tech weapon's look (laser colour).
+     * {@code attackerClan} decides a mixed-tech weapon's look (laser colour). The structures it brings down
+     * ({@code collapses}) fall as it lands, though the rules bring them down only as the phase ends.
      */
     record Combat(megamek.common.ResolvedAttack result, Unit attacker, Unit target, Waypoint destination,
-          boolean conventionalInfantryTarget, boolean attackerOffBoard, boolean attackerClan, FlightLeg flight) implements Animation {
+          boolean conventionalInfantryTarget, boolean attackerOffBoard, boolean attackerClan, FlightLeg flight,
+          List<TileTransition.Collapse> collapses) implements Animation {
+        Combat {
+            collapses = List.copyOf(collapses);
+        }
+
         Combat(megamek.common.ResolvedAttack result, Unit attacker, Unit target, Waypoint destination,
               boolean conventionalInfantryTarget, boolean attackerOffBoard, boolean attackerClan) {
-            this(result, attacker, target, destination, conventionalInfantryTarget, attackerOffBoard, attackerClan, null);
+            this(result, attacker, target, destination, conventionalInfantryTarget, attackerOffBoard, attackerClan, null, List.of());
         }
 
         Combat(megamek.common.ResolvedAttack result, Unit attacker, Unit target, Waypoint destination) {

@@ -174,14 +174,11 @@ final class GpuBoardSource implements BoardSource {
      */
     private final List<BoardScene.Combat> deaths = new ArrayList<>();
     /**
-     * EDT: the hexes whose structure the last attack shown brought down, with its hit, which their collapse falls away
-     * from when it follows that attack's animation (recordStructureHit, BoardScene.TileTransition.Hit). The next attack
-     * ends it, and so does the first capture published in a later phase than {@link #structureHitsPhase} of round
-     * {@link #structureHitsRound}: the rules bring a structure down as the phase ends.
+     * EDT: the hexes whose structure an attack or a strike shown brought down, which the rules bring down only as the
+     * phase ends: it falls with that event (BoardScene.Combat#collapses, Detonation#collapses), not again with the scene
+     * that shows it gone, and the units on it are down on the ground (shownElevation).
      */
-    private final Map<Coords, BoardScene.TileTransition.Hit> structureHits = new HashMap<>();
-    private int structureHitsRound = -1;
-    private GamePhase structureHitsPhase;
+    private final Set<Coords> fallen = new HashSet<>();
     /**
      * The attack being resolved, for the trees its checkpoint shows gone (publishScene): the hexes whose woods the server
      * names it thinned or cleared (ResolvedAttack#cleared) and the hit they break away from; none outside its phase.
@@ -693,13 +690,11 @@ final class GpuBoardSource implements BoardSource {
                             if (captures.isEmpty() || !captures.peek().strike().id().equals(result.id())) { return; }
                             var capture = captures.peek();
                             var before = capture.before();
+                            var after = before.boardGeneration() == next.boardGeneration() ? next.scene() : null;
+                            var falls = strikeCollapses(result, before.scene(), after);
                             publishScene(next, true);
                             var consequences = capture.consequences();
                             captures.pop();
-                            // A conventional explosion names all it brings down; the hits of what set it off stay.
-                            if (result.kind() != megamek.common.NuclearDetonation.Kind.EXPLOSION) { recordBlast(result, before.scene()); }
-                            var after = before.boardGeneration() == next.boardGeneration() ? next.scene() : null;
-                            var falls = strikeCollapses(result, before.scene(), after);
                             int reach = result.degradation() < 1 ? -1 : result.baseDamage() / result.degradation();
                             var felled = after == null ? List.<BoardScene.Detonation.Felled>of()
                                   : felled(before.scene(), after, at -> result.coords().distance(at) <= reach);
@@ -1165,13 +1160,13 @@ final class GpuBoardSource implements BoardSource {
         Frame before = capture();
         synchronized (this) {
             publishScene(before, true);
-            // After that checkpoint: a collapse it shows still takes the preceding attack's hit.
-            recordStructureHit(result, attacker);
+            // After that checkpoint: the trees it shows gone still break away from the preceding attack.
+            recordTreeHit(result);
             // No death plays after an attack resolved after it.
             queueDeaths(true);
             var combat = new BoardScene.Combat(result, firing, receiving, destination,
                   target != null && target.isConventionalInfantry(), attacker.isOffBoard(), attacker.isClan(),
-                  flightLeg(attacker, result));
+                  flightLeg(attacker, result), attackCollapses(result, attacker, before.scene()));
             if (result.kind() == megamek.common.ResolvedAttack.Kind.DEATH) { deaths.add(combat); }
             else { queueAnimation(combat); }
         }
@@ -1192,38 +1187,57 @@ final class GpuBoardSource implements BoardSource {
         return unitWaypoint(actor, cell, launch.elevation(), launch.facing(), actor.getAltitude(), launch.form());
     }
 
-    /**
-     * Remembers the hit of an attack whose damage brought structures down (the server's ResolvedAttack#collapses), for
-     * each one's collapse to fall away from if it follows this attack's animation (structureHits); any attack ends the
-     * last one's. A weapon's strength is its damage per hit, a physical attack's the damage the rules give it; a death
-     * from above comes from above the hex, a shell from where it landed, at half its strength beside it. Only very strong
-     * hits push: an AC/20 (20 a hit) at full strength, a Gauss rifle (15) at half; a PPC (10), a machine gun or a missile
-     * brings a building straight down.
-     */
-    private void recordStructureHit(megamek.common.ResolvedAttack result, Entity attacker) {
+    /** The trees an attack takes down break away from it, whatever its strength (publishScene). */
+    private void recordTreeHit(megamek.common.ResolvedAttack result) {
         if (result.kind() == megamek.common.ResolvedAttack.Kind.DEATH) { return; }
-        // The trees it takes down break away from it, whatever its strength (publishScene).
-        var shot = result.shot();
-        Coords landing = shot != null && shot.artillery() && shot.impact() != null ? shot.impact().coords() : null;
         treeHexes = result.cleared().stream().filter(hex -> hex.boardId() == view.getBoardId()).map(megamek.common.board.BoardLocation::coords)
               .collect(Collectors.toSet());
-        treeHit = new BoardScene.TileTransition.Hit(1, hitFrom(result, landing));
+        treeHit = new BoardScene.TileTransition.Hit(1, hitFrom(result, GpuArtilleryBlast.landing(result)));
         treeHitRound = view.game.getRoundCount();
         treeHitPhase = view.game.getPhase();
-        structureHits.clear();
-        // The server names them only for a hit, or a shell that landed, even scattered.
-        if (result.collapses().isEmpty()) { return; }
-        structureHitsRound = view.game.getRoundCount();
-        structureHitsPhase = view.game.getPhase();
+    }
+
+    /**
+     * The structures an attack's damage brings down (the server's ResolvedAttack#collapses), each falling away from its
+     * hit. A weapon's strength is its damage per hit, a physical attack's the damage the rules give it; a death from
+     * above comes from above the hex, a shell from where it landed, a nuclear round's as a strike's does. Only very
+     * strong hits push: an AC/20 (20 a hit) at full strength, a Gauss rifle (15) at half; a PPC (10), a machine gun or a
+     * missile brings a building straight down. Beside the hex it strikes a hit pushes at half its strength, and what
+     * falls farther off, the rest of a building or of a bridge, comes straight down.
+     */
+    private List<BoardScene.TileTransition.Collapse> attackCollapses(megamek.common.ResolvedAttack result, Entity attacker,
+          BoardScene before) {
+        if (result.collapses().isEmpty()) { return List.of(); }
+        var shot = result.shot();
+        Coords struck = GpuArtilleryBlast.impact(result);
+        var from = hitFrom(result, GpuArtilleryBlast.landing(result));
         float damage = shot != null ? (float) shot.damagePerHit() : physicalDamage(result, attacker);
         float strength = Math.min(1, (damage - 10) / 10);
-        if (strength <= 0) { return; }
-        var from = hitFrom(result, landing);
-        for (var hex : result.collapses()) {
-            if (hex.boardId() != view.getBoardId()) { continue; }
-            structureHits.put(hex.coords(), new BoardScene.TileTransition.Hit(
-                  landing == null || landing.equals(hex.coords()) ? strength : strength * .5f, from));
+        var stats = GpuArtilleryBlast.nuclearStats(shot);
+        var zero = stats == null ? null : before.tile(struck);
+        // At the hex's level: the round's impact height adds its target's, which would drive the structures down.
+        var strike = zero == null ? null : new megamek.common.NuclearDetonation(result.id(), before.boardId(), zero.coords(),
+              zero.elevation(), stats.baseDamage, stats.degradation, stats.secondaryRadius, stats.craterDepth);
+        return collapses(result.collapses(), before, at -> strike != null ? BoardScene.TileTransition.blast(strike, at)
+              : strength <= 0 || struck.distance(at) > 1 ? null
+                    : new BoardScene.TileTransition.Hit(struck.equals(at) ? strength : strength * .5f, from));
+    }
+
+    /**
+     * The structures of {@code before} at {@code hexes} that still stand, coming down now, each with its hit. In the
+     * movement phase (a point-blank shot, an engine that blows up) none: units still move over them until it ends.
+     */
+    private List<BoardScene.TileTransition.Collapse> collapses(java.util.Collection<megamek.common.board.BoardLocation> hexes,
+          BoardScene before, java.util.function.Function<Coords, BoardScene.TileTransition.Hit> hits) {
+        if (view.game.getPhase().isMovement()) { return List.of(); }
+        List<BoardScene.TileTransition.Collapse> result = new ArrayList<>();
+        for (var hex : hexes) {
+            var tile = hex.boardId() == before.boardId() ? before.tile(hex.coords()) : null;
+            if (tile != null && BoardScene.TileTransition.structure(tile) && fallen.add(hex.coords())) {
+                result.add(BoardScene.TileTransition.collapse(before, tile, hits.apply(hex.coords())));
+            }
         }
+        return result;
     }
 
     /** Where an attack's hit comes from: a shell from where it landed, a death from above from above, else its attacker. */
@@ -1238,41 +1252,18 @@ final class GpuBoardSource implements BoardSource {
     private static final int DFA_HEIGHT = 12;
 
     /**
-     * A nuclear strike as the hit on every structure of {@code before} in its reach (structureHits), which it pushes away
-     * from ground zero: what its crater takes at full strength, what its blast reaches at the strength its damage there
-     * gives, as an attack's damage per hit does (recordStructureHit). The rules' blast loses its degradation each hex out
-     * (TWGameManager#doExplosion); its crater reaches twice its depth.
-     */
-    private void recordBlast(megamek.common.NuclearDetonation strike, BoardScene before) {
-        structureHits.clear();
-        structureHitsRound = view.game.getRoundCount();
-        structureHitsPhase = view.game.getPhase();
-        for (var tile : before.tiles()) {
-            if (!BoardScene.TileTransition.structure(tile)) { continue; }
-            var hit = BoardScene.TileTransition.blast(strike, tile.coords());
-            if (hit != null) { structureHits.put(tile.coords(), hit); }
-        }
-    }
-
-    /**
-     * Everything a strike brings down, each pushed away from ground zero (recordBlast): what its own checkpoint
+     * Everything a strike brings down, each pushed away from ground zero (TileTransition#blast): what its own checkpoint
      * ({@code after}, null on another board) shows gone, and what the server names it took to CF 0, which the rules bring
-     * down at the phase's end; their later transition finds them fallen already.
+     * down at the phase's end.
      */
     private List<BoardScene.TileTransition.Collapse> strikeCollapses(megamek.common.NuclearDetonation strike,
           BoardScene before, BoardScene after) {
-        Map<Coords, BoardScene.TileTransition.Collapse> falls = new LinkedHashMap<>();
-        var crater = after == null ? null : BoardScene.TileTransition.of(before, after,
-              at -> BoardScene.TileTransition.blast(strike, at));
-        if (crater != null) { crater.collapses().forEach(collapse -> falls.put(collapse.coords(), collapse)); }
-        for (var at : strike.collapses()) {
-            var tile = at.boardId() == strike.boardId() ? before.tile(at.coords()) : null;
-            if (tile != null && BoardScene.TileTransition.structure(tile) && !falls.containsKey(at.coords())) {
-                falls.put(at.coords(), BoardScene.TileTransition.collapse(before, tile,
-                      BoardScene.TileTransition.blast(strike, at.coords())));
-            }
-        }
-        return List.copyOf(falls.values());
+        java.util.function.Function<Coords, BoardScene.TileTransition.Hit> hits = at -> BoardScene.TileTransition.blast(strike, at);
+        var crater = after == null ? null : BoardScene.TileTransition.of(before, after, hits);
+        List<BoardScene.TileTransition.Collapse> falls = new ArrayList<>();
+        if (crater != null) { crater.collapses().stream().filter(collapse -> fallen.add(collapse.coords())).forEach(falls::add); }
+        falls.addAll(collapses(strike.collapses(), before, hits));
+        return falls;
     }
 
     /**
@@ -1370,25 +1361,21 @@ final class GpuBoardSource implements BoardSource {
         if (frame != null && frame.scene() == null) { frame = null; }
         // A nuclear strike's captures leave what it brings down to its completion, which plays it right after its flash.
         var lifts = frame != null && frame.boardGeneration() == next.boardGeneration()
-              ? BoardScene.TileTransition.of(frame.scene(), next.scene(), captures.isEmpty() ? structureHits::get : null)
+              ? BoardScene.TileTransition.of(frame.scene(), next.scene(), captures.isEmpty() ? at -> null : null)
               : null;
+        if (lifts != null) { lifts = lifts.without(fallen); }
         boolean collapses = lifts != null && !lifts.collapses().isEmpty();
         if (collapses && holdCollapse(detectGear)) { return; }
         // A collapse held back in the movement phase stays that phase's, whichever the game has moved on to since.
         boolean moving = view.game.getPhase().isMovement() || collapseHeldSince != 0;
         collapseHeldSince = 0;
-        if (collapses) { lifts.collapses().forEach(collapse -> structureHits.remove(collapse.coords())); }
-        // This capture took the hits of its phase's last attack or strike; one of a later phase finds none left.
-        if (view.game.getRoundCount() != structureHitsRound || view.game.getPhase() != structureHitsPhase) {
-            structureHits.clear();
-        }
         // The units that stood on a structure coming down fall with it, after it starts to give way; one whose weight
         // brings it down steps onto it first.
         List<BoardScene.Movement> falls = new ArrayList<>();
         List<BoardScene.Movement> steps = new ArrayList<>();
         if (collapses && moving) { lifts = stepsOnto(lifts, next, steps, falls); }
         Set<Integer> stepped = steps.stream().map(BoardScene.Movement::entityId).collect(Collectors.toSet());
-        if (collapses && !detectGear) {
+        if (!detectGear && (collapses || !fallen.isEmpty())) {
             falls(lifts, next).stream().filter(fall -> !stepped.contains(fall.entityId())).forEach(falls::add);
         }
         if (detectGear && frame != null && frame.boardGeneration() == next.boardGeneration()) {
@@ -1448,6 +1435,12 @@ final class GpuBoardSource implements BoardSource {
               || (!pendingEvents.isEmpty() && !(pendingEvents.getLast() instanceof BoardScene.SceneUpdate)) || !broken.isEmpty()) {
             queueAnimation(new BoardScene.SceneUpdate(next.scene(), broken, broken.isEmpty() ? null : treeHit));
         }
+        // Down by the rules as well now, with the units that stood on it.
+        fallen.removeIf(at -> {
+            var tile = next.scene().tile(at);
+            return (tile == null || !BoardScene.TileTransition.structure(tile)) && view.game.getEntitiesVector().stream()
+                  .noneMatch(entity -> at.equals(entity.getPosition()) && stranded(entity, at, entity.getElevation()));
+        });
         frame = next;
     }
 
@@ -1560,8 +1553,9 @@ final class GpuBoardSource implements BoardSource {
     }
 
     /**
-     * The falls of the units that stood on a structure {@code transition} brings down, for a capture that does not look
-     * for forced moves, a path's: every unit but the mover, whose path the capture has just queued.
+     * The falls of the units that stood on a structure {@code transition} (null for none) or an attack ({@link #fallen})
+     * brings down, for a capture that does not look for forced moves, a path's: every unit but the mover, whose path the
+     * capture has just queued.
      */
     private List<BoardScene.Movement> falls(BoardScene.TileTransition transition, Frame next) {
         Map<Integer, BoardScene.Unit> before = new HashMap<>();
@@ -1569,7 +1563,8 @@ final class GpuBoardSource implements BoardSource {
         List<BoardScene.Movement> result = new ArrayList<>();
         for (var unit : next.scene().units()) {
             var old = before.get(unit.id());
-            if (old == null || old.part() != unit.part() || unit.sensorContact() || !transition.collapses(old.location().coords())
+            if (old == null || old.part() != unit.part() || unit.sensorContact()
+                  || (transition == null || !transition.collapses(old.location().coords())) && !fallen.contains(old.location().coords())
                   || old.attachment() != null || unit.attachment() != null || !UnitMotion.forcedChange(old, unit)
                   || pendingEvents.stream().anyMatch(event -> event instanceof BoardScene.Movement move
                         && move.entityId() == unit.id())) { continue; }
@@ -1821,7 +1816,7 @@ final class GpuBoardSource implements BoardSource {
                     pendingEvents.clear();
                     deaths.clear();
                     captures.clear();
-                    structureHits.clear();
+                    fallen.clear();
                     collapseHeldSince = 0;
                 }
             }
@@ -1847,7 +1842,7 @@ final class GpuBoardSource implements BoardSource {
                 pendingEvents.clear();
                 deaths.clear();
                 captures.clear();
-                structureHits.clear();
+                fallen.clear();
                 collapseHeldSince = 0;
                 receivedAttacks.clear();
                 removalAttempts.clear();
@@ -2762,7 +2757,7 @@ final class GpuBoardSource implements BoardSource {
               ? unitWaypoint(entity, coords, facing)
               : footprint.size() > 1 && UnitFootprint.terrainSupported(entity.getMovementMode())
                     ? new BoardScene.Waypoint(coords, UnitFootprint.support(board, coords, footprint, elevation), facing)
-                    : waypoint(coords, sensor ? 0 : elevation + afloat(entity, coords, elevation), facing);
+                    : waypoint(coords, sensor ? 0 : shownElevation(entity, coords, elevation), facing);
         if (!sensor) {
             location = location.withAeroState(aeroState(entity, entity.getElevation(), airborne))
                   .withProneCause(proneCause(entity))
@@ -2791,6 +2786,23 @@ final class GpuBoardSource implements BoardSource {
     private BoardScene.Waypoint waypoint(Coords coords, float relativeElevation, int facing) {
         Hex hex = board == null ? null : board.getHex(coords);
         return new BoardScene.Waypoint(coords, relativeElevation + (hex == null ? 0 : hex.getLevel()), facing);
+    }
+
+    /**
+     * The elevation a unit is shown at: as the game has it, set in open water ({@link #afloat}), and down on the ground
+     * where an attack brought down the structure it stands on, which the game leaves it up on until the phase ends.
+     */
+    private float shownElevation(Entity entity, Coords coords, float elevation) {
+        if (stranded(entity, coords, elevation)) {
+            Hex hex = board.getHex(coords);
+            elevation = hex == null || hex.containsTerrain(Terrains.ICE) ? 0 : -hex.depth();
+        }
+        return elevation + afloat(entity, coords, elevation);
+    }
+
+    /** Whether the game still has the unit up on a structure that has come down under it ({@link #fallen}). */
+    private boolean stranded(Entity entity, Coords coords, float elevation) {
+        return elevation > 0 && fallen.contains(coords) && !airborne(entity);
     }
 
     /** Metres a floating hull lies under the drawn water, a hover skirt rides above it, a surfaced UMU lies under. */
@@ -2857,7 +2869,7 @@ final class GpuBoardSource implements BoardSource {
         if (form != null && form.altitude() > 0) { flightAltitude = form.altitude(); }
         BoardScene.Waypoint point = aero && elevation >= Aero.AERO_EFFECTIVE_ELEVATION && flightAltitude > 0
               ? waypoint(coords, flightAltitude, facing)
-              : waypoint(coords, elevation + afloat(entity, coords, elevation), facing);
+              : waypoint(coords, shownElevation(entity, coords, elevation), facing);
         // A real path elevation describes the displayed step; the final Entity may already have landed/taken off.
         return point.withAeroState(aeroState(aero, elevation, false)).withForm(form);
     }

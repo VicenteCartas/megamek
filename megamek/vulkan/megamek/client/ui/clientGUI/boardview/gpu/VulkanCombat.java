@@ -27,7 +27,6 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     private int sceneryCount, plumeCount;
     private GpuAttackEffects effects;
     private VulkanFalls falls;
-    VulkanFallClock strikes;
     private Color light;
     private BoardAtmosphere.Lighting sun;
     private BoardAtmosphere.Settings atmosphere;
@@ -94,7 +93,6 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         terrain = null;
         scenery = null;
         falls = null;
-        strikes = null;
     }
 
     void clearBoardEffects() {
@@ -234,12 +232,6 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         }
         effects.collect(camera.camera, this, casualties, clouds);
         if (effects.artilleryBlastCount() == 0) { return; }
-        if (strikes != null && units.scene() != null) {
-            effects.artilleryStrikes((result, at) -> {
-                var strike = GpuArtilleryBlast.strike(units.scene(), result, at);
-                if (strike != null) { strikes.strike(strike); }
-            });
-        }
         if (ground.acceptsImpacts()) {
             effects.artilleryGroundMarks(ground.impacts);
             effects.artilleryScorches(ground.scorches);

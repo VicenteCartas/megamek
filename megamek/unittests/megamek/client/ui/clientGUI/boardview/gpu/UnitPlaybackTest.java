@@ -23,6 +23,8 @@ import megamek.common.units.EntityMovementType;
 import megamek.common.units.ProneCause;
 import megamek.common.units.UnitLocation;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class UnitPlaybackTest {
     @Test
@@ -49,7 +51,7 @@ class UnitPlaybackTest {
                     var leg = new BoardScene.FlightLeg(new BoardScene.Waypoint(launch.translated(3), 3, 0),
                           new BoardScene.Waypoint(launch.translated(0), 3, 0));
                     events.add(new BoardScene.Combat(result, aircraft, null, new BoardScene.Waypoint(cell, 0, 0),
-                          false, false, false, leg));
+                          false, false, false, leg, List.of()));
                 }
             }
             var playback = new UnitPlayback();
@@ -145,6 +147,28 @@ class UnitPlaybackTest {
         }
     }
 
+    /** A hit shows every checkpoint up to the next action, with what it knocks away: the last one is prepared. */
+    @Test
+    void terrainBehindAKnockedAwayUnitIsPreparedBeforeTheHit() {
+        var attacker = UnitPlaybackFixture.unit(1, 0);
+        var victim = UnitPlaybackFixture.unit(2, 5);
+        var knocked = UnitPlaybackFixture.unit(2, 6);
+        var before = UnitPlaybackFixture.scene(attacker, victim);
+        var after = UnitPlaybackFixture.scene(attacker, knocked)
+              .withTiles(List.of(BoardScenes.tile(new Coords(0, 0), BoardScene.Biome.NONE, -1)));
+        var playback = new UnitPlayback();
+        playback.accept(List.of(new BoardScene.SceneUpdate(before),
+              UnitPlaybackFixture.attack(attacker, victim, ResolvedAttack.Kind.SHOT, true), new BoardScene.SceneUpdate(before),
+              new BoardScene.Movement(2, 0, List.of(victim.location(), knocked.location()), EntityMovementType.MOVE_NONE, 0, 0),
+              new BoardScene.SceneUpdate(after)), after, ignored -> false);
+        playback.advance(0, UnitMotion.Speed.NORMAL);
+        assertEquals(before.tiles(), playback.present(after).tiles());
+        var prepared = playback.preparingTerrain();
+        while (playback.attack().seconds < playback.attack().contactSeconds) { playback.advance(.01, UnitMotion.Speed.NORMAL); }
+        assertEquals(after.tiles(), playback.present(after).tiles());
+        assertEquals(after.tiles(), prepared.tiles());
+    }
+
     /**
      * A volley changes the terrain once, as its last shot lands: until then all of its shots are incoming, the ones
      * already landed too. A volley dropped with the queue leaves none.
@@ -214,6 +238,84 @@ class UnitPlaybackTest {
         playback.finish();
         assertTrue(playback.takeDetonations().isEmpty(), "Finishing after contact must not emit a second blast");
         assertEquals(after.units(), playback.present(after).units());
+    }
+
+    /** What a shot brings down is known while it flies and handed over once, as it lands; a review never repeats it. */
+    @Test
+    void eachShotBringsItsStructuresDownOnceAsItLandsOrIsSkipped() {
+        var gunner = UnitPlaybackFixture.unit(1, 0);
+        var target = UnitPlaybackFixture.unit(2, 1);
+        var scene = UnitPlaybackFixture.scene(gunner, target);
+        var first = bringsDown(UnitPlaybackFixture.attack(gunner, target, ResolvedAttack.Kind.SHOT, true), new Coords(3, 3));
+        var second = bringsDown(UnitPlaybackFixture.attack(target, gunner, ResolvedAttack.Kind.SHOT, true), new Coords(5, 5));
+        var playback = new UnitPlayback();
+        playback.accept(List.of(new BoardScene.SceneUpdate(scene), first, new BoardScene.SceneUpdate(scene), second,
+              new BoardScene.SceneUpdate(scene)), scene, ignored -> false);
+        playback.advance(0, UnitMotion.Speed.NORMAL);
+        assertEquals(Set.of(new Coords(3, 3), new Coords(5, 5)), playback.doomed(false), "Known before either lands");
+        assertEquals(Set.of(new Coords(3, 3)), playback.falling());
+        var hits = new ArrayList<BoardScene.Combat>();
+        while (hits.isEmpty() && playback.busy()) {
+            assertTrue(playback.attacks().stream().noneMatch(shot -> shot.seconds > shot.terrainSeconds() + .02));
+            playback.advance(.02, UnitMotion.Speed.NORMAL);
+            hits.addAll(playback.takeHits());
+        }
+        assertEquals(List.of(first), hits);
+        assertEquals(Set.of(new Coords(5, 5)), playback.doomed(false));
+        playback.review(first);
+        for (int tick = 0; tick < 1000 && playback.reviewing(); tick++) {
+            playback.advance(.02, UnitMotion.Speed.NORMAL);
+            assertEquals(List.of(), playback.takeHits(), "A review brings nothing down again");
+        }
+        playback.finish();
+        assertEquals(List.of(second), playback.takeHits(), "The skipped shot's building is gone all the same");
+        assertEquals(Set.of(), playback.doomed(false));
+    }
+
+    /**
+     * The first shot of a volley takes the roof from under a unit while the next target still waits for its own. The game
+     * shows the unit down as it takes the next shot, so its fall comes between the two, or after both.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void aUnitFallsWithItsRoofBeforeTheVolleysLastShotLands(boolean between) {
+        var gunner = UnitPlaybackFixture.unit(1, 0);
+        var first = UnitPlaybackFixture.unit(2, 2);
+        var next = UnitPlaybackFixture.unit(4, 6);
+        var roof = new BoardScene.Waypoint(new Coords(3, 3), 1, 0);
+        var up = UnitPlaybackFixture.unit(3, 3).at(roof);
+        var down = up.at(new BoardScene.Waypoint(roof.coords(), 0, 0));
+        var before = UnitPlaybackFixture.scene(gunner, first, up, next);
+        var after = UnitPlaybackFixture.scene(gunner, first, down, next);
+        var hit = bringsDown(UnitPlaybackFixture.attack(gunner, first, ResolvedAttack.Kind.SHOT, true), roof.coords());
+        var other = UnitPlaybackFixture.attack(gunner, next, ResolvedAttack.Kind.SHOT, true);
+        var fall = new BoardScene.Movement(3, 0, List.of(roof, down.location()), EntityMovementType.MOVE_NONE, 0, 0, down);
+        var playback = new UnitPlayback();
+        var start = new BoardScene.SceneUpdate(before);
+        var end = new BoardScene.SceneUpdate(after);
+        playback.accept(between ? List.of(start, hit, fall, end, other) : List.of(start, hit, other, fall, end), after,
+              ignored -> false);
+        playback.advance(0, UnitMotion.Speed.NORMAL);
+        assertEquals(2, playback.attacks().size(), "One volley");
+        var shot = playback.attacks().getFirst();
+        var last = playback.attacks().getLast();
+        while (!playback.motions.containsKey(3)) { playback.advance(.02, UnitMotion.Speed.NORMAL); }
+        assertEquals(shot.contactSeconds, shot.seconds, .021, "It falls as the shot that took its roof lands");
+        assertTrue(last.seconds + .2f < last.contactSeconds, "The volley's last shot is still to land");
+        for (float height = Float.POSITIVE_INFINITY; playback.busy(); playback.advance(.02, UnitMotion.Speed.NORMAL)) {
+            var motion = playback.motions.get(3);
+            float now = motion != null ? motion.position().z
+                  : playback.present(after).units().get(2).location().elevation() * BoardGeometry.LEVEL;
+            assertTrue(now <= height + 1e-3f, "Once down it stays down");
+            height = now;
+        }
+        assertEquals(down.location(), playback.present(after).units().get(2).location());
+    }
+
+    private static BoardScene.Combat bringsDown(BoardScene.Combat shot, Coords at) {
+        var tile = BoardScenes.newTile(at, 0, -1, false, 0, null, List.of(), List.of());
+        return new BoardScene.Combat(shot.result(), shot.attacker(), shot.target(), shot.destination(), false, false, false,
+              null, List.of(new BoardScene.TileTransition.Collapse(at, tile, 0, null, List.of())));
     }
 
     @Test

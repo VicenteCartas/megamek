@@ -704,7 +704,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         camera.update(board);
         camera.camera[19] = seconds;
         geometryMoved |= elevators.apply(cmd, batch);
-        geometryMoved |= falls.apply(cmd, batch);
+        geometryMoved |= falls.apply(cmd, batch, cutaways);
         if (timings != null) { timings.begin(cmd); }
         orientSun();
         boolean showWeather = !eid && !board.tactical();

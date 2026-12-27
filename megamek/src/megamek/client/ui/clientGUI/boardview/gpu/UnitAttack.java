@@ -91,6 +91,8 @@ final class UnitAttack {
     private record HitPoint(UnitPose target, String location, int seed) { }
     private final Map<HitPoint, UnitPicking.SurfacePoint> hitPoints = new HashMap<>();
     float seconds;
+    /** What it brings down has started to fall (UnitPlayback#takeHits). */
+    boolean struck;
     float delay;
     float receivedAt;
     float jitter;

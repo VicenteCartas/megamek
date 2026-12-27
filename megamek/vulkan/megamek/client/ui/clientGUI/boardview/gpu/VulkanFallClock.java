@@ -7,6 +7,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import megamek.common.NuclearDetonation;
 import megamek.common.board.Coords;
@@ -60,7 +62,11 @@ final class VulkanFallClock {
     private final Map<Key, Start> started = new HashMap<>();
     private final Set<Coords> condemned = new HashSet<>();
     private BoardScene.TileTransition transition;
-    private List<BoardScene.Tile> source, hidden;
+    /** The tiles of a scene without its structures at some hexes: one list, however often it is asked for. */
+    private record Cleared(List<BoardScene.Tile> source, Set<Coords> gone, List<BoardScene.Tile> tiles) {
+        boolean of(BoardScene scene, Set<Coords> hexes) { return source == scene.tiles() && gone.equals(hexes); }
+    }
+    private Cleared shown, ahead;
     private double clock, prune;
 
     double seconds() { return clock; }
@@ -69,10 +75,13 @@ final class VulkanFallClock {
     void clear() {
         clock = prune = 0;
         transition = null;
-        source = hidden = null;
+        shown = ahead = null;
         started.clear();
         condemned.clear();
     }
+
+    /** Skipped: nothing is seen to fall, but what an attack or a strike brought down stays gone. */
+    void skip() { started.clear(); }
 
     void advance(double seconds, BoardScene.TileTransition change, float progress) {
         if (seconds > 0 && (change == null || progress > 0 || change.collapses().isEmpty())) {
@@ -85,14 +94,35 @@ final class VulkanFallClock {
         if (change == transition) { return; }
         transition = change;
         if (change == null || change.collapses().isEmpty()) { return; }
-        var first = FallForm.first(change);
+        var first = FallForm.first(change.collapses());
         for (var fall : change.collapses()) {
-            if (!condemned.contains(fall.coords())) {
-                started.putIfAbsent(new Key(fall.coords(), null),
-                      new Start(clock + FallForm.delay(first, fall.coords()), fall, null, 0, 0, false, clock));
-            }
+            started.putIfAbsent(new Key(fall.coords(), null), collapse(first, fall, clock));
         }
     }
+
+    /** A structure that gives way under its own weight or a hit, after those nearer to {@code first}. */
+    private Start collapse(Coords first, BoardScene.TileTransition.Collapse fall, double cleared) {
+        return new Start(clock + FallForm.delay(first, fall.coords()), fall, null, 0, 0, false, cleared);
+    }
+
+    /** The structures a shot brings down as it lands: a nuclear round's with its front. */
+    void hit(BoardScene.Combat shot) {
+        var stats = GpuArtilleryBlast.nuclearStats(shot.result().shot());
+        var first = FallForm.first(shot.collapses());
+        for (var fall : shot.collapses()) {
+            condemn(fall, stats == null ? collapse(first, fall, Double.POSITIVE_INFINITY)
+                  : front(GpuArtilleryBlast.impact(shot.result()), GpuArtilleryBlast.nuclearRadius(stats), false,
+                        fall.coords(), fall));
+        }
+    }
+
+    /** The rules bring it down later, so the terrain loses it now and its debris lies there until then. */
+    private void condemn(BoardScene.TileTransition.Collapse fall, Start start) {
+        if (condemned.add(fall.coords())) { started.putIfAbsent(new Key(fall.coords(), null), start); }
+    }
+
+    /** Whether an attack or a strike brought down the hex's structure, which the rules still have standing. */
+    boolean condemned(Coords at) { return condemned.contains(at); }
 
     void broken(BoardScene.SceneUpdate hit) {
         if (hit.hit() == null || hit.hit().from() == null) { return; }
@@ -107,52 +137,74 @@ final class VulkanFallClock {
         if (event.collapses().isEmpty() && event.felled().isEmpty()) { return; }
         var result = event.result();
         float radius = GpuArtilleryBlast.nuclearRadius(result.stats());
+        boolean explosion = result.kind() == NuclearDetonation.Kind.EXPLOSION;
         for (var fall : event.collapses()) {
-            if (condemned.add(fall.coords())) {
-                source = hidden = null;
-                started.putIfAbsent(new Key(fall.coords(), null), front(result, fall.coords(), radius, fall));
-            }
+            condemn(fall, front(result.coords(), radius, explosion, fall.coords(), fall));
         }
         for (var grove : event.felled()) {
-            var start = front(result, grove.coords(), radius, null);
+            var start = front(result.coords(), radius, explosion, grove.coords(), null);
             for (var tree : grove.trees()) { started.putIfAbsent(new Key(grove.coords(), tree), start); }
         }
     }
 
-    private Start front(NuclearDetonation strike, Coords at, float radius, BoardScene.TileTransition.Collapse fall) {
-        Coords origin = strike.coords();
+    private Start front(Coords origin, float radius, boolean explosion, Coords at, BoardScene.TileTransition.Collapse fall) {
         float distance = Vector2.dst(BoardGeometry.centerX(origin), BoardGeometry.centerY(origin),
               BoardGeometry.centerX(at), BoardGeometry.centerY(at));
         float speed = GpuArtilleryBlast.SECONDS_PER_PLAYBACK;
         float near = 1 - Math.clamp(distance / radius, 0, 1);
-        boolean explosion = strike.kind() == NuclearDetonation.Kind.EXPLOSION;
         boolean burst = explosion && fall != null && fall.before().cover().structure() == BoardScene.Cover.FUEL_TANK;
         return new Start(clock + GpuArtilleryBlast.shockArrival(distance, radius) / speed, fall, origin,
               explosion ? 0 : 1 + 3 * near * near, GpuArtilleryBlast.shockSlowness(distance, radius) / speed, burst,
               fall == null ? clock : Double.POSITIVE_INFINITY);
     }
 
-    /** A strike can condemn a building before its rules checkpoint at phase end. Retain its original footing. */
+    /**
+     * The scene without what attacks and strikes brought down before the rules' checkpoint at the phase's end. Once a
+     * scene shows it gone itself, that one's rubble takes the place of the debris.
+     */
     BoardScene present(BoardScene scene) {
         if (condemned.isEmpty()) { return scene; }
-        if (source != scene.tiles()) {
-            source = scene.tiles();
-            var tiles = new ArrayList<>(source);
+        if (shown == null || !shown.of(scene, condemned)) {
             condemned.removeIf(at -> {
                 var tile = scene.tile(at);
-                if (tile == null || !BoardScene.TileTransition.structure(tile)) {
-                    // Keep settled fragments at rest until the gameplay checkpoint supplies real rubble.
-                    started.computeIfPresent(new Key(at, null), (key, start) -> start.clearedAt(clock));
-                    return true;
-                }
-                var standing = tile.features().stream().filter(f -> f.kind() != BoardScene.FeatureKind.BUILDING
-                      && f.kind() != BoardScene.FeatureKind.FUEL_TANK && !"bridge".equals(f.asset())
-                      && !(BoardRail.route(f) && RailRoute.onDeck(f.decoration()))).toList();
-                tiles.set(VulkanScene.id(scene, at) - 1, tile.withStanding(standing));
-                return false;
+                if (tile != null && BoardScene.TileTransition.structure(tile)) { return false; }
+                // Keep settled fragments at rest until the gameplay checkpoint supplies real rubble.
+                started.computeIfPresent(new Key(at, null), (key, start) -> start.clearedAt(clock));
+                return true;
             });
-            hidden = condemned.isEmpty() ? source : List.copyOf(tiles);
+            shown = cleared(scene, condemned);
         }
-        return scene.withTerrain(hidden, scene.ground());
+        return scene.withTerrain(shown.tiles(), scene.ground());
+    }
+
+    /** A scene still to come as {@link #present} will show it, with the structures at {@code doomed} down as well. */
+    BoardScene forecast(BoardScene scene, Set<Coords> doomed) {
+        var gone = new HashSet<>(condemned);
+        gone.addAll(doomed);
+        if (gone.isEmpty()) { return scene; }
+        if (ahead == null || !ahead.of(scene, gone)) { ahead = cleared(scene, gone); }
+        return scene.withTerrain(ahead.tiles(), scene.ground());
+    }
+
+    /** What a board built with {@code scene} shows once those of its {@code armed} structures that are down have fallen. */
+    BoardScene fallen(BoardScene scene, Predicate<Coords> armed) {
+        var gone = condemned.stream().filter(armed).collect(Collectors.toSet());
+        return gone.isEmpty() ? scene : scene.withTerrain(cleared(scene, gone).tiles(), scene.ground());
+    }
+
+    /** Without the structures, on their original footing. */
+    private static Cleared cleared(BoardScene scene, Set<Coords> gone) {
+        List<BoardScene.Tile> tiles = null;
+        for (var at : gone) {
+            var tile = scene.tile(at);
+            if (tile == null) { continue; }
+            var standing = tile.features().stream().filter(f -> f.kind() != BoardScene.FeatureKind.BUILDING
+                  && f.kind() != BoardScene.FeatureKind.FUEL_TANK && !"bridge".equals(f.asset())
+                  && !(BoardRail.route(f) && RailRoute.onDeck(f.decoration()))).toList();
+            if (standing.size() == tile.features().size()) { continue; }
+            if (tiles == null) { tiles = new ArrayList<>(scene.tiles()); }
+            tiles.set(VulkanScene.id(scene, at) - 1, tile.withStanding(standing));
+        }
+        return new Cleared(scene.tiles(), Set.copyOf(gone), tiles == null ? scene.tiles() : List.copyOf(tiles));
     }
 }

@@ -2,6 +2,7 @@
 package megamek.client.ui.clientGUI.boardview.gpu;
 
 import java.util.Comparator;
+import java.util.List;
 
 import megamek.common.board.Coords;
 import org.megamek.render.math.BoundingBox;
@@ -71,8 +72,8 @@ final class FallForm {
     }
 
     /** A failure travels from the loaded hex or the strongest hit. Units follow the same playback clock. */
-    static Coords first(BoardScene.TileTransition transition) {
-        return transition.collapses().stream().max(Comparator.comparing(
+    static Coords first(List<BoardScene.TileTransition.Collapse> collapses) {
+        return collapses.stream().max(Comparator.comparing(
               (BoardScene.TileTransition.Collapse collapse) -> !collapse.loads().isEmpty())
               .thenComparingDouble(BoardScene.TileTransition.Collapse::strength)).orElseThrow().coords();
     }

@@ -418,6 +418,25 @@ precedence: catch up first, discard consequences that could restore its identity
 play the public flash. Board changes clear retained blast effects. Detonations are live timeline events, with no replay
 card in the report log.
 
+### Structures an attack takes down
+
+The rules bring a structure whose CF an attack took down only as the phase ends, but it falls as that attack lands. The
+server names them on the attack (`ResolvedAttack#collapses`: the hexes it took to CF 0 and those that fall with them, as
+the rest of a building past half its hexes). `GpuBoardSource#attackCollapses` puts them on the `Combat` event with the hit
+that pushes them, `UnitPlayback#takeHits` hands each shot's over once, at its own contact or when it is skipped, and
+`VulkanFallClock#hit` starts them, a nuclear round's with its front. The structure is gone from the board from then on,
+and its debris lies there until the phase's end brings the rubble. `GpuBoardSource#fallen` keeps those hexes until then:
+the scene that shows them gone plays no second fall, and a unit on such a roof or bridge falls with it and is shown on the
+ground, though the game still has it up there. It may land on its feet and be knocked down only as the phase ends, when the
+rules roll its fall. What no attack names (a building too weak for the units on it, a gun the player cannot see) still
+comes down as the phase ends. So does what a shot of the movement phase takes down: units still move over it until then.
+
+New terrain takes a few tenths of a second to build and shells can land closer together, so the board is armed for the
+queued attacks (`VulkanFalls#capture`): it draws their buildings as ever and keeps their pieces beside them, and each
+building's pieces take its place as its own shot lands, without new terrain. Its lamps, its paint on the ground and the
+light baked around it stay until the next terrain. A bridge's span is part of the terrain and falls once the terrain
+without it is there, prepared while the shot is in flight; the Classic graphics rebuild for every structure.
+
 ### Trees an attack takes down
 
 The server names on an attack the hexes whose woods or jungle its damage thinned or cleared

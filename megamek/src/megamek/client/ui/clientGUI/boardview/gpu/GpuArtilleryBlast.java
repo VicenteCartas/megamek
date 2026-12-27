@@ -253,8 +253,6 @@ final class GpuArtilleryBlast {
         megamek.common.NuclearDetonation.Kind kind;
         /** Its scorch has been handed to the terrain (scorches). */
         boolean scorched;
-        /** Its attack's collapses have been handed to the terrain (strikes). */
-        boolean struck;
 
         Blast(Vector3 ground, @Nullable Vector3 opening, @Nullable ResolvedAttack.Shot profile,
               @Nullable UnitAttack attack, int key, AreaEffectHelper.FuelAirStrength fuelAirStrength,
@@ -424,23 +422,16 @@ final class GpuArtilleryBlast {
         return type == null ? null : AreaEffectHelper.getNukeStats(type);
     }
 
-    /** Structures already condemned by this combat round give way with its visible front. */
-    static @Nullable BoardScene.Detonation strike(BoardScene scene, ResolvedAttack result, Coords landing) {
-        var stats = nuclearStats(result.shot());
-        var ground = scene == null ? null : scene.tile(landing);
-        if (stats == null || ground == null) { return null; }
-        // At the hex's level: the round's impact height adds its target's, which would drive the structures down.
-        var record = new megamek.common.NuclearDetonation(result.id(), scene.boardId(), landing,
-              ground.elevation(), stats.baseDamage, stats.degradation, stats.secondaryRadius, stats.craterDepth);
-        List<BoardScene.TileTransition.Collapse> falls = new ArrayList<>();
-        for (var at : result.collapses()) {
-            var tile = at.boardId() == scene.boardId() ? scene.tile(at.coords()) : null;
-            if (tile != null && BoardScene.TileTransition.structure(tile)) {
-                falls.add(BoardScene.TileTransition.collapse(scene, tile,
-                      BoardScene.TileTransition.blast(record, at.coords())));
-            }
-        }
-        return falls.isEmpty() ? null : new BoardScene.Detonation(record, falls);
+    /** Where an artillery shell came down; null for any other attack. */
+    static @Nullable Coords landing(ResolvedAttack result) {
+        var shot = result.shot();
+        return shot != null && shot.artillery() && shot.impact() != null ? shot.impact().coords() : null;
+    }
+
+    /** The hex an attack strikes: where its shell came down, or its target's. */
+    static Coords impact(ResolvedAttack result) {
+        var landing = landing(result);
+        return landing == null ? result.target().coords() : landing;
     }
 
     /**
@@ -787,21 +778,6 @@ final class GpuArtilleryBlast {
      * over its Degradation in hexes, where the damage reaches nothing, and its crater twice its Crater Depth (the rules'
      * one level less every two hexes).
      */
-    /**
-     * Each nuclear round's blast, once, as it goes off: its attack's result and the hex it landed in, whose collapses
-     * fall with its front.
-     */
-    void strikes(java.util.function.BiConsumer<megamek.common.ResolvedAttack, Coords> receiver) {
-        for (Blast blast : blasts) {
-            if (blast.struck || !nuclear(blast) || blast.attack == null || blast.targetHex == null || blast.seconds < 0) {
-                continue;
-            }
-            blast.struck = true;
-            var result = blast.attack.event.result();
-            if (!result.collapses().isEmpty()) { receiver.accept(result, blast.targetHex); }
-        }
-    }
-
     void scorches(Consumer<GpuGroundDamage.Scorch> receiver) {
         for (Blast blast : blasts) {
             if (!nuclear(blast) || blast.scorched || blast.seconds < 0) { continue; }

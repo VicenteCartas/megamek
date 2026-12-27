@@ -7,6 +7,7 @@ import static org.lwjgl.glfw.GLFW.glfwWaitEventsTimeout;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -18,6 +19,7 @@ import java.util.function.UnaryOperator;
 
 import megamek.client.ui.boardeditor.BoardEditorSession.Tool;
 import megamek.client.ui.clientGUI.BoardGraphics;
+import megamek.common.board.Coords;
 import megamek.logging.MMLogger;
 import org.megamek.render.vulkan.VulkanDevice;
 import org.megamek.render.vulkan.VulkanPipelineCache;
@@ -179,7 +181,7 @@ final class VulkanBoardLoop {
             timeline.take(source, 0);
             if (source.isClosed() || !events(view)) { return null; }
             if (!geometryCurrent(revision.picking(), state, view.ui().switches(source.uiPreferences()))
-                  || !sameTerrain(scene)) {
+                  || !sameTerrain(scene, timeline.scene())) {
                 continue;
             }
             installedDetail = request.lod;
@@ -257,16 +259,20 @@ final class VulkanBoardLoop {
         private Future<VulkanScene.Revision> pending;
         private VulkanEditorStroke stroke;
         private BoardScene target;
-        private boolean forecast;
+        private boolean forecast, arming;
 
         TerrainLoad(VulkanScene.Palettes palette) { this.palette = palette; }
 
         int percent() { return pending == null ? -1 : request.progress.percent(); }
 
         private boolean matches(BoardScene wanted, BoardSwitches switches, VulkanEditorStroke active) {
-            return pending != null && request.current(switches)
-                  && request.scene.environment() == timeline.scene().environment()
-                  && (target.tiles() == wanted.tiles() || stroke != null && stroke == active);
+            if (pending == null || !request.current(switches)
+                  || request.scene.environment() != timeline.scene().environment()) { return false; }
+            if (target.tiles() == wanted.tiles() || stroke != null && stroke == active) { return true; }
+            // What a shot brought down since falls in place on this board.
+            if (!sameTerrain(timeline.fallen(target, request.armed::contains), wanted)) { return false; }
+            target = wanted;
+            return true;
         }
 
         private void start(BoardScene.Landscape terrain, BoardSwitches switches, VulkanEditorStroke active,
@@ -275,25 +281,41 @@ final class VulkanBoardLoop {
             stroke = active;
             target = terrain.source();
             forecast = ahead;
+            arming = false;
             var state = boardState();
             if (ahead && state != null) { state = state.forecast(); }
             request = new VulkanScene.Load(terrain, camera, lighting.apply(timeline.atmosphere()), state,
                   timeline.playback.reviewing() || timeline.history.replaying(), switches, classic);
             if (edits != null) { request.palette = palette; }
             if (source.isGameplay() || timeline.collapsing()) { request.fallSource = timeline.fallSource(); }
+            if (source.isGameplay() && !classic) { request.armed = timeline.armed(); }
             var job = request;
             boolean printable = source instanceof GpuMapSource;
             pending = loader.submit(() -> job.build(edits, printable));
         }
 
-        void anticipate(BoardSwitches switches) {
-            var next = source.isGameplay() && !timeline.playback.reviewing() && !timeline.history.replaying()
-                  ? timeline.preparingTerrain() : null;
+        /**
+         * Prepares the next change of the terrain while its shot is in flight. Before that, a board with the same terrain
+         * on which the queued attacks bring their structures down in place: true once it is ready. The Classic board draws
+         * its structures into its columns, which have no pieces.
+         */
+        boolean anticipate(BoardSwitches switches, Set<Coords> installed) {
+            boolean live = source.isGameplay() && !timeline.playback.reviewing() && !timeline.history.replaying();
+            var armed = live && !classic && (pending == null || arming) ? timeline.arming() : Set.<Coords>of();
+            if (!installed.containsAll(armed)) {
+                if (!matches(timeline.landscape().source(), switches, null) || !request.armed.containsAll(armed)) {
+                    start(timeline.landscape(), switches, null, true);
+                    arming = true;
+                }
+                return pending.isDone();
+            }
+            var next = live ? timeline.preparingTerrain() : null;
             if (next == null || next.tiles() == timeline.landscape().source().tiles()) {
                 discard();
             } else if (!matches(next, switches, null)) {
                 start(BoardScene.Landscape.of(next, timeline.atmosphere(), timeline.landscape()), switches, null, true);
             }
+            return false;
         }
 
         boolean ready(BoardSwitches switches, VulkanEditorStroke active) throws IOException {
@@ -349,8 +371,7 @@ final class VulkanBoardLoop {
               && VulkanScene.sameLayers(settings.switches(), switches);
     }
 
-    private boolean sameTerrain(BoardScene installed) {
-        var next = timeline.scene();
+    private boolean sameTerrain(BoardScene installed, BoardScene next) {
         // A changed label, CF or turn number alone needs no geometry. Compare each publication just once.
         return next != null && (next.tiles() == installed.tiles() || (source.isGameplay() || host != null && host.preview())
               && TerrainEdits.sameTerrain(installed.tiles(), next.tiles(), classic)
@@ -458,7 +479,9 @@ final class VulkanBoardLoop {
                   || installedDetail == TerrainLod.COARSE && (detailScale > 1) != (scale > 1));
             if (!rebuild && !view.ui().draggingDetail()) { detailScale = scale; }
             boolean sameSettings = !rebuild && geometryCurrent(board.picking(), state, switches);
-            boolean upToDate = sameSettings && sameTerrain(installed);
+            // What a shot has brought down since falls in place on this board.
+            installed = timeline.fallen(installed, board.falls()::falls);
+            boolean upToDate = sameSettings && sameTerrain(installed, timeline.scene());
             boolean changing = !upToDate && !timeline.replaced() && !reload.running() && state == boardState()
                   && classic == (preferences.graphics() == BoardGraphics.CLASSIC)
                   && timeline.scene() != null;
@@ -468,8 +491,8 @@ final class VulkanBoardLoop {
             boolean moving = changing && sameSettings && !held && !classic && update.pending == null
                   && source.editorAuthoredGesture() && installed.environment() == timeline.scene().environment()
                   && board.picking().objects() != null && board.picking().objects().canMove(source.editorState().selection());
-            if (upToDate && !reload.running()) { update.anticipate(switches); }
-            boolean replace = reloadAssets || (changing ? !moving && update.ready(switches, view.input().stroke())
+            boolean arming = upToDate && !reload.running() && update.anticipate(switches, board.falls().armed());
+            boolean replace = reloadAssets || (changing || arming ? !moving && update.ready(switches, view.input().stroke())
                   : upToDate ? !updateUnits(view, first) : !reload.running() || timeline.scene() == null);
             if (replace) {
                 if (prepared == null) { source.setHover(null); }

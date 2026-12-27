@@ -21,6 +21,7 @@ import megamek.common.board.RailRoute;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.megamek.render.FloatArray;
 import org.megamek.render.InstancePass;
+import org.megamek.render.IntArray;
 import org.megamek.render.math.BoundingBox;
 import org.megamek.render.math.Matrix4;
 import org.megamek.render.math.Vector3;
@@ -29,6 +30,7 @@ import org.megamek.render.vulkan.VulkanIndexedBatch;
 /** The installed board supplies the exact placements. The next board owns the transient draws until they settle. */
 final class VulkanFalls {
     private static final int STRIDE = InstancePass.INSTANCE_FLOATS;
+    private static final float[] HIDDEN = new float[STRIDE];
     private enum Power { UNCHANGED, UNTIL_IMPACT, OFF }
     private record Part(VulkanModel model, Matrix4 pose, int paint, Power power) { }
     private record Moving(List<Part> pieces, boolean span, int treeOrder) { }
@@ -52,8 +54,29 @@ final class VulkanFalls {
     private boolean dusty, retire;
     private float gravity;
     private BoardScene scene;
+    private Set<Coords> armed = Set.of();
 
-    void capture(BoardScene scene) { this.scene = scene; }
+    /**
+     * The board draws the buildings and tanks at {@code armed} as ever, and keeps their pieces beside them: what is
+     * coming down soon falls in place then, without waiting for the terrain.
+     */
+    void capture(BoardScene scene, Set<Coords> armed) {
+        this.scene = scene;
+        this.armed = armed;
+    }
+
+    Set<Coords> armed() { return armed; }
+
+    /** Whether the hex's structure falls in place. */
+    boolean falls(Coords at) { return armed.contains(at) && sites.containsKey(new Key(at, null)); }
+
+    /** Whether this board draws the feature until its pieces take its place. */
+    boolean arms(Coords at, BoardScene.Feature feature) { return armed.contains(at) && feature != null && structure(feature); }
+
+    private static boolean structure(BoardScene.Feature feature) {
+        return feature.kind() == BoardScene.FeatureKind.BUILDING || feature.kind() == BoardScene.FeatureKind.FUEL_TANK
+              || BoardRail.route(feature) && RailRoute.onDeck(feature.decoration());
+    }
 
     void structure(Coords at, BoardScene.Feature feature, VulkanModel model, Matrix4 pose, int mask, int paint,
           BitSet unpowered) {
@@ -63,8 +86,7 @@ final class VulkanFalls {
             return;
         }
         if (mask != 0 && (mask & VulkanLod.display(VulkanLod.MIDDLE)) == 0) { return; }
-        if (feature.kind() == BoardScene.FeatureKind.BUILDING || feature.kind() == BoardScene.FeatureKind.FUEL_TANK
-              || BoardRail.route(feature) && RailRoute.onDeck(feature.decoration())) {
+        if (structure(feature)) {
             var power = feature.kind() != BoardScene.FeatureKind.BUILDING ? Power.UNCHANGED
                   : unpowered.get(scene.index(at)) ? Power.OFF : Power.UNTIL_IMPACT;
             keep(new Key(at, null), model, pose, paint, power);
@@ -87,7 +109,9 @@ final class VulkanFalls {
         if (scene == null) { return null; }
         var active = new HashMap<Key, Moving>();
         for (var site : sites.values()) {
-            if (site.event != null && (!site.finished || site.dust(clock.seconds()))) {
+            // Until its first frame, a board has not looked up what it carries on from the last one.
+            if (site.event == null ? Double.isNaN(installed) && !standing.containsKey(site.key)
+                  : !site.finished || site.dust(clock.seconds())) {
                 active.put(site.key, new Moving(site.parts, site.span, site.treeOrder));
             }
         }
@@ -101,6 +125,8 @@ final class VulkanFalls {
         final boolean wet, span;
         final float[] motion = new float[FallForm.MOTION_FLOATS];
         final BoundingBox pivots = new BoundingBox().inf();
+        /** Where an armed board draws the structure whole, with its panes and at every level of detail. */
+        final IntArray whole = new IntArray(0);
         VulkanFallClock.Start event;
         float earliest;
         boolean finished, joined;
@@ -160,32 +186,20 @@ final class VulkanFalls {
     /** Runs on the loader. A cancelled job may read these immutable inputs but never consumes a playback event. */
     void prepare(Source old, Map<Coords, BoardBridge.Shape> bridges, GpuAssets assets,
           BiConsumer<VulkanModel, FloatArray> append) {
-        if (scene == null || old == null || !TerrainEdits.sameBoard(old.scene(), scene)
-              || old.scene().environment() != scene.environment()) { return; }
-        old.moving().forEach((key, moving) -> {
-            if (!standing.containsKey(key)) {
-                sites.put(key, new Site(scene, key, moving.pieces(), moving.span()));
-            }
-        });
-        old.standing().forEach((key, parts) -> {
-            if (!standing.containsKey(key)) { sites.put(key, new Site(scene, key, parts, false)); }
-        });
-        old.bridges().forEach((at, shape) -> {
-            var before = BoardBridge.feature(old.scene().tile(at));
-            var next = BoardBridge.feature(scene.tile(at));
-            if (before == null || before.ruined() || next != null && !next.ruined()) { return; }
-            var span = VulkanBridgeFall.span(old.scene(), at, shape, bridges.get(at), assets);
+        if (scene == null) { return; }
+        for (var at : armed) {
             var key = new Key(at, null);
-            // The on-deck rail or maglev beam is a separate placement. A span need not have piers.
-            var parts = new ArrayList<>(old.standing().getOrDefault(key, List.of()));
-            if (span != null) { parts.add(new Part(span, new Matrix4(), 0xffffff, Power.UNCHANGED)); }
-            if (!parts.isEmpty()) { sites.put(key, new Site(scene, key, parts, true)); }
-        });
+            var parts = standing.get(key);
+            if (parts != null) { sites.put(key, new Site(scene, key, parts, false)); }
+        }
+        if (old != null && TerrainEdits.sameBoard(old.scene(), scene) && old.scene().environment() == scene.environment()) {
+            fallen(old, bridges, assets);
+        }
         if (sites.isEmpty()) { return; }
 
         int count = 0;
         for (var site : sites.values()) {
-            var moving = old.moving().get(site.key);
+            var moving = moving(old, site.key);
             if (moving == null) { count += site.parts.size(); }
             if (site.key.tree() != null) {
                 // A carried tree no longer appears among the standing features on its tile.
@@ -204,7 +218,7 @@ final class VulkanFalls {
               .thenComparingInt(s -> s.treeOrder));
         for (var site : ordered) {
             // A second terrain change must not fracture a moving wall a second time or change its pivot.
-            if (cuts > 0 && !old.moving().containsKey(site.key)) {
+            if (cuts > 0 && moving(old, site.key) == null) {
                 var parts = new ArrayList<Part>();
                 int budget = site.key.tree() == null ? cuts : 1;
                 for (var part : site.parts) {
@@ -229,6 +243,32 @@ final class VulkanFalls {
         records = new float[bodies.size() * STRIDE];
     }
 
+    private static Moving moving(Source old, Key key) { return old == null ? null : old.moving().get(key); }
+
+    /** What the installed board still has and this one no longer: its pieces in motion, and its structures and trees. */
+    private void fallen(Source old, Map<Coords, BoardBridge.Shape> bridges, GpuAssets assets) {
+        old.moving().forEach((key, moving) -> {
+            if (!standing.containsKey(key)) {
+                sites.put(key, new Site(scene, key, moving.pieces(), moving.span()));
+            }
+        });
+        old.standing().forEach((key, parts) -> {
+            // One that falls in place is still among the standing. Its pieces go on.
+            if (!standing.containsKey(key)) { sites.putIfAbsent(key, new Site(scene, key, parts, false)); }
+        });
+        old.bridges().forEach((at, shape) -> {
+            var before = BoardBridge.feature(old.scene().tile(at));
+            var next = BoardBridge.feature(scene.tile(at));
+            if (before == null || before.ruined() || next != null && !next.ruined()) { return; }
+            var span = VulkanBridgeFall.span(old.scene(), at, shape, bridges.get(at), assets);
+            var key = new Key(at, null);
+            // The on-deck rail or maglev beam is a separate placement. A span need not have piers.
+            var parts = new ArrayList<>(old.standing().getOrDefault(key, List.of()));
+            if (span != null) { parts.add(new Part(span, new Matrix4(), 0xffffff, Power.UNCHANGED)); }
+            if (!parts.isEmpty()) { sites.put(key, new Site(scene, key, parts, true)); }
+        });
+    }
+
     boolean present() { return !bodies.isEmpty(); }
     int pieces() { return bodies.size(); }
     void first(int instance) {
@@ -244,6 +284,16 @@ final class VulkanFalls {
             if (i != run.size && structure(run.items, i) != null) { continue; }
             if (start < i) { piles.add(new Pile(first + start / STRIDE, model, Arrays.copyOfRange(run.items, start, i))); }
             start = i + STRIDE;
+        }
+    }
+
+    /** Find the armed structures by the packer's tag, as a cutaway does its buildings, and consume it. */
+    void index(FloatArray instances, int first) {
+        for (int at = first; !armed.isEmpty() && at < instances.size; at += STRIDE) {
+            if (instances.items[at + 9] == 0) { continue; }
+            instances.items[at + 9] = 0;
+            var site = structure(instances.items, at);
+            if (site != null) { site.whole.add(at / STRIDE); }
         }
     }
 
@@ -295,9 +345,20 @@ final class VulkanFalls {
         this.gravity = gravity * FallForm.GRAVITY;
     }
 
-    boolean apply(VkCommandBuffer cmd, VulkanIndexedBatch batch) {
+    boolean apply(VkCommandBuffer cmd, VulkanIndexedBatch batch, VulkanCutaways cutaways) {
         if (clock == null || !present()) { return false; }
         boolean changed = sample();
+        for (var at : armed) {
+            var site = clock.condemned(at) || clock.get(new Key(at, null)) != null ? sites.get(new Key(at, null)) : null;
+            if (site == null || site.whole.isEmpty()) { continue; }
+            // Its pieces stand in its place from here on.
+            batch.beginUpdates(cmd);
+            for (int i = 0; i < site.whole.size; i++) { batch.updateInstances(cmd, site.whole.get(i), HIDDEN); }
+            batch.endUpdates(cmd);
+            site.whole.clear();
+            cutaways.remove(at);
+            changed = true;
+        }
         if (changed) {
             batch.beginUpdates(cmd);
             batch.updateInstances(cmd, firstInstance, records);
@@ -320,7 +381,7 @@ final class VulkanFalls {
     private boolean sample() {
         double now = clock.seconds();
         if (Double.isNaN(installed)) { installed = now; }
-        boolean changed = false, contacts = false, moving = false;
+        boolean changed = false, contacts = false, moving = false, waiting = false;
         dusty = false;
         for (var site : sites.values()) {
             var event = clock.get(site.key);
@@ -331,6 +392,7 @@ final class VulkanFalls {
                 if (event != null) { site.start(gravity); }
             }
             dusty |= site.dust(now);
+            waiting |= event == null && !site.whole.isEmpty();
             if (site.finished || event == null) { continue; }
             // A phase can last minutes. Its settled pieces need neither pose uploads nor shadow refreshes.
             changed |= now != last && (Double.isFinite(event.cleared()) || last - event.time() < FallForm.MAX_DURATION);
@@ -338,8 +400,7 @@ final class VulkanFalls {
             moving |= !site.finished;
         }
         if (contacts) { groupDust(); }
-        // A combat shot can first report a contact while collecting its effects, after the first cull.
-        retire = !moving && !dusty && (changed || Double.isFinite(last) || now - installed > FallForm.MAX_DURATION);
+        retire = !moving && !waiting && !dusty && (changed || Double.isFinite(last) || now - installed > FallForm.MAX_DURATION);
         if (!changed) { return false; }
         last = now;
         int offset = 0;
