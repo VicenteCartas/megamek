@@ -66,13 +66,15 @@ public final class VulkanPipelineCache implements AutoCloseable {
     /** A validated blob was supplied to a successful create call. The driver may still compile individual pipelines. */
     public boolean loaded() { return loaded; }
 
-    /** Keep the previous disk entry if the driver returns partial data or an atomic write is unavailable. */
+    /**
+     * Keep the previous disk entry if the driver returns partial data or an atomic write is unavailable. Data that no
+     * longer fits drops the entry instead, see {@link CacheFile#fits}.
+     */
     public boolean save() {
         if (handle == 0) { return false; }
         try (var stack = MemoryStack.stackPush()) {
             var size = stack.mallocPointer(1);
-            if (vkGetPipelineCacheData(device, handle, size, null) != VK_SUCCESS
-                  || !CacheFile.allowed(size.get(0))) { return false; }
+            if (vkGetPipelineCacheData(device, handle, size, null) != VK_SUCCESS || !file.fits(size.get(0))) { return false; }
             var bytes = memAlloc((int) size.get(0));
             try {
                 if (vkGetPipelineCacheData(device, handle, size, bytes) != VK_SUCCESS) { return false; }
@@ -113,6 +115,21 @@ public final class VulkanPipelineCache implements AutoCloseable {
         }
 
         static boolean allowed(long bytes) { return bytes >= HEADER && bytes <= MAX_BYTES; }
+
+        /**
+         * The driver never forgets a pipeline it was given, so a file carried from one version to the next fills up with
+         * shaders that no longer exist. Once it is full, drop it: the next start compiles what it uses and saves only that.
+         */
+        boolean fits(long bytes) {
+            if (bytes > MAX_BYTES) {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException | SecurityException ignored) {
+                    // The entry stays as it is and the next session tries again.
+                }
+            }
+            return allowed(bytes);
+        }
 
         int size() {
             try {

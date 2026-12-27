@@ -60,7 +60,7 @@ public final class VulkanMaterials implements AutoCloseable {
     private static final int SEARCHLIGHT_OFFSET = REFLECTION_OFFSET + 20;
     private static final int LIGHTNING_OFFSET = SEARCHLIGHT_OFFSET + MAX_SEARCHLIGHTS * 12;
     private static final int ENVIRONMENT_OFFSET = LIGHTNING_OFFSET + 4;
-    private static final int COVER_OFFSET = ENVIRONMENT_OFFSET + 4;
+    private static final int TINT_OFFSET = ENVIRONMENT_OFFSET + 4, COVER_OFFSET = TINT_OFFSET + 8;
     private static final float[] UNOBSTRUCTED = new float[8];
     private final VulkanDevice gpu;
     private final VulkanShadow shadow;
@@ -93,7 +93,7 @@ public final class VulkanMaterials implements AutoCloseable {
         }
     }
 
-    /** Optional world-aligned RGBA8 field and repeating square RGBA8 wave detail, largest mip first. */
+    /** Optional world-aligned RGBA8 field and repeating square RGBA8 details, largest mip first with all layers of each. */
     public record Water(int width, int height, Supplier<ByteBuffer> fieldPixels, int size, ByteBuffer detail,
           Exposure exposure, byte[] fieldDigest, int firstX, int firstY) {
         public Water(int width, int height, ByteBuffer field, int size, ByteBuffer detail, Exposure exposure) {
@@ -479,7 +479,9 @@ public final class VulkanMaterials implements AutoCloseable {
             }
             if (water.detail != null) {
                 int mips = Integer.SIZE - Integer.numberOfLeadingZeros(water.size);
-                planes[DETAIL] = new Plane(water.size, water.size, mips, 1, VK_FORMAT_R8G8B8A8_UNORM);
+                // A mip chain holds (4 size^2 - 1) / 3 texels a layer.
+                int sheets = water.detail.remaining() / ((4 * water.size * water.size - 1) / 3 * Integer.BYTES);
+                planes[DETAIL] = new Plane(water.size, water.size, mips, sheets, VK_FORMAT_R8G8B8A8_UNORM);
             }
         }
         if (atlas != null) {
@@ -696,8 +698,8 @@ public final class VulkanMaterials implements AutoCloseable {
     /** Finalize the retired slot after overlay uploads. Shadow and field preparation keep the immutable base set. */
     public void lighting(VkCommandBuffer cmd, float[] light, float[] camera, VulkanShadow near, float[] crop,
           VulkanCloudField clouds, float[] projection, float[] cover, float vegetationPhase,
-          float bladePixels, float daylight, boolean normalMaps,
-          boolean parallax, boolean specularAA, boolean softShadows) {
+          float bladePixels, float daylight, float contrast, boolean normalMaps,
+          boolean rockRelief, boolean specularAA, boolean softShadows) {
         if (current == base) {
             current = slot(cmd, null);
             if (current.image != null) {
@@ -718,9 +720,9 @@ public final class VulkanMaterials implements AutoCloseable {
         putLight(target.position(LIGHT_OFFSET - 6), light, vegetationPhase);
         target.put(crop).put(clouds == null ? CLEAR_SKY : projection);
         // The third word is the immutable vector count before the damage directory.
-        target.position(SURFACE_OFFSET).put(normalMaps ? 1 : 0).put(parallax ? 1 : 0);
+        target.position(SURFACE_OFFSET).put(normalMaps ? 1 : 0).put(rockRelief ? 1 : 0);
         target.position(SURFACE_OFFSET + 3).put((specularAA ? 1 : 0) | (softShadows ? 2 : 0));
-        target.put(WAVE_OFFSET + 2, bladePixels).put(WAVE_OFFSET + 3, daylight);
+        target.put(WAVE_OFFSET + 2, bladePixels).put(WAVE_OFFSET + 3, daylight).put(ENVIRONMENT_OFFSET + 2, contrast);
         // The three light rows and three live vegetation vectors precede the static layer table.
         target.position(COVER_OFFSET);
         if (target.hasRemaining()) { target.put(camera, 20, 12).put(cover, 12, 12); }
@@ -737,8 +739,10 @@ public final class VulkanMaterials implements AutoCloseable {
         current.board.mapped().putFloat(ENVIRONMENT_OFFSET * Float.BYTES, image == null ? -1 : gain);
     }
 
-    public void boardView(float gridShade, float detailTime) {
+    /** {@code tints} holds the linear gains on the board's ground, then on its clear water, four floats each. */
+    public void boardView(float gridShade, float detailTime, float[] tints) {
         var board = current.board.mapped();
+        for (int i = 0; i < 8; i++) { board.putFloat((TINT_OFFSET + i) * Float.BYTES, tints[i]); }
         board.putFloat((REFLECTION_OFFSET + 2) * Float.BYTES, gridShade);
         board.putFloat((ENVIRONMENT_OFFSET + 1) * Float.BYTES, detailTime);
     }

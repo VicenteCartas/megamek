@@ -161,7 +161,7 @@ public final class VulkanEffects implements AutoCloseable {
         private final FloatBuffer vertices;
         private final long stream;
         private int offset;
-        private boolean volumesBound, begun, plumes;
+        private boolean begun, plumes;
 
         private Pass(VkCommandBuffer cmd, VulkanTarget target, VulkanBuffer buffer) {
             this.cmd = cmd;
@@ -176,6 +176,12 @@ public final class VulkanEffects implements AutoCloseable {
             if (begun) { target.end(cmd); }
             if (terrain) { target.beginPlumes(cmd); }
             else { target.beginLines(cmd); }
+            if (!begun) {
+                try (var stack = MemoryStack.stackPush()) {
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0,
+                          stack.longs(volumes.descriptors(target, stack)), null);
+                }
+            }
             plumes = terrain;
             begun = true;
         }
@@ -227,11 +233,6 @@ public final class VulkanEffects implements AutoCloseable {
             append(source, 0, count);
             try (var stack = MemoryStack.stackPush()) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-                if (!volumesBound) {
-                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0,
-                          stack.longs(volumes.descriptors(target, stack)), null);
-                    volumesBound = true;
-                }
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 64, stack.floats(pixelToWorld));
                 vkCmdDraw(cmd, 14, count, 0, offset);
             }

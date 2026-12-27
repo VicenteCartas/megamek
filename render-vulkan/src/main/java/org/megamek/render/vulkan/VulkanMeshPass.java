@@ -270,8 +270,6 @@ public final class VulkanMeshPass implements AutoCloseable {
                 attributes.get(3).set(attributes.get(instance));
                 attributes.get(4).binding(1).location(12).offset(4 * Float.BYTES).format(VK_FORMAT_R32_UINT);
                 attributes.limit(5);
-            } else if (input == Input.TRANSMISSION) {
-                attributes.limit(instance + 2);
             } else if (solidDepth) {
                 // Just the position and the four transform records.
                 for (int i = 0; i < 4; i++) { attributes.get(i + 1).set(attributes.get(instance + i)); }

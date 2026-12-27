@@ -96,6 +96,18 @@ class VulkanPipelineCacheTest {
     }
 
     @Test
+    void anOutgrownCacheStartsAfresh() throws IOException {
+        var local = new CacheFile(directory, VENDOR, GPU, DRIVER, 8, uuid());
+        assertTrue(local.write(blob(VENDOR, GPU, 1)));
+        assertFalse(local.fits(0));
+        assertTrue(local.fits(local.size()));
+        assertNotEquals(0, local.size());
+        assertFalse(local.fits(128L << 20));
+        assertEquals(0, local.size());
+        assertTrue(local.write(blob(VENDOR, GPU, 2)));
+    }
+
+    @Test
     void inaccessibleDirectoryLeavesRenderingAvailable() throws IOException {
         var occupied = Files.createFile(directory.resolve("occupied"));
         var local = new CacheFile(occupied, VENDOR, GPU, DRIVER, 8, uuid());
