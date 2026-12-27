@@ -138,6 +138,7 @@ public class MissileMineClearanceHandler extends AmmoWeaponHandler {
         bMissed = roll.getIntValue() < toHit.getValue();
         // Set Margin of Success/Failure.
         toHit.setMoS(roll.getIntValue() - Math.max(2, toHit.getValue()));
+        reportAttackAnimation(!bMissed);
 
         if (bMissed) {
             // misses

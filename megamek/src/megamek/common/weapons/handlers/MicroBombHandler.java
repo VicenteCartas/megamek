@@ -35,12 +35,14 @@
 package megamek.common.weapons.handlers;
 
 import java.io.Serial;
+import java.util.Set;
 import java.util.Vector;
 
 import megamek.common.HexTarget;
 import megamek.common.Messages;
 import megamek.common.Player;
 import megamek.common.Report;
+import megamek.common.ResolvedAttack;
 import megamek.common.SpecialHexDisplay;
 import megamek.common.ToHitData;
 import megamek.common.actions.WeaponAttackAction;
@@ -97,7 +99,7 @@ public class MicroBombHandler extends AmmoWeaponHandler {
         } else {
             // magic number - BA-launched micro bombs only scatter 1 hex per TW-2018 p 228
             coords = Compute.scatter(coords, 1);
-            if (game.getBoard().contains(coords)) {
+            if (game.getBoard(target).contains(coords)) {
                 Report report = new Report(3195);
                 report.subject = subjectId;
                 report.add(coords.getBoardNum());
@@ -125,6 +127,11 @@ public class MicroBombHandler extends AmmoWeaponHandler {
                 return !bMissed;
             }
         }
+
+        // Shown as the high-explosive bomb it is dealt as, where it comes down
+        reportBombLanding(weapon, new ResolvedAttack.Shot("", Set.of(), true, false, 1, 0, true)
+              .withDamagePerHit(BombType.createBombByType(BombType.BombTypeEnum.HE).getDamagePerShot()),
+              coords, game.getHex(coords, target.getBoardId()).getLevel());
 
         // Deal bomb damage to the hit coordinates, with all that entails
         HexTarget dropHex = new HexTarget(coords, target.getBoardId(), target.getTargetType());

@@ -47,6 +47,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import jakarta.annotation.Nullable;
 import megamek.client.GamePause;
@@ -224,11 +225,40 @@ public class TWGameManager extends AbstractGameManager {
 
     /**
      * For the animation alone: the structure hex {@code coords} of {@code building} lost its last construction factor
-     * to the detonation or the attack being resolved, if any, which its collapse then plays as their doing.
+     * to the detonation or the attack being resolved, if any, which its collapse then plays as their doing, with the
+     * hexes still up that now fall with it (BuildingCollapseHandler#fallingWithTheRest). What an earlier loss brought
+     * down that way is named already.
      */
-    void noteCollapse(IBuilding building, Coords coords) {
+    private void noteCollapse(IBuilding building, Coords coords) {
         var capture = attackAnimationCapture.get();
-        if (capture != null) { capture.collapse(BoardLocation.of(coords, building.getBoardId())); }
+        if (capture == null) { return; }
+        Set<Coords> standing = new LinkedHashSet<>(building.getCoordsList());
+        standing.removeIf(hex -> building.getCurrentCF(hex, 0) <= 0);
+        standing.add(coords);
+        Set<Coords> named = Set.copyOf(BuildingCollapseHandler.fallingWithTheRest(building, standing));
+        standing.remove(coords);
+        Stream.concat(Stream.of(coords), BuildingCollapseHandler.fallingWithTheRest(building, standing).stream())
+              .filter(hex -> !named.contains(hex))
+              .forEach(hex -> capture.collapse(BoardLocation.of(hex, building.getBoardId())));
+    }
+
+    /**
+     * Damage leaves the structure hex {@code coords} the construction factor {@code cf}, at {@code level} where each
+     * floor has its own: the hex then falls with its lowest, and without another only gets shorter (TO:AR p. 120). Notes
+     * the hex it brings down (#noteCollapse); a fuel tank's explosion notes the tank itself.
+     */
+    void damageCF(IBuilding building, int cf, Coords coords, int level) {
+        boolean stood = building.getCurrentCF(coords, 0) > 0;
+        building.setCurrentCF(cf, coords, level);
+        if (stood && building.getCurrentCF(coords, 0) == 0 && !(building instanceof FuelTank)) {
+            noteCollapse(building, coords);
+        }
+    }
+
+    /** For the animation alone: the blast centred on the hex is being resolved, which tells a volley's shells apart. */
+    private void noteBlast(Coords centre, int boardId) {
+        var capture = attackAnimationCapture.get();
+        if (capture != null) { capture.blast(BoardLocation.of(centre, boardId)); }
     }
 
     /**
@@ -277,6 +307,16 @@ public class TWGameManager extends AbstractGameManager {
         Hex hex = centre == null ? null : game.getHex(centre, boardId);
         detonation(hex == null ? null : megamek.common.NuclearDetonation.explosion(java.util.UUID.randomUUID(), boardId,
               centre, hex.getLevel(), damage, reach), blast);
+    }
+
+    /**
+     * Runs {@code blast}, the rules' orbital bombardment of {@code damage} over {@code radius} hexes at {@code centre} on
+     * {@code boardId}, as a detonation (NuclearDetonation#orbitalBombardment; animation only).
+     */
+    public void orbitalBombardment(Coords centre, int boardId, int damage, int radius, Runnable blast) {
+        Hex hex = game.getHex(centre, boardId);
+        detonation(hex == null ? null : megamek.common.NuclearDetonation.orbitalBombardment(java.util.UUID.randomUUID(),
+              boardId, centre, hex.getLevel(), damage, radius), blast);
     }
 
     private final Vector<Report> mainPhaseReport = new Vector<>();
@@ -20889,10 +20929,8 @@ public class TWGameManager extends AbstractGameManager {
         // capture names on the completion what it brought down, which falls as its shock front passes.
         scheduledOrbitalBombardment.forEach(ob -> {
             Coords position = new Coords(ob.getX(), ob.getY());
-            Hex hex = game.getBoard().getHex(position);
-            detonation(hex == null ? null : megamek.common.NuclearDetonation.orbitalBombardment(
-                  java.util.UUID.randomUUID(), game.getBoard().getBoardId(), position, hex.getLevel(), ob.getDamage(),
-                  ob.getRadius()), () -> doOrbitalBombardment(position, ob.getDamage(), ob.getRadius()));
+            orbitalBombardment(position, game.getBoard().getBoardId(), ob.getDamage(), ob.getRadius(),
+                  () -> doOrbitalBombardment(position, ob.getDamage(), ob.getRadius()));
         });
         scheduledOrbitalBombardment.forEach(this::drawOrbitalBombardmentOnBoard);
         scheduledOrbitalBombardment.clear();
@@ -21052,6 +21090,7 @@ public class TWGameManager extends AbstractGameManager {
         if (vDesc == null) {
             vDesc = new Vector<>();
         }
+        noteBlast(position, game.getBoard().getBoardId());
 
         // First, crater the terrain.
         // All terrain, units, buildings... EVERYTHING in here is just gone.
@@ -21173,6 +21212,7 @@ public class TWGameManager extends AbstractGameManager {
             r = new Report(2415);
             r.add(tmpB.getName());
             addReport(r);
+            if (tmpB.getCurrentCF(position, 0) > 0) { noteCollapse(tmpB, position); }
             tmpB.setCurrentCF(0, position);
         }
         Hex gzHex = game.getBoard().getHex(position);
@@ -30023,7 +30063,7 @@ public class TWGameManager extends AbstractGameManager {
                 int curCF = bldg.getCurrentCF(coords, level);
                 final int startingCF = curCF;
                 curCF -= Math.min(curCF, damage);
-                bldg.setCurrentCF(curCF, coords, level);
+                damageCF(bldg, curCF, coords, level);
 
                 r = new Report(6436, Report.PUBLIC);
                 r.indent(1);
@@ -30070,7 +30110,6 @@ public class TWGameManager extends AbstractGameManager {
                         vPhaseReport.addAll(vRep);
                         return vPhaseReport;
                     }
-                    noteCollapse(bldg, coords);
                     if (bldg.getBuildingType() == BuildingType.WALL) {
                         r = new Report(3442);
                     } else {
@@ -30117,7 +30156,7 @@ public class TWGameManager extends AbstractGameManager {
 
         int oldCF = building.getCurrentCF(coords, level);
         int cf = Math.max(0, oldCF - scaled.cf());
-        building.setCurrentCF(cf, coords, level);
+        damageCF(building, cf, coords, level);
         report = new Report(6436, Report.PUBLIC);
         report.indent();
         report.add(cf);
@@ -30299,7 +30338,7 @@ public class TWGameManager extends AbstractGameManager {
 
             r.add(boom);
             int curCF = bldg.getCurrentCF(coords);
-            boolean standing = curCF > 0;
+            boolean standing = bldg.getCurrentCF(coords, 0) > 0;
             curCF -= Math.min(curCF, boom);
             bldg.setCurrentCF(curCF, coords);
             // A fuel tank about to burst is its explosion's (below).
@@ -33405,6 +33444,7 @@ public class TWGameManager extends AbstractGameManager {
           boolean asfFlak) {
         Vector<Integer> alreadyHit = new Vector<>();
 
+        noteBlast(centre, boardId);
         // This is artillery damage
         HashMap<Map.Entry<Integer, Coords>, Integer> blastShape = AreaEffectHelper.shapeBlast(ammo,
               centre,

@@ -80,9 +80,12 @@ class AttackAnimationCaptureTest {
         assertTrue(sent.stream().map(packet -> (ResolvedAttack) packet.getObject(0)).allMatch(attack -> attack.impacts().isEmpty()));
     }
 
-    /** A structure hex brought down goes to the attack being resolved: past the deaths it caused, never to a miss. */
+    /**
+     * A structure hex brought down goes to the attack being resolved, past the deaths it caused and the missile defense
+     * that answered it, whether it hit its target or not.
+     */
     @Test
-    void aCollapseGoesToTheHitBeingResolved() {
+    void aCollapseGoesToTheAttackBeingResolved() {
         var capture = new AttackAnimationCapture();
         var attacker = new UnitLocation(1, new Coords(1, 2), 0, 0, 0);
         var building = new UnitLocation(Entity.NONE, new Coords(1, 1), 0, 0, 0);
@@ -92,41 +95,42 @@ class AttackAnimationCaptureTest {
               Targetable.TYPE_ENTITY, -1, "", Entity.LOC_NONE, true), List.of(7));
         capture.collapse(BoardLocation.of(new Coords(1, 1), 0));
         capture.attack(new ResolvedAttack(new UUID(1, 3), ResolvedAttack.Kind.SHOT, attacker, building,
-              Targetable.TYPE_BUILDING, 1, "Laser", Entity.LOC_NONE, false), List.of(7));
+              Targetable.TYPE_BUILDING, 1, "LRM20", Entity.LOC_NONE, false), List.of(7));
+        capture.attack(new ResolvedAttack(new UUID(1, 4), ResolvedAttack.Kind.SHOT, building, attacker,
+              Targetable.TYPE_ENTITY, 0, "AMS", Entity.LOC_NONE, true, null, new ResolvedAttack.Shot("",
+              java.util.Set.of(), false, true, 1, 0, false).withInterception(new UUID(1, 5), 4)), List.of(7));
         capture.collapse(BoardLocation.of(new Coords(2, 2), 0));
         var sent = new ArrayList<Packet>();
         capture.flush(sent::add, (recipient, packet) -> sent.add(packet));
         var collapses = sent.stream().map(packet -> ((ResolvedAttack) packet.getObject(0)).collapses()).toList();
-        assertEquals(List.of(List.of(BoardLocation.of(new Coords(1, 1), 0)), List.of(), List.of()), collapses);
+        assertEquals(List.of(List.of(BoardLocation.of(new Coords(1, 1), 0)), List.of(),
+              List.of(BoardLocation.of(new Coords(2, 2), 0)), List.of()), collapses);
     }
 
     /**
-     * A shell that missed but landed and went off, scattered, takes what it brings down; a dud does not, nor does what a
-     * consequence of the attack, a fuel tank's explosion, brings down: that is the explosion's.
+     * A shell that missed but landed and went off, scattered, takes what it brings down, but not what a consequence of
+     * the attack, a fuel tank's explosion, brings down: that is the explosion's.
      */
     @Test
     void aShellThatLandedTakesWhatItBringsDownButNotWhatItsConsequencesDo() {
         var capture = new AttackAnimationCapture();
         var launcher = new UnitLocation(1, new Coords(1, 2), 0, 0, 0);
         var landing = new UnitLocation(Entity.NONE, new Coords(5, 5), 0, 0, 0);
-        UUID[] ids = { new UUID(2, 1), new UUID(2, 2) };
-        for (int index = 0; index < 2; index++) {
-            var shell = new ResolvedAttack.Shot("", java.util.Set.of(), true, false, 1, 0, true, null, launcher, landing,
-                  false, 25, false, false, false, null, index == 0 ? 25 : 0);
-            capture.attack(new ResolvedAttack(ids[index], ResolvedAttack.Kind.SHOT, launcher, landing,
-                  Targetable.TYPE_HEX_ARTILLERY, 0, "Long Tom", Entity.LOC_NONE, false, null, shell), List.of(7));
-            capture.collapse(BoardLocation.of(new Coords(5, 5), 0));
-            explode(capture, explosion(new UUID(2, 3 + index), new Coords(5, 6)),
-                  () -> capture.collapse(BoardLocation.of(new Coords(5, 6), 0)));
-        }
+        var shell = new ResolvedAttack.Shot("", java.util.Set.of(), true, false, 1, 0, true, null, launcher, landing,
+              false, 25, false, false, false, null, 25);
+        capture.attack(new ResolvedAttack(new UUID(2, 1), ResolvedAttack.Kind.SHOT, launcher, landing,
+              Targetable.TYPE_HEX_ARTILLERY, 0, "Long Tom", Entity.LOC_NONE, false, null, shell), List.of(7));
+        capture.collapse(BoardLocation.of(new Coords(5, 5), 0));
+        explode(capture, explosion(new UUID(2, 3), new Coords(5, 6)),
+              () -> capture.collapse(BoardLocation.of(new Coords(5, 6), 0)));
         var sent = new ArrayList<Packet>();
         capture.flush(sent::add, (recipient, packet) -> sent.add(packet));
         var collapses = sent.stream().filter(packet -> packet.command() == PacketCommand.ENTITY_ATTACK_RESOLVED)
               .map(packet -> ((ResolvedAttack) packet.getObject(0)).collapses()).toList();
-        assertEquals(List.of(List.of(BoardLocation.of(new Coords(5, 5), 0)), List.of()), collapses,
-              "The scattered shell takes its own hex; the dud and the tank's explosion take nothing");
-        assertEquals(List.of(List.of(BoardLocation.of(new Coords(5, 6), 0)), List.of(BoardLocation.of(new Coords(5, 6), 0))),
-              completions(sent).stream().map(NuclearDetonation::collapses).toList(), "Each explosion names its own");
+        assertEquals(List.of(List.of(BoardLocation.of(new Coords(5, 5), 0))), collapses,
+              "The scattered shell takes its own hex, not the tank's");
+        assertEquals(List.of(List.of(BoardLocation.of(new Coords(5, 6), 0))),
+              completions(sent).stream().map(NuclearDetonation::collapses).toList(), "The explosion names its own");
     }
 
     /** A scheduled strike's completion names everything it brings down, the explosions it sets off too; the order stays. */
@@ -222,8 +226,8 @@ class AttackAnimationCaptureTest {
     }
 
     /**
-     * Woods an attack's damage thinned are named on it, as what it brings down is; a miss names none, and what an
-     * explosion it sets off clears is the explosion's, whose front fells its trees.
+     * Woods an attack's damage thinned are named on it, as what it brings down is; what an explosion it sets off clears
+     * is the explosion's, whose front fells its trees.
      */
     @Test
     void theWoodsAnAttackClearsAreNamedOnIt() {
@@ -235,12 +239,9 @@ class AttackAnimationCaptureTest {
         capture.clear(BoardLocation.of(new Coords(5, 5), 0));
         explode(capture, explosion(new UUID(6, 2), new Coords(5, 6)), () -> capture.clear(BoardLocation.of(new Coords(5, 7), 0)));
         capture.clear(BoardLocation.of(new Coords(5, 5), 0));
-        capture.attack(new ResolvedAttack(new UUID(6, 3), ResolvedAttack.Kind.SHOT, attacker, woods,
-              Targetable.TYPE_HEX_CLEAR, 1, "Laser", Entity.LOC_NONE, false), List.of(7));
-        capture.clear(BoardLocation.of(new Coords(6, 6), 0));
         var sent = new ArrayList<Packet>();
         capture.flush(sent::add, (recipient, packet) -> sent.add(packet));
-        assertEquals(List.of(List.of(BoardLocation.of(new Coords(5, 5), 0)), List.of()), sent.stream()
+        assertEquals(List.of(List.of(BoardLocation.of(new Coords(5, 5), 0))), sent.stream()
               .filter(packet -> packet.command() == PacketCommand.ENTITY_ATTACK_RESOLVED)
               .map(packet -> ((ResolvedAttack) packet.getObject(0)).cleared()).toList());
     }

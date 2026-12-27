@@ -304,11 +304,9 @@ class BuildingEntityCriticalHandler extends AbstractTWRuleHandler {
             return;
         }
         int level = Math.max(0, targetLevel);
-        boolean standing = building.getCurrentCF(coords) > 0;
         int currentCF = building.getCurrentCF(coords, level);
         currentCF -= Math.min(currentCF, explosionDamage);
-        building.setCurrentCF(currentCF, coords, level);
-        if (standing && building.getCurrentCF(coords) == 0) { gameManager.noteCollapse(building, coords); }
+        gameManager.damageCF(building, currentCF, coords, level);
         Report report = publicReport(3830, 1);
         report.add(building.getShortName());
         report.add(explosionDamage);

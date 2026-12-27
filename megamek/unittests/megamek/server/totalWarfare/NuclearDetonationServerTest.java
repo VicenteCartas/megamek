@@ -97,6 +97,7 @@ class NuclearDetonationServerTest {
         manager.getGame().addPlayer(0, new Player(0, "Orbital test"));
         List<Packet> packets = new ArrayList<>();
         doAnswer(call -> { packets.add(call.getArgument(0)); return null; }).when(manager).send(any(Packet.class));
+        doNothing().when(manager).send(anyInt(), any(Packet.class));
         doNothing().when(manager).doOrbitalBombardment(any(), anyInt(), anyInt());
         manager.addScheduledOrbitalBombardment(new OrbitalBombardment.Builder().x(1).y(1).radius(10).damage(1_000_000).build());
         packets.clear();

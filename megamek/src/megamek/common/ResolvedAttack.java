@@ -20,8 +20,9 @@ import megamek.common.weapons.infantry.InfantryWeapon;
 
 /**
  * A transient, server-confirmed visual event. It is not an attack order or another damage/rules calculation.
- * {@code collapses}: the structure hexes whose construction factor this attack's damage took to zero, which the rules
- * bring down at the phase's end. {@code cleared}: the hexes whose woods or jungle its damage thinned or cleared.
+ * {@code collapses}: the structure hexes whose construction factor this attack's damage took to zero, a miss's too, and
+ * those that fall with them (the rest of a building past half of its hexes), which the rules bring down at the phase's
+ * end; a hex is named once a phase. {@code cleared}: the hexes whose woods or jungle its damage thinned or cleared.
  */
 public record ResolvedAttack(UUID id, Kind kind, UnitLocation attacker, UnitLocation target, int targetType,
       int equipmentIndex, String equipmentName, int limb, boolean hit, List<Mount> mounts, Shot shot,

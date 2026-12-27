@@ -14,7 +14,8 @@ import megamek.common.weapons.handlers.NukeStats;
  * bombardment, or a conventional explosion that brought structures down ({@link Kind}). No shooter is invented.
  *
  * @param collapses animation metadata on the completion: every structure hex whose construction factor the blast took
- *                  to zero, chain explosions included, which the rules bring down at the phase's end
+ *                  to zero, chain explosions included, and those that fall with them (ResolvedAttack#collapses), which
+ *                  the rules bring down at the phase's end
  */
 public record NuclearDetonation(UUID id, int boardId, Coords coords, int elevation, int baseDamage,
       int degradation, int secondaryRadius, int craterDepth, List<BoardLocation> collapses, Kind kind)

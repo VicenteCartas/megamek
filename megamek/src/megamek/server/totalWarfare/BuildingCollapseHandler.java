@@ -35,10 +35,12 @@ package megamek.server.totalWarfare;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -403,8 +405,7 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
         if (!bldg.isIn(coords)) {
             return;
         }
-        if (bldg instanceof AbstractBuildingEntity authored && authored.getDesign().isOpenSpace()
-              && authored.getDesign().getSite() == BuildingDesign.Site.UNDERGROUND) {
+        if (bldg instanceof AbstractBuildingEntity authored && cavesIn(authored)) {
             new OpenSpaceCollapseHandler(gameManager).collapse(authored, coords, vPhaseReport);
             return;
         }
@@ -612,12 +613,36 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
         expandedCollapse.collapsed(collapseSnapshot, Set.of(), true, vPhaseReport);
         if (bldg.getBldgClass() == IBuilding.BRIDGE) {
             collapseDisconnectedBridgeSpans(bldg, vPhaseReport);
-        } else if (collapseAll && !(bldg instanceof MobileStructure)
-              && bldg.getCollapsedHexCount() * 2 > bldg.getOriginalHexCount()) {
+        } else if (collapseAll && losesTheRest(bldg, bldg.getCollapsedHexCount())) {
             collapseRemainingBuilding(bldg, vPhaseReport);
         } else if (bldg instanceof MobileStructure mobile && mobile.isSplit()) {
             vPhaseReport.addAll(gameManager.destroyEntity(mobile, "structure split by destroyed hexes"));
         }
+    }
+
+    /** An underground open space caves in around the hex that falls, whatever else has. */
+    private static boolean cavesIn(AbstractBuildingEntity building) {
+        return building.getDesign().isOpenSpace() && building.getDesign().getSite() == BuildingDesign.Site.UNDERGROUND;
+    }
+
+    /**
+     * Whether the loss of {@code hexes} of its hexes brings down the rest of the building: more than half of them (TW
+     * p. 176). Mobile Structures use the split-footprint destruction rule (TO:AUE p.40).
+     */
+    private static boolean losesTheRest(IBuilding building, int hexes) {
+        return !(building instanceof MobileStructure) && hexes * 2 > building.getOriginalHexCount();
+    }
+
+    /**
+     * For the attack animation, which names them before the phase's end: the hexes of {@code standing} that
+     * {@link #collapseBuilding} brings down with the building's others, all of them gone.
+     */
+    static Set<Coords> fallingWithTheRest(IBuilding building, Set<Coords> standing) {
+        if (building.getBldgClass() == IBuilding.BRIDGE) {
+            return cutOffSpans(building, standing);
+        }
+        return losesTheRest(building, building.getOriginalHexCount() - standing.size())
+              && !(building instanceof AbstractBuildingEntity authored && cavesIn(authored)) ? standing : Set.of();
     }
 
     /**
@@ -855,16 +880,12 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
         return terrainFall - Math.max(0, sourceElevation - landingElevation);
     }
     private void collapseShortenedBuilding(IBuilding building, Vector<Report> reports) {
-        // Mobile Structures use the split-footprint destruction rule (TO:AUE p.40).
-        if (building instanceof MobileStructure) {
-            return;
-        }
         // TO:AR p.120: a majority of columns at half their original height collapses the entire structure.
         // Use the explicit "more than half" rule; the six-hex example is inconsistent at the exact-half boundary.
         long shortened = building.getInternalBuilding().getOriginalCoordsList().stream()
               .map(building.getInternalBuilding()::getFloorState)
               .filter(state -> state != null && state.height() * 2 <= state.size()).count();
-        if (shortened * 2 > building.getOriginalHexCount()) {
+        if (losesTheRest(building, (int) shortened)) {
             collapseRemainingBuilding(building, reports);
         }
     }
@@ -884,34 +905,36 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
             return;
         }
         try {
-            var span = BuildingConstruction.bridgeSpan(bridge.getInternalBuilding().getOriginalCoordsList());
-            if (span == null) {
-                return;
-            }
-            Set<Coords> anchored = new HashSet<>();
-            List<Coords> pending = new ArrayList<>();
-            for (var endpoint : List.of(span.start(), span.end())) {
-                Coords hex = bridge.relativeToBoard(endpoint);
-                if (bridge.isIn(hex)) {
-                    pending.add(hex);
-                    anchored.add(hex);
-                }
-            }
-            for (int index = 0; index < pending.size(); index++) {
-                for (Coords adjacent : pending.get(index).allAdjacent()) {
-                    if (bridge.isIn(adjacent) && anchored.add(adjacent)) {
-                        pending.add(adjacent);
-                    }
-                }
-            }
-            for (Coords hex : List.copyOf(bridge.getCoordsList())) {
-                if (!anchored.contains(hex)) {
-                    collapseBuilding(bridge, getGame().getPositionMapMulti(), hex, false, reports);
-                }
+            for (Coords hex : cutOffSpans(bridge, bridge.getCoordsList())) {
+                collapseBuilding(bridge, getGame().getPositionMapMulti(), hex, false, reports);
             }
         } finally {
             resolvingBridgeSpans.remove(bridge);
         }
+    }
+
+    /** The spans of {@code standing} that no longer connect to either of the bridge's original banks. */
+    private static Set<Coords> cutOffSpans(IBuilding bridge, Collection<Coords> standing) {
+        var span = BuildingConstruction.bridgeSpan(bridge.getInternalBuilding().getOriginalCoordsList());
+        if (span == null) {
+            return Set.of();
+        }
+        Set<Coords> cutOff = new LinkedHashSet<>(standing);
+        List<Coords> pending = new ArrayList<>();
+        for (var endpoint : List.of(span.start(), span.end())) {
+            Coords hex = bridge.relativeToBoard(endpoint);
+            if (cutOff.remove(hex)) {
+                pending.add(hex);
+            }
+        }
+        for (int index = 0; index < pending.size(); index++) {
+            for (Coords adjacent : pending.get(index).allAdjacent()) {
+                if (cutOff.remove(adjacent)) {
+                    pending.add(adjacent);
+                }
+            }
+        }
+        return cutOff;
     }
 
     /**

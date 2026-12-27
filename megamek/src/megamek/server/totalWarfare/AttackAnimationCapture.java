@@ -28,6 +28,10 @@ final class AttackAnimationCapture {
     private record Delivery(Integer connection, Packet packet) { }
     private final List<Delivery> deliveries = new ArrayList<>();
     private final List<ResolvedAttack> attacks = new ArrayList<>();
+    /** Shells shown whose blast is still to come: a bay shows its whole volley before the first goes off. */
+    private final List<ResolvedAttack> landing = new ArrayList<>();
+    /** The shell whose blast is being resolved, if it is known (#blast). */
+    private ResolvedAttack blast;
     private final Map<UUID, List<ResolvedAttack.Impact>> impacts = new HashMap<>();
     private final Map<UUID, Integer> ammoExplosions = new HashMap<>();
     private final Map<UUID, List<BoardLocation>> collapses = new HashMap<>();
@@ -110,6 +114,8 @@ final class AttackAnimationCapture {
             }
         } else {
             attacks.add(result);
+            if (result.kind() != ResolvedAttack.Kind.DEATH) { blast = null; }
+            if (result.shot() != null && result.shot().impact() != null) { landing.add(result); }
         }
         for (int recipient : recipients) { packet(recipient, new Packet(PacketCommand.ENTITY_ATTACK_RESOLVED, result)); }
     }
@@ -132,8 +138,7 @@ final class AttackAnimationCapture {
      * The construction factor of the structure hex {@code at} went to zero: the rules bring it down at the phase's end,
      * which its collapse plays as the doing of the innermost detonation being resolved (a scheduled strike, an orbital
      * bombardment, an explosion), whose completion names it, so it falls with its front. Outside one, the attack being
-     * resolved takes it when it hit, or for artillery when its shell landed and went off, even scattered; a miss or a
-     * dud takes nothing.
+     * resolved takes it (#doer).
      */
     void collapse(BoardLocation at) {
         if (!open.isEmpty()) {
@@ -154,17 +159,25 @@ final class AttackAnimationCapture {
         if (attack != null) { cleared.computeIfAbsent(attack.id(), ignored -> new LinkedHashSet<>()).add(at); }
     }
 
+    /** The blast centred on {@code at} is being resolved: that of the first shell shown landing there still to go off. */
+    void blast(BoardLocation at) {
+        blast = landing.stream().filter(shell -> shell.shot().impact().coords().equals(at.coords())
+              && shell.shot().impact().boardId() == at.boardId()).findFirst().orElse(null);
+        landing.remove(blast);
+    }
+
     /**
-     * The attack whose doing the hex changed now is: the newest being resolved, past the deaths it caused, when it hit,
-     * or for artillery when its shell landed and went off, even scattered; null for a miss, a dud or no attack.
+     * The attack whose doing the hex changed now is: the shell whose blast is being resolved (#blast), else the newest
+     * attack past the deaths it caused and the missile defense that answered it. A miss counts as a hit does: it damages
+     * a hex only where the rules let it, as a shot from the next hex at a unit inside strikes the building (TW p. 171).
      */
     private ResolvedAttack doer() {
+        if (blast != null) { return blast; }
         for (int index = attacks.size() - 1; index >= 0; index--) {
             var attack = attacks.get(index);
-            if (attack.kind() == ResolvedAttack.Kind.DEATH) { continue; }
             var shot = attack.shot();
-            boolean landed = shot != null && shot.artillery() && shot.impact() != null && shot.damagePerHit() > 0;
-            return attack.hit() || landed ? attack : null;
+            boolean defense = shot != null && shot.defensive() && shot.interception() != null;
+            if (attack.kind() != ResolvedAttack.Kind.DEATH && !defense) { return attack; }
         }
         return null;
     }

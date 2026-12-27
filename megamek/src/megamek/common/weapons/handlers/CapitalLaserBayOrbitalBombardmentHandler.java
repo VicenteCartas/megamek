@@ -39,7 +39,9 @@ import static megamek.common.weapons.ArtilleryHandlerHelper.firingPlayerName;
 import static megamek.common.weapons.ArtilleryHandlerHelper.isForwardObserver;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -207,21 +209,26 @@ public class CapitalLaserBayOrbitalBombardmentHandler extends BayWeaponHandler {
         falloff.radius = 4;
         falloff.clusterMunitionsFlag = false;
 
-        for (Coords actualHit : actualHits) {
-            clearMines(reports, actualHit, game, attackingEntity, gameManager);
+        // Lasers that strike the same hex are shown as one blast
+        for (Coords actualHit : new LinkedHashSet<>(actualHits)) {
+            gameManager.orbitalBombardment(actualHit, board.getBoardId(), falloff.damage, falloff.radius, () -> {
+                for (int lasers = Collections.frequency(actualHits, actualHit); lasers > 0; lasers--) {
+                    clearMines(reports, actualHit, game, attackingEntity, gameManager);
 
-            Vector<Integer> alreadyHit = new Vector<>();
-            var blastShape = AreaEffectHelper.shapeBlast(null, actualHit, board.getBoardId(), falloff,
-                  board.getHex(actualHit).getLevel(),
-                  false, false, false, game, false);
+                    Vector<Integer> alreadyHit = new Vector<>();
+                    var blastShape = AreaEffectHelper.shapeBlast(null, actualHit, board.getBoardId(), falloff,
+                          board.getHex(actualHit).getLevel(),
+                          false, false, false, game, false);
 
-            Set<BoardLocation> damagedCapitalBuildings = new HashSet<>();
-            for (var entry : AreaEffectHelper.blastLocationsByDamage(blastShape)) {
-                alreadyHit = gameManager.artilleryDamageHex(entry.getValue(), board.getBoardId(), actualHit,
-                      blastShape.get(entry), null, subjectId, attackingEntity, null, false, entry.getKey(),
-                      board.getHex(actualHit).getLevel(), reports,
-                      false, alreadyHit, false, falloff, damagedCapitalBuildings);
-            }
+                    Set<BoardLocation> damagedCapitalBuildings = new HashSet<>();
+                    for (var entry : AreaEffectHelper.blastLocationsByDamage(blastShape)) {
+                        alreadyHit = gameManager.artilleryDamageHex(entry.getValue(), board.getBoardId(), actualHit,
+                              blastShape.get(entry), null, subjectId, attackingEntity, null, false, entry.getKey(),
+                              board.getHex(actualHit).getLevel(), reports,
+                              false, alreadyHit, false, falloff, damagedCapitalBuildings);
+                    }
+                }
+            });
         }
         return false;
     }

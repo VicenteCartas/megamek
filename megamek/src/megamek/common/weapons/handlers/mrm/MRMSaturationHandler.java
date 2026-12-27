@@ -97,6 +97,7 @@ public class MRMSaturationHandler extends MRMHandler {
             r.player = attackingEntity.getOwnerId();
             r.add(targetPos.getBoardNum());
             vPhaseReport.addElement(r);
+            reportAttackAnimation(false);
 
             // Don't keep this handler around any longer.
             return false;
@@ -105,6 +106,7 @@ public class MRMSaturationHandler extends MRMHandler {
         // First, calc number of missiles on the cluster table.  Note: do not apply MRM standard -1 penalty here!
         // This handles cluster mods and AMS/APDS
         int count = calcHits(vPhaseReport);
+        reportAttackAnimation(count > 0);
 
         // Core rules p.197 does not list a minumum damage amount. If only 1 missile hits, no damage will be dealt.
         int damage = (int) Math.round(count / 3.0);
