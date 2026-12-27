@@ -15,6 +15,11 @@ Every hex appears once, with one-based `[column, row]` coordinates and its groun
 `components`. Document metadata (`name`, `description`, `tags`, `boardType`, `notes`, `sourceHeader`) and
 placed `decorations` retain their existing fields. Gameplay and appearance are read from `components`.
 
+`tint` colours the whole board: `"tint": { "terrain": "#c48077", "water": "#4f86c6" }`, each an sRGB value and each
+optional; without it the materials keep their own colour. Middle grey (`#808080`) changes nothing, a lighter colour
+lightens and a darker one darkens. Appearance only, for the 3D board. A game that joins several sheets keeps the tint
+only where all of them share it, as it belongs to a whole board.
+
 ```json
 {
   "format": "megamek-board",
@@ -128,8 +133,8 @@ An unknown saved UID is retained on load/save, clipboard copies, and transforms,
 unavailable. Changing the referenced asset clears that old identity. The same rule applies to placed decorations.
 
 Catalog variants keep their existing identifiers; the slashes in `building/glass-dome` are namespacing, not a file path.
-Lunar Base's domes use `{"variant":"building/glass-dome"}` and its biodomes use
-`{"variant":"building/biodome"}`. Its habitats use `building/lunar-habitat`. A generic building
+Lunar Base's domes use `{"variant":"building/glass-dome","colours":["#ccd2bf"]}` and its biodomes the same with
+`building/biodome`: a dome's armor is grey, and the first colour tints it. Its habitats use `building/lunar-habitat`. A generic building
 omits `variant`. Explicitly chosen historical art also retains its catalog identifier.
 
 The catalog or asset contract determines how geometry is assembled: connected panels, a generated dome, or a

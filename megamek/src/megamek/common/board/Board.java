@@ -241,12 +241,13 @@ public class Board implements Serializable {
     private boolean nativeFormat;
     private String documentName;
     private String sourceHeader;
+    private BoardTint tint = BoardTint.NONE;
 
     public boolean isNativeFormat() { return nativeFormat; }
     public boolean requiresNativeFormat() { return nativeFormat || hasThreeDOnlyContent(); }
     /** A classic rubble marker can represent one lost floor and no separate street debris. */
     public boolean hasThreeDOnlyContent() {
-        return Arrays.stream(data).filter(Objects::nonNull).anyMatch(hex -> hex.hasAppearance()
+        return !tint.equals(BoardTint.NONE) || Arrays.stream(data).filter(Objects::nonNull).anyMatch(hex -> hex.hasAppearance()
               || hex.hasRoofRubble() && (hex.containsTerrain(Terrains.RUBBLE)
                     || hex.originalBuildingHeight() - hex.terrainLevel(Terrains.BLDG_ELEV) > 1));
     }
@@ -258,12 +259,16 @@ public class Board implements Serializable {
     }
     public String getSourceHeader() { return sourceHeader; }
     public void setSourceHeader(String value) { sourceHeader = value; }
+    /** The colours the whole board's ground and water are tinted with, {@link BoardTint#NONE} for their own. */
+    public BoardTint getTint() { return tint; }
+    public void setTint(BoardTint value) { tint = value; }
 
     /** Copies authored metadata alongside a board replacement, resize or single-sheet combination. */
     public void copyMetadataFrom(Board source) {
         nativeFormat = source.nativeFormat;
         documentName = source.documentName;
         sourceHeader = source.sourceHeader;
+        tint = source.tint;
         originalCopyrightYear = source.originalCopyrightYear;
         mapName = source.mapName;
         description = source.description;
@@ -1294,6 +1299,7 @@ public class Board implements Serializable {
         originalCopyrightYear = -1;
         nativeFormat = false;
         documentName = null;
+        tint = BoardTint.NONE;
         mapName = BOARD_NAME_UNNAMED;
         description = null;
         annotations.clear();

@@ -19,6 +19,7 @@ import megamek.common.board.Board;
 import megamek.common.board.BoardDecoration;
 import megamek.common.board.BoardEditorBlueprint;
 import megamek.common.board.BoardFile;
+import megamek.common.board.BoardTint;
 import megamek.common.board.Coords;
 import megamek.common.board.HexAppearance;
 import megamek.common.board.HexTile;
@@ -1352,6 +1353,25 @@ class BoardEditorSessionTest {
         assertTrue(session.dirty());
         session.save(file);
         assertFalse(BoardFile.metadata(file).tags().contains("Arena"));
+    }
+
+    /** Settings → Map → tints: each part on its own, no undo step, marked unsaved until saved, kept through a resize's undo. */
+    @Test void tintsColourTheWholeBoardAndAreSavedWithIt() throws Exception {
+        var session = session();
+        Path file = directory.resolve("tint.board2");
+        session.save(file);
+        send(session, Action.BOARD, "tint.terrain", "#c48077");
+        send(session, Action.BOARD, "tint.water", "#4F86C6");
+        assertEquals(new BoardTint("#c48077", "#4f86c6"), session.snapshot().tint());
+        assertTrue(session.dirty());
+        assertFalse(session.snapshot().canUndo());
+        send(session, Action.RESIZE, "", "1,0,0,0");
+        send(session, Action.BOARD, "tint.water", "");
+        send(session, Action.UNDO, "", "");
+        assertEquals(new BoardTint("#c48077", null), session.snapshot().tint());
+        session.save(file);
+        assertFalse(session.dirty());
+        assertEquals(session.snapshot().tint(), BoardFile.read(file).getTint());
     }
 
     /** Manual tags are added and removed; Update automatic tags replaces only the "(Auto)" ones, by the tagger's rule. */

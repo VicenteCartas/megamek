@@ -237,6 +237,11 @@ public final class BoardFile {
             board.setDocumentName(string(root, "name", null));
             board.setDescription(string(root, "description", null));
             board.setSourceHeader(string(root, "sourceHeader", null));
+            if (root.has("tint")) {
+                JsonNode tint = root.get("tint");
+                requireObject(tint);
+                board.setTint(new BoardTint(string(tint, "terrain", null), string(tint, "water", null)));
+            }
             if (root.has("tags")) {
                 require(root.get("tags").isArray(), "tags must be an array");
                 for (JsonNode tag : root.get("tags")) {
@@ -413,6 +418,11 @@ public final class BoardFile {
         put(root, "sourceHeader", board.getSourceHeader());
         if (board.getBoardType() != BoardType.GROUND) { root.put("boardType", board.getBoardType().name()); }
         if (!board.getRoadsAutoExit()) { root.put("exitRoadsToPavement", false); }
+        if (!board.getTint().equals(BoardTint.NONE)) {
+            ObjectNode tint = root.putObject("tint");
+            put(tint, "terrain", board.getTint().terrain());
+            put(tint, "water", board.getTint().water());
+        }
         if (!board.getTags().isEmpty()) {
             ArrayNode tags = root.putArray("tags"); board.getTags().stream().sorted().forEach(tags::add);
         }

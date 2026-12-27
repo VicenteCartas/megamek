@@ -42,6 +42,7 @@ import megamek.common.board.BoardEditorBlueprint;
 import megamek.common.board.BoardFile;
 import megamek.common.board.BoardGenerator;
 import megamek.common.board.BoardSceneryLayouts;
+import megamek.common.board.BoardTint;
 import megamek.common.board.BridgeSpan;
 import megamek.common.board.BuildingInteriors;
 import megamek.common.board.BuildingVolumes;
@@ -141,7 +142,8 @@ public final class BoardEditorSession {
          */
         BUILDING_DOOR_LINK,
         /**
-         * Changes the board, not a hex (target: "arena" with value true/false, "tag" or "untag" with a manual
+         * Changes the board, not a hex (target: "arena" with value true/false, "tint.terrain" or "tint.water" with a
+         * #rrggbb value or "" for none, "tag" or "untag" with a manual
          * tag, "autotags"); see {@link #boardSetting(String, String)}. Not an undo step: the control is its own undo.
          */
         BOARD,
@@ -280,7 +282,8 @@ public final class BoardEditorSession {
      * the distinct groups of the selected objects, with "" for an ungrouped selected object. {@code groupSizes} gives
      * the board-wide member count of each group with a member in the selected hex. {@code issues} lists the
      * document's rules and placement problems in hex order, as of the last committed edit. {@code levels} are the
-     * selected hex's heights, bottom to top. {@code tags} are the board's tags, sorted; {@code boardComponents} are the
+     * selected hex's heights, bottom to top. {@code tint} colours the board's ground and water. {@code tags} are the
+     * board's tags, sorted; {@code boardComponents} are the
      * blueprint components that the whole-board Remove offers, those some hex holds ({@link #boardComponents()}).
      * {@code drawsRoutes}: a Paint drag with the active brush
      * draws a route by hand, built on its release ({@link #pointer}). {@code copies}: the identical copies the issues
@@ -303,7 +306,7 @@ public final class BoardEditorSession {
           List<Property> properties, Map<String, HexAppearance> appearance, List<BoardDecoration> objects,
           String object, String message, int width, int height, Brush activeBrush, List<Selection> selection,
           List<Coords> movePreview, List<String> groups, Map<String, Integer> groupSizes, List<HexIssue> issues,
-          List<Level> levels, List<String> tags, List<String> boardComponents, boolean drawsRoutes,
+          List<Level> levels, BoardTint tint, List<String> tags, List<String> boardComponents, boolean drawsRoutes,
           int copies, List<String> kitVariants, List<String> kitVaults, String kitDrawn, boolean buildingConnected, BuildingVolumes.Reference buildingReference, int buildingInteriors,
           boolean buildingProfileAvailable, Map<String, Integer> joinedSides, List<String> destroyed, int originalFloors, int rampSides,
           int entranceSides, boolean laneRun, List<Integer> exitFrom, int apronSides, LaneJunction junction, Doors doors) {
@@ -477,6 +480,7 @@ public final class BoardEditorSession {
     private String copiedText;
     private long revision, currentId, savedId, nextId;
     private Set<String> savedTags = Set.of();
+    private BoardTint savedTint = BoardTint.NONE;
     private boolean placed;
     private boolean continuousEdit;
     private LevelSculpt.Mode sculpt = LevelSculpt.Mode.RAISE;
@@ -540,7 +544,8 @@ public final class BoardEditorSession {
     /** Copy and Paste also use {@code clipboard} for hexes as text (the editor window passes the system clipboard). */
     public void textClipboard(java.awt.datatransfer.Clipboard clipboard) { textClipboard = clipboard; }
     public boolean dirty() {
-        return currentId != savedId || !stroke.isEmpty() || !savedTags.equals(board().getTags());
+        return currentId != savedId || !stroke.isEmpty() || !savedTags.equals(board().getTags())
+              || !savedTint.equals(board().getTint());
     }
     public String title() {
         return (dirty() ? "* " : "") + (path != null ? path.getFileName().toString()
@@ -562,7 +567,8 @@ public final class BoardEditorSession {
               selected, hex == null ? 0 : hex.getLevel(), hex == null || hex.getTheme() == null ? "" : hex.getTheme(),
               properties(hex), hex == null ? Map.of() : hex.getAppearance(), hex == null ? List.of() : contentsOrder(hex),
               selectedObject, message, board().getWidth(), board().getHeight(), active, List.copyOf(selection), movePreview(),
-              selectionGroups(), groupSizes(hex), issueList, levels(hex), board().getTags().stream().sorted().toList(),
+              selectionGroups(), groupSizes(hex), issueList, levels(hex), board().getTint(),
+              board().getTags().stream().sorted().toList(),
               boardComponents(), drawsRoutes(),
               copies.values().stream().mapToInt(Integer::intValue).sum(), hex == null ? List.of() : kitVariants(hex),
               hex == null ? List.of() : kitVaults(hex), hex == null ? null : kitDrawn(hex),
@@ -756,6 +762,7 @@ public final class BoardEditorSession {
         currentId = savedId = ++nextId;
         install(board);
         savedTags = Set.copyOf(board.getTags());
+        savedTint = board.getTint();
     }
 
     /** The art without a 3D version that the last opened board held and the document dropped, handed over once. */
@@ -844,6 +851,7 @@ public final class BoardEditorSession {
         path = file;
         savedId = currentId;
         savedTags = Set.copyOf(board().getTags());
+        savedTint = board().getTint();
         message = Messages.getString("BoardEditor.saved", file.getFileName().toString());
         revision++;
     }
@@ -1470,13 +1478,14 @@ public final class BoardEditorSession {
     }
 
     /**
-     * The board settings that are no undo steps (Settings â†’ Map's tags, Save's license header) stay as
-     * they are now when a resize's undo or redo swaps in the other board.
+     * The board settings that are no undo steps (Settings â†’ Map's tags and tints, Save's license header) stay
+     * as they are now when a resize's undo or redo swaps in the other board.
      */
     private static void keepSettings(Board from, Board to) {
         List.copyOf(to.getTags()).forEach(to::removeTag);
         from.getTags().forEach(to::addTag);
         to.setSourceHeader(from.getSourceHeader());
+        to.setTint(from.getTint());
     }
 
     /**
@@ -3932,15 +3941,22 @@ public final class BoardEditorSession {
 
     /**
      * Changes the board itself, as the old editor's board settings did: the Arena flag ("arena", value true or false: the
-     * tag {@link BoardClassifier#ARENA_TAG}), a manual tag ("tag" adds the value, "untag" removes it) or the automatic tags
+     * tag {@link BoardClassifier#ARENA_TAG}), the ground's or the water's tint ("tint.terrain", "tint.water": #rrggbb, or ""
+     * for the materials' own colour), a manual tag ("tag" adds the value, "untag" removes it) or the automatic tags
      * ("autotags": {@link BoardsTagger#updateAutoTags}, the board tagger's own rule). These are not undo steps; the
-     * control is its own undo, and {@link #dirty} compares the tags with the saved ones.
+     * control is its own undo, and {@link #dirty} compares the tags and tints with the saved ones.
      */
     private void boardSetting(String target, String value) {
         switch (target) {
             case "arena" -> {
                 if (Boolean.parseBoolean(value)) { board().addTag(BoardClassifier.ARENA_TAG); }
                 else { board().removeTag(BoardClassifier.ARENA_TAG); }
+            }
+            case "tint.terrain", "tint.water" -> {
+                String colour = value.isEmpty() ? null : value;
+                BoardTint tint = board().getTint();
+                board().setTint(target.equals("tint.terrain") ? new BoardTint(colour, tint.water())
+                      : new BoardTint(tint.terrain(), colour));
             }
             case "tag", "untag" -> {
                 String tag = value.strip();

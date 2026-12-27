@@ -438,6 +438,23 @@ class BoardFileTest {
         assertEquals(List.of(letter), BoardFile.readNative(encode(board)).getHex(0, 0).getDecorations(), "Its paint is kept");
     }
 
+    @Test void theBoardsTintRoundTripsOnlyWhenSetAndSheetsKeepItOnlyWhereTheyShareIt() throws Exception {
+        Board plain = Board.createEmptyBoard(1, 1), tinted = Board.createEmptyBoard(1, 1);
+        assertFalse(encode(plain).contains("\"tint\""), "Its own colours store nothing");
+        assertFalse(plain.requiresNativeFormat());
+        tinted.setTint(new BoardTint("#C48077", null));
+        assertTrue(tinted.requiresNativeFormat(), "The old format has no tint");
+        String saved = encode(tinted);
+        assertTrue(saved.contains("\"tint\":{\"terrain\":\"#c48077\"}"), saved);
+        assertEquals(new BoardTint("#c48077", null), BoardFile.readNative(saved).getTint());
+        assertThrows(java.io.IOException.class, () -> BoardFile.readNative(saved.replace("#c48077", "pink")));
+        for (Board other : List.of(tinted, plain)) {
+            Board joined = megamek.common.util.BoardUtilities.combine(1, 1, 1, 2, new Board[] { tinted, other },
+                  megamek.common.loaders.MapSettings.MEDIUM_GROUND);
+            assertEquals(other == tinted ? tinted.getTint() : BoardTint.NONE, joined.getTint());
+        }
+    }
+
     @TempDir Path directory;
 
     private static BoardDecoration prop(String id, BoardDecoration.Placement placement) {

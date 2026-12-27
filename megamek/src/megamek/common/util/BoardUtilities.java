@@ -223,6 +223,9 @@ public class BoardUtilities {
             result.setNativeFormat(java.util.Arrays.stream(boards).anyMatch(Board::isNativeFormat));
             result.setSourceHeader(java.util.Arrays.stream(boards).map(Board::getSourceHeader)
                   .filter(java.util.Objects::nonNull).distinct().collect(java.util.stream.Collectors.joining("\n")));
+            // A tint colours a whole board: sheets joined into one keep it only where they share it.
+            var tints = java.util.Arrays.stream(boards).map(Board::getTint).distinct().toList();
+            if (tints.size() == 1) { result.setTint(tints.getFirst()); }
             for (int index = 0; index < boards.length; index++) {
                 Board source = boards[index];
                 source.getTags().forEach(result::addTag);
