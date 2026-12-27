@@ -278,7 +278,8 @@ class BoardRoadUnderWaterTest {
         for (float t : new float[] { .1f, .9f }) {
             var bank = surface.relief.outlinePoint(edge, t, z);
             var slope = land.relief.outlinePoint(edge, t, z);
-            float clear = (BoardRoad.SHOULDER - 1) * BoardGeometry.hexScale();
+            // The water keeps its outline, so near it the bank recedes as far as the edge of the road, not its shoulder.
+            float clear = (BoardRoad.SHOULDER - 1.65f) * BoardGeometry.hexScale();
             var way = BoardRoad.way(wet, wet.tile(road));
             float scale = BoardGeometry.hexScale();
             assertTrue(way.distance((bank.x - from.x) / scale, (bank.y - from.y) / scale) * scale >= clear,

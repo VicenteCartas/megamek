@@ -21,6 +21,8 @@ import megamek.common.Configuration;
 import megamek.common.board.HexAppearance;
 import megamek.common.board.TilesetScenery;
 import org.megamek.render.math.Matrix4;
+import org.megamek.render.math.Quaternion;
+import org.megamek.render.math.Vector3;
 
 /**
  * A connected building kit generated from its JSON spec (a file under {@code models/buildings}: a standard kit's
@@ -387,16 +389,54 @@ final class GeneratedKit {
      */
     static List<RigidGlb.Data> lods(String name, boolean square, List<ModelData> modelled, List<String> roles,
           List<KitOutline.Piece> pieces, Map<String, Float> boardUVs, Module module) {
-        return lods(name, square, modelled, roles, pieces, boardUVs, module, null);
+        return lods(name, square, modelled, roles, pieces, boardUVs, module, null, Equipment.NONE);
+    }
+
+    /**
+     * What stands on a kit's flat roofs: its {@code layouts} on the {@code deck} of each level of detail, each a node
+     * {@code fit-N} apart from the roof's pieces, which the runtime turns to the way the building runs
+     * ({@link ConnectedKit#placements}). {@code across}, {@code along}: how far the layout moves in on a compact building
+     * by itself (its {@code -alone} twin), its pieces keeping their own size.
+     */
+    record Equipment(List<Map<String, List<double[]>>> layouts, IntToDoubleFunction deck, double across, double along) {
+        static final Equipment NONE = new Equipment(List.of(), null, 1, 1);
+
+        /** {@code halfLength}: the lone hex's, against which a compact building's outline is measured. */
+        static Equipment of(HabitatKit.Fittings fittings, boolean square, IntToDoubleFunction deck, float footprintScale,
+              double halfLength) {
+            return fittings == null ? NONE : new Equipment(fittings.of(square), deck, footprintScale,
+                  KitOutline.loneHalfLength(square, footprintScale) / halfLength);
+        }
+
+        private void build(Map<String, GeneratedMesh> nodes, String kit, List<ModelData> modelled, int lod) {
+            for (int k = 0; k < layouts.size(); k++) {
+                nodes.put(kit + "-fit-" + k, build(modelled, lod, layouts.get(k), 1, 1));
+                nodes.put(kit + "-fit-" + k + "-alone", build(modelled, lod, layouts.get(k), across, along));
+            }
+        }
+
+        private GeneratedMesh build(List<ModelData> modelled, int lod, Map<String, List<double[]>> layout, double across,
+              double along) {
+            var geometry = new GeneratedMesh();
+            layout.forEach((name, places) -> places.forEach(at -> {
+                var frame = new Matrix4().setToTranslation((float) (at[0] * across), (float) (at[1] * along),
+                      (float) deck.applyAsDouble(lod));
+                if (at.length > 2 && at[2] != 0) { frame.rotate(new Quaternion(Vector3.Z, (float) at[2])); }
+                piece(geometry, modelled, lod, name, frame, 0);
+            }));
+            return geometry;
+        }
     }
 
     /**
      * {@code deck}: the roof's height at each level of detail where the kit stands aviation lights (null: none). An
      * Angled kit's also stand as nodes {@code aol-<side>}, one on each side's nose ({@link KitOutline#elbow}), which the
-     * runtime places on a roof's outer elbows ({@link ConnectedKit#placements}).
+     * runtime places on a roof's outer elbows ({@link ConnectedKit#placements}), and so do the layouts of its
+     * {@code equipment}.
      */
     static List<RigidGlb.Data> lods(String name, boolean square, List<ModelData> modelled, List<String> roles,
-          List<KitOutline.Piece> pieces, Map<String, Float> boardUVs, Module module, IntToDoubleFunction deck) {
+          List<KitOutline.Piece> pieces, Map<String, Float> boardUVs, Module module, IntToDoubleFunction deck,
+          Equipment equipment) {
         String kit = name + (square ? "-square" : "");
         // Read here, not in a module: the glTF reader fails on an interrupt a pool thread may carry (BoardKit).
         if (deck != null) { aviationLight(); }
@@ -426,6 +466,7 @@ final class GeneratedKit {
                 light(light, KitOutline.elbow(side, LIGHT_INSET), deck.applyAsDouble(lod), lod);
                 nodes.put(kit + "-lod" + lod + "-aol-" + side, light);
             }
+            equipment.build(nodes, kit + "-lod" + lod, modelled, lod);
             var generated = GeneratedMesh.assemble(kit + "-lod" + lod, nodes, boardUVs).bake();
             finishes(generated, modelled, lod, deck != null);
             return generated;

@@ -13,9 +13,9 @@ import org.megamek.render.math.Vector3;
 /** A bounded, GPU-animated particle pool. Blends linear light into the scene and shares its opaque depth. */
 final class GpuWeatherParticles {
     private static final int BASE_PARTICLES = 768;
-    private static final int PARTICLES = BASE_PARTICLES * 6;
+    private static final int PARTICLES = BASE_PARTICLES * 12;
     enum Kind {
-        RAIN("weather-rain", 6), SNOW("weather-snow", 6), HAIL("weather-hail", 4);
+        RAIN("weather-rain", 12), SNOW("weather-snow", 6), HAIL("weather-hail", 4);
 
         final String source;
         final int density;

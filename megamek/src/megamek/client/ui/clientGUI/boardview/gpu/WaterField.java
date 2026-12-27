@@ -47,6 +47,14 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
         Vector3 from() { return start.point(); }
         Vector3 to() { return end.point(); }
 
+        /** Whole units from this crest's count to that of a fall it touches, or null when they are apart. */
+        Float shift(Impact other) {
+            float near = BoardRelief.metres(.1f);
+            if (from().dst2(other.to()) < near * near) { return (float) Math.round(other.end.across() - start.across()); }
+            if (to().dst2(other.from()) < near * near) { return (float) Math.round(other.start.across() - end.across()); }
+            return null;
+        }
+
         /** The faster core carries the jump farther into the pool. Anchor the two ends
          * at the banks and keep the spray and the foam on the same bowed front. */
         float advance(float t) {
@@ -60,21 +68,26 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
     /** The wet edge of an exposed rock, facing the incident current on a grade. */
     record Breaker(Vector3 point, Vector2 flow, Vector2 outward, float span) { }
     /** Bound the segment search when projecting landings onto a pool's wave mesh. */
-    static final int MAX_IMPACTS = 12;
+    static final int MAX_IMPACTS = 20;
     /** Farthest a boil reaches from its landing, in radii: 2.4 past a band of 0.7 behind the curtain. */
     static final float BOIL_REACH = 3.1f;
 
     /**
-     * Include the jumps within this pool and the falls landing here or in its level neighbours. Each fall
+     * Include the jumps within this pool and the falls landing here or up to two level pools away. Each fall
      * follows its crest in two stretches so the boil can spread across a corner without a seam.
      */
     static List<Impact> impacts(BoardScene scene, BoardScene.Tile tile, Pools field) {
         List<Coords> pools = new ArrayList<>(List.of(tile.coords()));
-        for (int direction = 0; direction < 6; direction++) {
-            BoardScene.Tile beside = scene.tile(tile.coords().translated(direction));
-            if (beside != null && beside.elevation() == tile.elevation()
-                  && tile.joins(beside, direction)) {
-                if (!beside.frozen() || field.get(beside.coords()) != null) { pools.add(beside.coords()); }
+        for (int reached = 0, ring = 0; ring < 2; ring++) {
+            for (int last = pools.size(); reached < last; reached++) {
+                BoardScene.Tile pool = scene.tile(pools.get(reached));
+                for (int direction = 0; direction < 6; direction++) {
+                    BoardScene.Tile beside = scene.tile(pool.coords().translated(direction));
+                    if (beside != null && beside.elevation() == tile.elevation() && pool.joins(beside, direction)
+                          && (!beside.frozen() || field.get(beside.coords()) != null) && !pools.contains(beside.coords())) {
+                        pools.add(beside.coords());
+                    }
+                }
             }
         }
         Vector3 middle = BoardGeometry.center(tile.coords(), 0);
@@ -97,11 +110,11 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
                     Coords below = upper.tile.coords().translated(BoardGeometry.edgeDirection(fall.edge()));
                     if (!below.equals(pool)) { continue; }
                     float levels = (BoardGeometry.waterZ(upper.tile) - fall.lowA()) / BoardGeometry.level();
-                    float radius = (0.12f + 0.05f * (float) Math.sqrt(Math.min(4, levels))) * BoardGeometry.width();
+                    float radius = (.12f + .12f * (float) Math.sqrt(Math.min(9, levels))) * BoardGeometry.width();
                     // A narrow stream cannot churn a lake-sized disk. Leave quieter water beside its impact.
-                    radius = Math.min(radius, Math.max(2 * BoardGeometry.hexScale(), .3f * fall.a().dst(fall.b())));
+                    radius = Math.min(radius, Math.max(2 * BoardGeometry.hexScale(), .6f * fall.a().dst(fall.b())));
                     var sheet = field.sheet(upper, fall);
-                    radius *= (float) Math.sqrt(sheet.rate());
+                    radius *= (float) Math.sqrt(.35f + .65f * sheet.rate());
                     var from = sheet.at(sheet.start());
                     for (int k = 1; k <= 2; k++) {
                         var to = sheet.at(BoardRelief.lerp(sheet.start(), sheet.end(), k / 2f));
@@ -119,7 +132,30 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
             if (order == 0) { order = Float.compare(a.from().x, b.from().x); }
             return order != 0 ? order : Float.compare(a.from().y, b.from().y);
         });
-        return List.copyOf(hits.subList(0, Math.min(MAX_IMPACTS, hits.size())));
+        return joined(hits.subList(0, Math.min(MAX_IMPACTS, hits.size())));
+    }
+
+    /**
+     * Two falls agree on the place along their crests at a shared corner only up to whole units. Count on from one to
+     * the next, or the foam of the pool would race through the units between them within a single triangle.
+     */
+    private static List<Impact> joined(List<Impact> hits) {
+        List<Impact> open = new ArrayList<>(hits), result = new ArrayList<>(hits.size());
+        while (!open.isEmpty()) {
+            Impact next = null;
+            for (int i = 0; i < open.size() && next == null; i++) {
+                Impact hit = open.get(i);
+                for (Impact known : result) {
+                    Float shift = hit.shift(known);
+                    if (shift == null) { continue; }
+                    open.remove(i);
+                    next = shift == 0 ? hit : new Impact(hit.start.shifted(shift), hit.end.shifted(shift), hit.radius, hit.rate, hit.jump);
+                    break;
+                }
+            }
+            result.add(next == null ? open.removeFirst() : next);
+        }
+        return List.copyOf(result);
     }
 
     /** Level distance from p to the segment from a to b. */

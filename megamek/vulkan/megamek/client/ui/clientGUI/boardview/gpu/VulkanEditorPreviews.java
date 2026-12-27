@@ -129,9 +129,9 @@ final class VulkanEditorPreviews implements GpuEditorPreviews {
         view.light(model.box().getCenter(new Vector3()), Math.max(2, model.bounds()[3] * 2.1f),
               new Vector3(light.direction()).scl(-1));
         var pose = new float[] { 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0 };
-        var data = new VulkanScene.Batch(model.pack(textures), model.indices(), pose,
+        var data = new VulkanScene.Batch(model.pack(textures), model.mesh().order().unpack(), pose,
               new int[] { 0, 0, 1, 0 }, new int[] { 0, 1, 0, 0 }, model.bounds(),
-              new int[] { model.indices().length, 1, 0, 0, 0 }, null);
+              new int[] { model.corners(), 1, 0, 0, 0 }, null);
         int width = GpuEditorModelPreviews.WIDTH, height = GpuEditorModelPreviews.HEIGHT;
         prepare(textures, width, height);
         try (var uploads = new VulkanUploads(gpu, commands, data.uploadBytes(gpu) + materials.uploadBytes())) {
@@ -143,11 +143,11 @@ final class VulkanEditorPreviews implements GpuEditorPreviews {
                 uploads.finish();
                 shadow.begin(cmd);
                 depth.bind(cmd, shadow.size(), shadow.size(), view.camera);
-                batch.drawSource(cmd, 0, model.indices().length, 0, 0);
+                batch.drawSource(cmd, 0, model.corners(), 0, 0);
                 shadow.end(cmd);
                 target.begin(cmd, .045f, .06f, .065f);
                 mesh.bind(cmd, width, height, view.camera);
-                batch.drawSource(cmd, 0, model.indices().length, 0, 0);
+                batch.drawSource(cmd, 0, model.corners(), 0, 0);
                 target.end(cmd);
                 var pixels = new byte[width * height * 4];
                 read(cmd, commands, target, pixels);

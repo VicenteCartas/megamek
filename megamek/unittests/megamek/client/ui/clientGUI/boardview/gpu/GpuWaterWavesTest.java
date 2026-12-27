@@ -4,6 +4,7 @@ package megamek.client.ui.clientGUI.boardview.gpu;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 
@@ -180,8 +181,8 @@ class GpuWaterWavesTest {
         var cliff = BoardScenes.tile(at, BoardScene.Surface.ROCK, -2, -1, 0);
         var lake = BoardScenes.scene(p -> p.equals(at) ? cliff : BoardScenes.tile(p, BoardScene.Surface.SAND, -5, 3, 0));
         var raised = BoardScenes.newTile(at, -2, -1, false, 0, BoardScene.Surface.ROCK, List.of(tower), List.of());
-        var slope = GpuWaterExposure.prepare(lake);
-        var built = GpuWaterExposure.prepare(BoardScenes.replace(lake, raised));
+        var slope = GpuWaterExposure.prepare(lake, new BitSet());
+        var built = GpuWaterExposure.prepare(BoardScenes.replace(lake, raised), new BitSet());
         int i = 4 * ((2 * at.getY() + 1) * slope.width() + at.getX() + 1);
         assertEquals(62, Byte.toUnsignedInt(slope.offshore()[i + 1]));
         assertEquals(68, Byte.toUnsignedInt(built.offshore()[i + 1]));
@@ -191,6 +192,24 @@ class GpuWaterWavesTest {
         for (int j = 0; j < slope.offshore().length; j += 4) {
             assertEquals(slope.offshore()[j], built.offshore()[j]);
         }
+    }
+
+    @Test
+    void theSeaKeepsItsKindUpToTheBeachAndGivesWayToARiverGradually() {
+        // Land on the left, then the sea, and from column 5 on a river.
+        var scene = BoardScenes.scene(p -> BoardScenes.tile(p, BoardScene.Surface.SAND, 0, p.getX() < 2 ? -1 : 1, 0));
+        var sea = new BitSet();
+        scene.tiles().stream().filter(tile -> tile.coords().getX() > 1 && tile.coords().getX() < 5)
+              .forEach(tile -> sea.set(scene.index(tile.coords())));
+        var map = GpuWaterExposure.prepare(scene, sea);
+        int row = scene.height() * map.width();
+        int[] share = java.util.stream.IntStream.range(0, 8)
+              .map(x -> Byte.toUnsignedInt(map.offshore()[(row + x + 1) * 4 + 3])).toArray();
+        assertEquals(255, share[1], "The waterline lies between land and sea");
+        assertEquals(255, share[2]);
+        assertEquals(255, share[3]);
+        assertTrue(share[4] > share[5] && share[5] > 0 && share[4] < 255);
+        assertEquals(0, share[6]);
     }
 
     @Test

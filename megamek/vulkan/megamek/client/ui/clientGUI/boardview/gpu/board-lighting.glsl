@@ -20,15 +20,25 @@ float boardRoughness(float roughness, float variance) {
 }
 
 vec3 exposed(vec3 radiance) {
-    return shoulder(radiance * u_illumination[1].w);
+    vec3 light = radiance * u_illumination[1].w;
+    return shoulder(light * shadeGain(light, u_contrast));
 }
 
 // Sample once per receiver. The broad shadow also reaches the ground bounce and water column,
 // while geometry visibility affects only the direct lobe.
+float sunBeam = 1.0;
 vec3 sunlightAt(vec3 position) {
-    return u_illumination[0].rgb * cloudTransmission(position);
+    vec2 clouds = cloudLight(position);
+    sunBeam = clouds.y;
+    return u_illumination[0].rgb * clouds.x;
 }
 
+// Through cloud the sun is no disc but a broad bright patch of sky, which spreads its reflection as widely.
+float sunSpread(float roughness) { return max(roughness, .6 * (1.0 - sunBeam)); }
+
+// The margin of a pool turns from rough mud to a mirror. Halfway it would throw the sun as a white line: its shine
+// fades out and comes back instead.
+float sheenShare = 1.0;
 float contactVisibility = 1.0;
 vec3 groundReflectance = GROUND_ALBEDO;
 float skyOcclusion = 1.0;
@@ -79,18 +89,29 @@ vec3 directLight(vec3 sunlight, float incidence) {
     }
 #endif
     float visible = min(contactVisibility, visibility(max(incidence, 0.0)));
-    return sunlight * mix(1.0, visible, u_illumination[0].w);
+    // Light from a whole cloud reaches well into the shade. What is left of the shadow keeps things on the ground.
+    return sunlight * mix(1.0, visible, u_illumination[0].w * mix(.4, 1.0, sunBeam));
 }
+
+#if defined(THIN_LIGHTING) || defined(IMPOSTOR_PASS)
+// Sunlight passes from leaf to leaf and fills the shaded side of a crown, a little yellower for it. It reads no shadow,
+// so it follows the light on level ground: a low sun behind a hill leaves the crown dark. Much more of it would light
+// a conifer's dark heart too, and the tree would fade into its meadow.
+vec3 crownLight(vec3 sunlight, vec3 light, vec3 diffuse) {
+    return sunlight * min(max(light.z, 0.0), .65) * diffuse * vec3(.15, .14, .11);
+}
+#endif
 
 vec3 groundBounce(vec3 sunlight, vec3 light) {
     return groundReflectance * (u_illumination[1].rgb + sunlight * max(light.z, 0.0));
 }
 
-// When relief blocks the sky, substitute a shaded wall reflecting ambient light. Ground bounce below
-// the horizon is unchanged. Evaluate the diffuse and reflected directions separately on glossy surfaces.
+// When relief blocks the sky, substitute a wall reflecting ambient light, a third of it lit by the sun. Ground bounce
+// below the horizon is unchanged. Evaluate the diffuse and reflected directions separately on glossy surfaces.
 vec3 shelteredSky(vec3 position, vec3 direction, vec3 ground, vec3 open) {
     float visible = skyVisibility(position, direction);
-    vec3 hidden = mix(ground, groundReflectance * u_illumination[1].rgb, .5 + .5 * direction.z);
+    vec3 wall = mix(groundReflectance * u_illumination[1].rgb, ground, .33);
+    vec3 hidden = mix(ground, wall, .5 + .5 * direction.z);
     return mix(min(open, hidden), open, visible);
 }
 
@@ -140,7 +161,7 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
     float transmission = max(0.0, -metal);
     metal = max(0.0, metal);
 #endif
-    vec3 f0 = mix(vec3(mix(.04, .02037, film)), base, metal);
+    vec3 f0 = mix(vec3(mix(.04, .02037, film)), base, metal) * sheenShare;
     vec3 diffuse = base * (1.0 - metal);
 #ifdef CRYSTAL_PASS
     // Partition non-reflected light between the front, back, suspended inclusions and clear internal paths.
@@ -169,18 +190,21 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
     }
     vec3 reflection = nv > 0.0 ? radiance * specular * compensation : vec3(0.0);
     // Smooth normals own the matte response, including where a submerged bank crosses the light horizon.
-    // The actual triangle still sets the shadow bias and blocks reflections from its reverse side.
+    // The actual triangle still sets the shadow bias and blocks reflections from its reverse side. A facet of sculpted
+    // ground just past the light horizon follows its slope, or it would stand out from its neighbours.
     float incidence = dot(face, L);
+    float facing = max(incidence, dot(terrainSlope, L));
+    if (terrainSlope != vec3(0.0)) { ownShade = 2.5 * smoothstep(.04, .28, facing - incidence); }
 #if !defined(COVER_PASS)
     // Thin cards have a canopy or fabric normal independent of their triangle plane.
-    if (u_filters >= 2.0 && incidence > 0.0
+    if (u_filters >= 2.0 && facing > 0.0
 #ifdef THIN_LIGHTING
           && transmission <= 0.0 && !canopyCard()
 #endif
     ) { receiverGradient = receiverPlane(face, L); }
 #endif
     vec3 matte = diffuseReflectance(N, L, V, rough, f0) * diffuse;
-    vec3 sheen = surfaceReflectance(N, L, V, rough, f0) * compensation * float(incidence > 0.0);
+    vec3 sheen = surfaceReflectance(N, L, V, sunSpread(rough), f0) * compensation * float(facing > 0.0);
 #ifdef CRUST_PASS
     reflection *= 1.0 - volcanic;
     sheen *= 1.0 - volcanic;
@@ -205,7 +229,9 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
         // Only the sky is occluded by the rest of the crown. Direct light already sees its shadow.
         vec3 through = min(diffuse * transmission, max(1.0 - diffuse, vec3(0.0)));
         float skyAccess = .85 + .15 * N.z;
-        indirect = skyAccess * (ambient + ground * (1.0 - specular) * through) * diffuseAO + reflection * occlusion;
+        indirect = (skyAccess * (ambient + ground * (1.0 - specular) * through)
+              + crownLight(sunlight, L, diffuse)) * diffuseAO
+              + reflection * occlusion;
         matte = incidence > 0.0 ? matte : through * diffuseReflectance(-N, L, -V, rough, f0);
         incidence = abs(incidence);
     } else if (transmission > 0.0 && scatteringModel()) {
@@ -217,6 +243,8 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
         // The weave scatters part of the light from the opposite side. Share the same shadow lookup.
         matte = mix(matte, diffuse * max(0.0, -dot(N, L)), transmission);
         incidence = abs(incidence);
+        // Cloth passes .32. A bush's leaves pass more and are thin enough for the sun to reach through all of them.
+        if (transmission > .4) { indirect += 3.0 * crownLight(sunlight, L, diffuse) * occlusion; }
     }
 #endif
 #ifdef CRYSTAL_PASS
@@ -258,9 +286,11 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
     sun *= clamp(abs(dot(N, L)) + 2.0 * terrainCavity * terrainCavity - 1.0, 0.0, 1.0);
     if (bedDepth > 0.0) {
         // A bank shadows direct light on the bed. Scattered daylight comes from the water column,
-        // so applying the same shadow to it would outline the bed triangles through the water.
+        // so applying the same shadow to it would outline the bed triangles through the water. The sun's glint
+        // passes to the water surface over the last hand's depth, where that surface thins out too.
         vec3 scattered = sky * occlusion + (sunlight + sun * caustic) * max(L.z, 0.0);
-        return submergedLight(indirect + sun * (1.0 + caustic) * (matte + sheen), base, scattered, bedDepth);
+        vec3 wet = sheen * (1.0 - smoothstep(0.0, .035, bedDepth));
+        return submergedLight(indirect + sun * (1.0 + caustic) * (matte + wet), base, scattered, bedDepth);
     }
     indirect += sunlight * diffuse * vec3(.73, .95, 1.0) * (waterBounce * occlusion);
     sun *= 1.0 + caustic;

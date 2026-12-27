@@ -85,14 +85,16 @@ RiverDetail riverDetail(vec2 position, vec2 current, LiquidFlow flow, float runn
             vec4 jetA = vec4(0.0), jetB = vec4(0.0);
             vec4 sprayA = vec4(0.0), sprayB = vec4(0.0);
             float sum = 0.0;
+            // Fixed eddies over the bed bend the threads. Straight ones would line up the detail map's tiles.
+            vec2 eddy = .05 * riverSample(bedUV * 2.1 + .17, bedDx * 2.1, bedDy * 2.1).rg;
             for (int i = 0; i < 3; ++i) {
                 float alignment = dot(downstream, axes[i]);
                 float w = smoothstep(.63, .99, abs(alignment));
                 if (w > 0.0) {
                     vec2 along = axes[i] * sign(alignment);
                     mat3x2 drop = mat3x2(vec2(1, 0), vec2(0, 1), -.67 * along);
-                    vec2 a = drop * runA, ax = drop * runAx, ay = drop * runAy;
-                    vec2 b = drop * runB, bx = drop * runBx, by = drop * runBy;
+                    vec2 a = drop * runA + eddy, ax = drop * runAx, ay = drop * runAy;
+                    vec2 b = drop * runB + eddy, bx = drop * runBx, by = drop * runBy;
                     const vec2 ropes = vec2(2.68, 6.35), spray = vec2(7.6, 19.4);
                     jetA += w * foamThread(along, ropes, a, ax, ay);
                     jetB += w * foamThread(along, ropes, b, bx, by);
@@ -133,8 +135,11 @@ RiverDetail riverDetail(vec2 position, vec2 current, LiquidFlow flow, float runn
             // Accelerating water draws bubbles into long ropes, then tears them apart.
             if (descent > 0.0) {
                 float air = descent * (.62 + .38 * smoothstep(.0, .53, agitation));
-                vec2 threads = vec2(first.b, second.b) + .32 * vec2(first.a, second.a) + 1.45 * lace;
-                vec2 white = smoothstep(vec2(-.13), vec2(.15), threads + .27 * bed.b + .30 * air - .19);
+                // The bed heaps the water into rolls with dark tongues between them. The small flecks alone would
+                // cover the whole drop as evenly as scales.
+                float roll = riverSample(bedUV * .27 + .61, bedDx * .27, bedDy * .27).b;
+                vec2 threads = 1.2 * vec2(first.b, second.b) + .32 * vec2(first.a, second.a) + 1.2 * lace;
+                vec2 white = smoothstep(vec2(-.13), vec2(.15), threads + .7 * bed.b + 1.0 * roll + .30 * air - .17);
                 rapids = max(rapids, dot(white, flow.weight) * air);
                 milk = max(milk, air * (.53 + .47 * rapids));
             }
@@ -154,16 +159,18 @@ RiverDetail riverDetail(vec2 position, vec2 current, LiquidFlow flow, float runn
             float bend = smoothstep(.008, .043, mix(shore, upstream, .4) - nearShore);
             float feed = max(smoothstep(.05, .16, upstream - shore), 1.0 - smoothstep(-.1, -.03, upstream));
             float fed = (1.0 - smoothstep(.06, .22, shore)) * max(feed, .65 * bend);
-            float driftEdge = mix(1.02, .52, fed) + .12 * (.5 - broad.b);
+            // Along some reaches the bank holds little of it back.
+            float driftEdge = mix(1.02, .52, fed * smoothstep(.40, .62, broad.g)) + .12 * (.5 - broad.b);
             // Each phase's foam fades in and out whole, so the cover holds steady through the cycle. A dense core
             // is rare; around it the foam is the lace the current draws out (the detail map's network), thicker
             // towards the core.
-            vec2 patchy = vec2(first.b, second.b) * .8 + small.b * .2 + .5;
+            // It thins out before the reach of this pass, which would cut a patch off in a straight line.
+            vec2 patchy = vec2(first.b, second.b) * .8 + small.b * .2 + .5 - .6 * smoothstep(.13, .22, shore);
             vec2 core = smoothstep(vec2(driftEdge), vec2(driftEdge + .14), patchy);
             vec2 around = smoothstep(vec2(driftEdge - .3), vec2(driftEdge - .06), patchy);
-            // Fast water tears the coarse foam into flecks. Carry each phase with
+            // Fast or troubled water tears the coarse foam into flecks. Carry each phase with
             // its own ripples so the strands break up before they reach the drop.
-            float speed = smoothstep(.06, .24, length(current));
+            float speed = max(smoothstep(.06, .24, length(current)), smoothstep(.04, .16, agitation));
             vec2 flecks = .8 * vec2(fineA.b, fineB.b) + .39 * vec2(first.r, second.r) + .31 * small.g - .09;
             vec2 strand = mix(vec2(first.a, second.a) + small.a * .3, flecks, speed);
             vec2 net = smoothstep(vec2(.06) - .1 * around, vec2(.26) - .1 * around, strand);
@@ -173,7 +180,9 @@ RiverDetail riverDetail(vec2 position, vec2 current, LiquidFlow flow, float runn
             float line = 1.0 - smoothstep(.05, .13, abs(fract(shore * 16.0 + rapidDetail.b * .9) - .5));
             line *= shear * (1.0 - smoothstep(.3, .7, pixel * 16.0));
             vec2 dash = smoothstep(vec2(.66 - .3 * fed), vec2(.80 - .3 * fed), patchy);
-            drift = dot(max(max(core, around * net * .9), dash * (line * .8)), vec2(weightA, weightB))
+            // Even the core is torn into lace: a whole patch reads as something floating on the river.
+            core *= .22 + .78 * net;
+            drift = dot(max(max(core, around * net * .62), dash * (line * .5)), vec2(weightA, weightB))
                   * smoothstep(0.0, .3, running);
             milk = max(milk, dot(smoothstep(vec2(driftEdge - .42), vec2(driftEdge + .04), patchy),
                   vec2(weightA, weightB)) * running);
@@ -224,9 +233,15 @@ void waveSlopes(vec4 swell, vec4 chop, vec4 ripple, vec3 energy, vec3 lit, float
     mat2 gust = mat2(u_waterGust, vec2(-u_waterGust.y, u_waterGust.x));
     chop.xy = gust * chop.xy;
     ripple.xy = gust * ripple.xy;
+    // A real wave breaks at about 30 degrees. Steeper faces would turn away from the eye and lose every ripple on them.
+    vec2 steep = swell.xy * lit.x + chop.xy * (lit.y * 1.5), fine = ripple.xy * (lit.z * .5);
+    float most = inversesqrt(1.0 + dot(steep, steep) / .1);
+    swell.xy *= most;
+    chop.xy *= most;
+    ripple.xy *= inversesqrt(1.0 + dot(fine, fine) / .12);
     // A river's short chop is all the wave it has: its faces take the light as the sea's crests do.
-    broadSlope = swell.xy * lit.x + chop.xy * (lit.y * .35) + ripple.xy * (lit.z * flowing * 1.5);
-    slope = swell.xy * lit.x + chop.xy * lit.y + ripple.xy * (lit.z * .7);
+    broadSlope = swell.xy * lit.x + chop.xy * (lit.y * .5) + ripple.xy * (lit.z * flowing * 1.5);
+    slope = swell.xy * lit.x + chop.xy * (lit.y * 1.5) + ripple.xy * (lit.z * .5);
     // Metres above the mean surface, from the crests the geometry and the eye both see.
     height = swell.z * energy.x + chop.z * energy.y;
     // A river's short chop is steep enough in a gale to break at its highest crests: small flecks, never a sea's
@@ -250,18 +265,24 @@ float foamCoverage(float depth, float shore) {
 
 void waterBody(vec4 mixture, float depth, vec3 kept, vec3 scatter, vec3 facets, float broad, float crest,
       float milk, float grain, float running, out vec3 body, out float bodyAlpha) {
-    // The thin column of depth-zero water still needs visible absorption; ramp it within the
-    // shallows, not across whole game levels. The waterline still fades to clear. Cap opacity and let the bed
-    // take the rest of the absorption, so submerged units stay readable.
+    // Build the inland veil within the depth-zero shelf (about .056 levels). Otherwise its brightest
+    // band falls just beyond the shelf, tracing a turquoise ring around each deeper pool.
     float absorbed = 1.0 - max(max(kept.r, kept.g), kept.b);
-    float column = max(absorbed, 0.3 * smoothstep(0.0, 0.1, depth));
+    float inland = mixture.x * (1.0 - waterCoast);
+    float column = max(absorbed, .3 * (1.0 - .8 * mixture.x * waterDye()) * smoothstep(0.0, mix(.10, .06, inland), depth));
     // Deep water varies a little in tone over a few hexes, as depth and silt do, and troughs run darker than
     // the crests beside them.
-    vec3 deep = scatter * mix(0.86, 1.12, broad) * mix(0.8, 1.15, crest);
+    float shade = mix(.70, 1.22, broad) * mix(.88, 1.12, crest);
+    vec3 deep = scatter * shade;
     // Shallow water takes its colour from the bed seen through it. The column adds only its own deep colour, as
     // much as it absorbs of the bed, so depth darkens the water rather than painting it. Air carried under the
-    // drifting lace lightens the water towards its shallows' colour.
-    body = mix(deep, waterShallows(mixture), .35 * milk) * facets * absorbed;
+    // drifting lace lightens the water towards its shallows' colour, and so does the thin column's stand-in veil.
+    vec3 shallows = waterShallows(mixture);
+    // Clear water returns of each colour what it takes from the bed, so a column turns green or blue as it deepens.
+    vec3 taken = mix(vec3(absorbed), 1.0 - kept, mixture.x);
+    // A gravel bed returns less light through that veil than a bright sandy shelf.
+    vec3 fill = mix(1.6, 1.25 * shade, inland) * (column - absorbed) * shallows;
+    body = (mix(deep, shallows, .35 * milk) * taken + fill) * facets;
     float veil = mix(WATER_MAX_OPACITY, WATER_COAST_OPACITY, waterCoast);
     bodyAlpha = min(column, veil);
     // Only a trace of fine suspended variation: broad bright/dark patches would look like giant river waves.

@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +36,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
                   + (spray == null ? 0 : 160L + 4L * spray.launches.length);
         }
     }
-    private record Curtain(Patch sheet, int rates) { }
+    private record Curtain(Patch sheet, Patch strands, int rates) { }
     private record Fan(Vector3 point, float nx, float ny, int palette, float seed) { }
 
     /** Local mesh indices and field pixels survive atlas moves without retaining the pool samplers or their scene. */
@@ -55,7 +56,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
             this.fans = List.copyOf(fans);
             long size = 176L + field.pixels().length + 72L * fans.size();
             for (var patch : patches) { size += patch.bytes(); }
-            for (var fall : curtains) { size += 24L + fall.sheet.bytes(); }
+            for (var fall : curtains) { size += 24L + fall.sheet.bytes() + fall.strands.bytes(); }
             bytes = size;
         }
 
@@ -74,7 +75,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
     private final List<Curtain> curtains = new ArrayList<>();
     private final Map<Vector3, Integer> indices = new HashMap<>();
     private final List<Vector3> contact = new ArrayList<>();
-    private VulkanMeshWriter falls;
+    private VulkanMeshWriter falls, loose;
     private final FloatArray launches = new FloatArray();
     private final List<Fan> fans = new ArrayList<>();
     private final BoundingBox sprayBounds = new BoundingBox().inf();
@@ -107,7 +108,10 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
     void collect(BoardScene scene, PreparedTerrain prepared, List<Coords> owners) {
         field = molten ? prepared.lava() : prepared.water();
         if (field == null) { return; }
-        if (!molten) { WaterDetail.prepareDetail(); }
+        if (!molten) {
+            WaterDetail.prepareDetail();
+            WaterDetail.prepareCurtain();
+        }
         fields.add(field.withoutPools());
         if (atlasHash != null) {
             lastDigest = fingerprint(field);
@@ -147,15 +151,35 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
 
     // A stream seen edge-on can have a different hex's pool behind it. Resolve all pools
     // before blending the falling water, independent of chunk order and cached sections.
-    private Stream<Patch> ordered() { return Stream.concat(patches.stream(), curtains.stream().map(Curtain::sheet)); }
+    // The loose strands fly in front of all curtains.
+    private Stream<Patch> ordered() {
+        return Stream.concat(patches.stream(),
+              Stream.concat(curtains.stream().map(Curtain::sheet), curtains.stream().map(Curtain::strands)));
+    }
 
     boolean hasWaterfalls() { return !curtains.isEmpty(); }
 
     void writeSprayRates(IntBuffer table, int width) {
-        for (var fall : curtains) {
-            var at = fall.sheet.owner();
-            table.put(table.position() + at.getY() * width + at.getX(), fall.rates);
+        for (var fall : curtains) { soak(table, width, fall.sheet.owner(), fall.rates); }
+    }
+
+    /** The wall behind each fall, and the walls on both sides of it that rise from the same pool. */
+    static void soak(IntBuffer table, int width, Coords at, int rates) {
+        for (int side = 0; side < 6; side++) {
+            int rate = rates >>> 4 * side & 15;
+            if (rate == 0) { continue; }
+            soak(table, width, at, side, rate);
+            var pool = at.translated(side);
+            soak(table, width, pool.translated((side + 2) % 6), (side + 5) % 6, rate * 2 / 3);
+            soak(table, width, pool.translated((side + 4) % 6), (side + 1) % 6, rate * 2 / 3);
         }
+    }
+
+    private static void soak(IntBuffer table, int width, Coords at, int side, int rate) {
+        int index = table.position() + at.getY() * width + at.getX(), shift = 4 * side;
+        if (at.getX() < 0 || at.getX() >= width || at.getY() < 0 || index >= table.limit()) { return; }
+        int rates = table.get(index);
+        if ((rates >>> shift & 15) < rate) { table.put(index, rates & ~(15 << shift) | rate << shift); }
     }
 
     int vertexFloats() { return ordered().mapToInt(p -> p.vertices.length).reduce(0, Math::addExact); }
@@ -185,7 +209,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
               Float.intBitsToFloat(start), 0);
     }
 
-    VulkanMaterials.Water pack(Sink sink, boolean wetland, BoardScene scene) {
+    VulkanMaterials.Water pack(Sink sink, boolean wetland, BoardScene scene, BitSet sea) {
         if (!hasSurface()) {
             layout = null;
             return wetland ? water(null, null) : null;
@@ -203,7 +227,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
             layout = new Layout(atlas.width(), atlas.height(), atlas.spacing(), atlas.firstX(), atlas.firstY(), digest);
         }
         emit(sink, layout);
-        var wind = GpuWaterExposure.prepare(scene);
+        var wind = GpuWaterExposure.prepare(scene, sea);
         var pixels = ByteBuffer.allocate(wind.fetch().length + wind.offshore().length);
         pixels.put(wind.fetch()).put(wind.offshore()).flip();
         var exposure = new VulkanMaterials.Exposure(wind.width(), wind.height(), pixels, wind.mapping());
@@ -227,11 +251,12 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
     /** Surface pools share the ripple mip chain even on boards without any open water. */
     private VulkanMaterials.Water water(Supplier<ByteBuffer> field, VulkanMaterials.Exposure exposure) {
         int size = WaterDetail.DETAIL_SIZE;
-        var levels = ColorMipmaps.boxLevels(WaterDetail.prepareDetail().join(), size, size, false);
+        var waves = ColorMipmaps.boxLevels(WaterDetail.prepareDetail().join(), size, size, false);
+        var curtain = ColorMipmaps.boxLevels(WaterDetail.prepareCurtain().join(), size, size, false);
         int bytes = 0;
-        for (var level : levels) { bytes += level.length; }
+        for (var level : waves) { bytes += 2 * level.length; }
         var detail = ByteBuffer.allocate(bytes);
-        for (var level : levels) { detail.put(level); }
+        for (int i = 0; i < waves.length; i++) { detail.put(waves[i]).put(curtain[i]); }
         if (layout == null) { return new VulkanMaterials.Water(0, 0, null, size, detail.flip(), exposure); }
         return new VulkanMaterials.Water(layout.width(), layout.height(), field, size, detail.flip(), exposure,
               layout.digest(), layout.firstX(), layout.firstY());
@@ -258,7 +283,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
         // settings. Include jitter and sprite size, or a full mist lifetime in the strongest wind.
         float speed = data.b * GpuWaterfall.SPRAY_SPEED;
         float travel = 2 * speed * speed * direction.z / BoardAtmosphere.STANDARD_GRAVITY;
-        float reach = Math.max(BoardRelief.metres(1), GpuWaterfall.verticalMetre()) * (data.a > .75f ? 24 : travel + 6);
+        float reach = Math.max(BoardRelief.metres(1), GpuWaterfall.verticalMetre()) * (data.a > .75f ? 20 + 8 * speed : travel + 8);
         sprayBounds.ext(origin.x - reach, origin.y - reach, origin.z - reach)
               .ext(origin.x + reach, origin.y + reach, origin.z + reach);
     }
@@ -377,11 +402,14 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
             patches.add(patch(tile.coords(), vertices, order));
         }
         if (!tile.frozen() && !picking.waterfalls().isEmpty()) {
-            if (falls == null) { falls = new VulkanMeshWriter(GpuWaterfall.SHEET_FLOATS); }
+            if (falls == null) {
+                falls = new VulkanMeshWriter(GpuWaterfall.SHEET_FLOATS);
+                loose = new VulkanMeshWriter(GpuWaterfall.SHEET_FLOATS);
+            }
             int rates = 0;
             for (var side : picking.waterfalls()) {
                 var sheet = field.pools().sheet(surface, side);
-                sheet.draw(falls, surface, side, field.pools());
+                sheet.draw(falls, molten ? null : loose, surface, side, field.pools());
                 if (!molten) {
                     GpuWaterfall.spray(surface, side, sheet, this);
                     int energy = Math.round(15 * (float) Math.sqrt(Math.clamp(sheet.rate(), 0, 1)));
@@ -389,25 +417,29 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
                     rates |= energy << shift;
                 }
             }
-            int[] order = falls.indices.toArray();
-            float[] sheet = new float[STRIDE * falls.size()];
-            for (int i = 0, source = 0; i < sheet.length; i += STRIDE, source += falls.stride()) {
-                System.arraycopy(falls.vertices.items, source, sheet, i, falls.stride());
-                sheet[i + 12] = FALL + palette;
-                // The shared shadow pass treats material.z as an alpha cutoff.
-                if (molten) {
-                    // At the top, follow the same displacement as the inlet. Sink the trailing
-                    // fillet into the pool far enough to hide its edge in a moving trough.
-                    sheet[i + 13] = sheet[i + 2] < top - .5f * BoardGeometry.level() ? -1 : 1;
-                    sheet[i + 14] = 0;
-                    sheet[i + 15] = pool;
-                }
-            }
-            var patch = patch(tile.coords(), sheet, order);
+            var patch = fallPatch(tile.coords(), falls);
             if (molten) { patches.add(patch); }
-            else { curtains.add(new Curtain(patch, rates)); }
-            falls.clear();
+            else { curtains.add(new Curtain(patch, fallPatch(tile.coords(), loose), rates)); }
         }
+    }
+
+    private Patch fallPatch(Coords owner, VulkanMeshWriter mesh) {
+        int[] order = mesh.indices.toArray();
+        float[] sheet = new float[STRIDE * mesh.size()];
+        for (int i = 0, source = 0; i < sheet.length; i += STRIDE, source += mesh.stride()) {
+            System.arraycopy(mesh.vertices.items, source, sheet, i, mesh.stride());
+            sheet[i + 12] = FALL + palette;
+            // The shared shadow pass treats material.z as an alpha cutoff.
+            if (molten) {
+                // At the top, follow the same displacement as the inlet. Sink the trailing
+                // fillet into the pool far enough to hide its edge in a moving trough.
+                sheet[i + 13] = sheet[i + 2] < top - .5f * BoardGeometry.level() ? -1 : 1;
+                sheet[i + 14] = 0;
+                sheet[i + 15] = pool;
+            }
+        }
+        mesh.clear();
+        return patch(owner, sheet, order);
     }
 
     private int index(Vector3 p, Map<Vector3, Vector3> normals, BoardSurface surface) {

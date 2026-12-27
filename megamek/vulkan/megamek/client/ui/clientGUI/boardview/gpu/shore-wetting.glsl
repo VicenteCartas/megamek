@@ -50,8 +50,9 @@ void waterLight(sampler2DArray detail, vec3 face, vec3 wx, vec3 wy, vec2 profile
     if (incidence < .015) return;
     vec3 offset = vec3(ray * abs(height), -height) * u_metre;
     vec2 at = (world.xy + offset.xy) / u_boardScale.x;
+    // Below the surface the rays need room to converge before a bright caustic forms on the bed.
     float energy = smoothstep(.025, .35, sun.z) * (1.0 - smoothstep(.18, .52, pixel))
-          * smoothstep(.025, .46, abs(height)) * (1.0 - smoothstep(8.0, 14.0, abs(height)));
+          * smoothstep(.025, reflected ? .46 : .68, abs(height)) * (1.0 - smoothstep(8.0, 14.0, abs(height)));
     if (reflected) {
         // The receiving face can itself be in shadow. Test the patch of water
         // feeding it so a deck casts a gap into its own reflected light.
@@ -94,7 +95,7 @@ vec4 shoreWetting(vec3 position, vec3 normal, vec2 profile, int owner, float rim
     float detail = 1.0 - smoothstep(.35, 1.2, pixel);
     if (detail <= 0.0) return vec4(0.0);
     float above = profile.x;
-    float spray = 0.0;
+    float spray = 0.0, tall = 1.0;
     vec2 p = position.xy / u_boardScale.x;
     if (profile.y > 0.0) {
         // Exposed concrete and rock carry cliff distances. Find the water on the outside
@@ -109,10 +110,12 @@ vec4 shoreWetting(vec3 position, vec3 normal, vec2 profile, int owner, float rim
             ivec2 source = ivec2((owner - 1) / u_board.y, (owner - 1) % u_board.y);
             float drop = round(boardHex(source).a * 255.0) - 64.0 - level;
             float drift = dot(normal.xy, u_seaWind.xy) * u_seaWind.z;
+            // Right behind the curtain and close beside it the rock drips up to the lip.
+            tall = max(1.0, .7 * drop * u_levelHeight / u_metre * smoothstep(.3, .9, spray) / (1.45 + 7.1 * spray));
             spray = clamp(spray * (.78 + .98 * smoothstep(.0, 4.0, drop) - .36 * drift), 0.0, 1.0);
         }
     }
-    if (above < -.55 || above > 2.3 + 9.0 * spray) return vec4(0.0);
+    if (above < -.55 || above > (2.3 + 9.0 * spray) * tall) return vec4(0.0);
 
     vec2 grain = (position.xy + position.z * vec2(.57, -.82)) / u_metre;
     float patchiness = biomeNoise(grain * 1.6) - .5;
@@ -153,7 +156,7 @@ vec4 shoreWetting(vec3 position, vec3 normal, vec2 profile, int owner, float rim
         // The wall stays soaked behind the plunge. Smaller rivulets drain down the rock between impacts.
         float trickle = biomeNoise(grain * vec2(1.7, .9) + vec2(.12, .53) * u_fallTime);
         float fringe = edge - spray * (2.7 * runs + 1.6 * patchiness + .7 * trickle);
-        mist = sqrt(spray) * (1.0 - smoothstep(.72, 1.45 + 7.1 * spray, fringe));
+        mist = sqrt(spray) * (1.0 - smoothstep(.72, (1.45 + 7.1 * spray) * tall, fringe));
     }
     if (profile.y < 0.0) {
         // A beach rises from the drawn water to the surrounding land datum. Even a long surge

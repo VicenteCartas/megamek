@@ -315,7 +315,7 @@ final class BoardIndustrial {
      * The memos of the last MEMO_SCENES boards asked about, newest first, by the identity of the scene's tiles (a layout
      * reads the tiles alone, so scene copies over the same tiles, such as a terrain's ground scene, share one) and the
      * terrain settings' revision in scope (BoardGeometry#revision, as BoardSurface's cache keys on it: a top reads the
-     * relief, whose rim follows padding, transitions and the hill outline). A closed board's memo goes with its tiles. The
+     * relief, whose rim follows transitions and the hill outline). A closed board's memo goes with its tiles. The
      * lock guards the list alone, never a layout's routing.
      */
     private static final List<MemoEntry> MEMOS = new ArrayList<>();
@@ -879,8 +879,35 @@ final class BoardIndustrial {
         if (GpuTreeInstances.instanceable(frame)) {
             mesh.pieces.add(new Piece(name, new Matrix4(frame)));
         } else {
-            GeneratedKit.piece(mesh.mesh, pieces, lod, name, frame, 0);
+            lay(mesh.mesh, lod, new Piece(name, frame));
         }
+    }
+
+    /** The pieces made here rather than modelled: a gate valve, and a joint's ring, its name ending in its pipe's radius. */
+    private static final String VALVE = "valve", JOINT = "joint";
+
+    /** Lay a placed piece's own triangles at the kit's level {@code lod}. */
+    static void lay(GeneratedMesh mesh, int lod, Piece piece) {
+        var pieces = kit.get();
+        boolean valve = piece.name().equals(VALVE);
+        if (!valve && !piece.name().startsWith(JOINT)) {
+            GeneratedKit.piece(mesh, pieces, lod, piece.name(), piece.frame(), 0);
+            return;
+        }
+        var made = new Drawn(lod);
+        if (valve) {
+            valve(made, pieces, lod);
+        } else {
+            float radius = Float.parseFloat(piece.name().substring(JOINT.length()));
+            ring(made, pieces, lod, new Vector3(), Vector3.X, radius, radius + JOINT_RIM, FLANGE_T);
+        }
+        mesh.placed(made.mesh, piece.frame());
+    }
+
+    /** A piece from {@code at} the level way {@code along}. */
+    private static void put(Drawn mesh, List<ModelData> pieces, int lod, String name, Vector3 at, Vector3 along) {
+        put(mesh, pieces, lod, name, new Matrix4(at, new Quaternion().setFromAxisRad(0, 0, 1,
+              (float) Math.atan2(along.y, along.x)), new Vector3(1, 1, 1)));
     }
 
     /** A kit piece a plant places: its name (without its level's suffix) and frame in the plant's model. */
@@ -967,7 +994,7 @@ final class BoardIndustrial {
         Drawn pipes = pipes(layout, lod);
         drawn.pieces.addAll(pipes.pieces);
         drawn.mesh.parts.forEach((material, part) -> pipes.mesh.parts.computeIfAbsent(material, key -> new FloatArray()).addAll(part));
-        for (Piece piece : drawn.pieces) { GeneratedKit.piece(pipes.mesh, kit.get(), drawn.lod, piece.name(), piece.frame(), 0); }
+        for (Piece piece : drawn.pieces) { lay(pipes.mesh, drawn.lod, piece); }
         return pipes.mesh.data("heavy-industrial", false);
     }
 
@@ -1758,19 +1785,19 @@ final class BoardIndustrial {
             if (pipe.joint()) {
                 Vector3 end = path.getLast(), along = new Vector3(end).sub(path.get(path.size() - 2)).nor();
                 Vector3 joint = new Vector3(end).mulAdd(along, -FLANGE_T);
-                ring(mesh, pieces, lod, joint, along, pipe.radius(), pipe.radius() + JOINT_RIM, FLANGE_T);
+                put(mesh, pieces, lod, JOINT + pipe.radius(), joint, along);
                 // Only a joint shortens its leg. Keep the shared path and its points intact.
                 path = new ArrayList<>(path);
                 path.set(path.size() - 1, joint);
             }
-            if (pipe.radius() == PIPE_R) { legs(mesh, pieces, lod, path, pipe.clad()); } else { tube(mesh, pieces, lod, path, pipe.radius(), pipe.clad()); }
+            tube(mesh, pieces, lod, path, pipe.radius(), pipe.clad());
         }
         for (Outlet outlet : run.to() == null ? List.of(run.from()) : List.of(run.from(), run.to())) {
             if (outlet.wall().epsilonEquals(outlet.face(), .001f)) { continue; }
             Vector3 out = new Vector3(outlet.dx(), outlet.dy(), 0);
             Vector3 flangeAt = new Vector3(outlet.face()).mulAdd(out, -FLANGE_T);
             flange(mesh, pieces, lod, flangeAt, out);
-            legs(mesh, pieces, lod, List.of(outlet.wall(), flangeAt), false);
+            tube(mesh, pieces, lod, List.of(outlet.wall(), flangeAt), PIPE_R, false);
         }
         List<Vector3> path = run.path();
         if (run.climb()) {                      // the roof nozzle: a flange on the deck under the climb's end
@@ -1816,10 +1843,10 @@ final class BoardIndustrial {
             }
             if (fitting >= 0) {         // a valve or a flange pair on the main pipe
                 Vector3 at = new Vector3(a).mulAdd(d, fitting);
-                if ((mix(run.seed() * 7 + i) >>> 4 & 1) == 0) { valve(mesh, pieces, lod, at, d); }
+                if ((mix(run.seed() * 7 + i) >>> 4 & 1) == 0) { put(mesh, pieces, lod, VALVE, at, d); }
                 else {
-                    ring(mesh, pieces, lod, new Vector3(at).mulAdd(d, -FLANGE_T), d, PIPE_R, PIPE_R + JOINT_RIM, FLANGE_T);
-                    ring(mesh, pieces, lod, at, d, PIPE_R, PIPE_R + JOINT_RIM, FLANGE_T);
+                    put(mesh, pieces, lod, JOINT + PIPE_R, new Vector3(at).mulAdd(d, -FLANGE_T), d);
+                    put(mesh, pieces, lod, JOINT + PIPE_R, at, d);
                 }
             }
         }
@@ -1861,7 +1888,7 @@ final class BoardIndustrial {
     private static void manifold(Drawn mesh, List<ModelData> pieces, int lod, Vector3 at, Vector3 along, float lo, float hi) {
         Vector3 left = new Vector3(-along.y, along.x, 0);
         Vector3 a = new Vector3(at).mulAdd(left, lo - .3f), b = new Vector3(at).mulAdd(left, hi + .3f);
-        legs(mesh, pieces, lod, List.of(a, b), false);
+        tube(mesh, pieces, lod, List.of(a, b), PIPE_R, false);
         flange(mesh, pieces, lod, b, left);
         flange(mesh, pieces, lod, a, new Vector3(left).scl(-1));
     }
@@ -1924,8 +1951,10 @@ final class BoardIndustrial {
     }
 
     /**
-     * A pipe of radius {@code radius} generated round at that radius along a path's legs (as #legs: sections cut at the
-     * planes at its ends), coloured as the kit's pipe (#wrap): its ring at the kit's angles, each taking the kit's u.
+     * A pipe (bare or jacketed) generated round at its {@code radius} along a path's legs, coloured as the kit's (#wrap):
+     * its ring at the kit's angles, each taking the kit's u. A leg's sections are cut, not scaled, at the planes at its
+     * ends (square, or the bend's mitre), their texture cut with them. The rings keep one phase: a vertical leg takes the
+     * heading of the level leg beside it.
      */
     private static void tube(Drawn mesh, List<ModelData> pieces, int lod, List<Vector3> path, float radius, boolean clad) {
         Wrap wrap = wrap(pieces, lod, clad ? "pipe-clad" : "pipe");
@@ -1998,16 +2027,16 @@ final class BoardIndustrial {
     }
 
     /**
-     * A gate valve at real size on a main pipe at {@code at}: its body (r 0.95, 1.2 long) between steel rings, its
+     * A gate valve at real size on the origin, for a main pipe along +x: its body (r 0.95, 1.2 long) between steel rings, its
      * stem and hand wheel (r 0.6, its rim r 0.06), each generated at its size.
      */
-    private static void valve(Drawn mesh, List<ModelData> pieces, int lod, Vector3 at, Vector3 along) {
-        Vector3 a = new Vector3(at).mulAdd(along, -.6f), b = new Vector3(at).mulAdd(along, .6f);
+    private static void valve(Drawn mesh, List<ModelData> pieces, int lod) {
+        Vector3 along = Vector3.X, a = new Vector3(-.6f, 0, 0), b = new Vector3(.6f, 0, 0);
         tube(mesh, pieces, lod, List.of(a, b), .95f, false);
         ring(mesh, pieces, lod, new Vector3(a).mulAdd(along, -.18f), along, PIPE_R, 1.08f, .18f);
         ring(mesh, pieces, lod, b, along, PIPE_R, 1.08f, .18f);
-        Vector3 top = new Vector3(at).add(0, 0, .95f + 1.1f);
-        tube(mesh, pieces, lod, List.of(new Vector3(at).add(0, 0, .9f), top), .07f, true);
+        Vector3 top = new Vector3(0, 0, .95f + 1.1f);
+        tube(mesh, pieces, lod, List.of(new Vector3(0, 0, .9f), top), .07f, true);
         // The wheel: a rim of short round segments about the stem's top, level.
         int round = lod == 0 ? ROUND : ROUND / 2;
         for (int k = 0; k < round; k++) {
@@ -2028,43 +2057,6 @@ final class BoardIndustrial {
               .mul(new Quaternion().setFromAxisRad(0, 1, 0, -pitch));
         put(mesh, pieces, lod, "flange", new Matrix4(at, turn, new Vector3(1, 1, 1))
               .mul(new Matrix4().setToTranslation(0, 0, -RUN_Z)));
-    }
-
-    /**
-     * The kit's pipe sections (bare or jacketed) along a path's legs, each leg's sections cut (not scaled) at the planes
-     * at its ends (square, or the bend's mitre), their texture cut with them. The sections' rings keep one phase: a
-     * vertical leg takes the heading of the level leg beside it.
-     */
-    private static void legs(Drawn mesh, List<ModelData> pieces, int lod, List<Vector3> path, boolean clad) {
-        float radius = PIPE_R;
-        for (int i = 1; i < path.size(); i++) {
-            Vector3 a = path.get(i - 1), b = path.get(i), along = new Vector3(b).sub(a).nor();
-            Vector3 startPlane = i == 1 ? new Vector3(along) : new Vector3(a).sub(path.get(i - 2)).nor().add(along).nor();
-            Vector3 endPlane = i == path.size() - 1 ? new Vector3(along) : new Vector3(path.get(i + 1)).sub(b).nor().add(along).nor();
-            Vector3 level = Math.abs(along.z) < .999f ? along : plan(path, i, 1);
-            float heading = (float) Math.atan2(level.y, level.x), pitch = (float) Math.asin(Math.max(-1, Math.min(1, along.z)));
-            var turn = new Quaternion().setFromAxisRad(0, 0, 1, heading)
-                  .mul(new Quaternion().setFromAxisRad(0, 1, 0, -pitch));
-            float total = a.dst(b) + 2 * radius;
-            Vector3 origin = new Vector3(a).mulAdd(along, -radius);
-            var whole = new GeneratedMesh(lod);
-            for (float s = 0; s < total; s += SECTION) {
-                var frame = new Matrix4(new Vector3(origin).mulAdd(along, s), turn, new Vector3(1, 1, 1))
-                      .mul(new Matrix4().setToTranslation(0, 0, -RUN_Z));
-                GeneratedKit.piece(whole, pieces, lod, clad ? "pipe-clad" : "pipe", frame, 0);
-            }
-            whole.parts.forEach((material, part) -> {
-                for (int at = 0; at < part.size; at += 3 * RigidGlb.STRIDE) {
-                    List<float[]> triangle = new ArrayList<>(3);
-                    for (int t = 0; t < 3; t++) {
-                        triangle.add(Arrays.copyOfRange(part.items, at + t * RigidGlb.STRIDE, at + (t + 1) * RigidGlb.STRIDE));
-                    }
-                    triangle = GeneratedMesh.clipBy(triangle, p -> (p[0] - a.x) * startPlane.x + (p[1] - a.y) * startPlane.y + (p[2] - a.z) * startPlane.z);
-                    triangle = GeneratedMesh.clipBy(triangle, p -> (b.x - p[0]) * endPlane.x + (b.y - p[1]) * endPlane.y + (b.z - p[2]) * endPlane.z);
-                    mesh.mesh.polygon(material, triangle);
-                }
-            });
-        }
     }
 
     /** A pipe piece's material and its strip's vertices: the top, left and right of its ring at x = 0, one at x = SECTION. */

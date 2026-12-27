@@ -2,7 +2,6 @@
 package megamek.client.ui.clientGUI.boardview.gpu;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.Arrays;
@@ -16,22 +15,18 @@ import org.megamek.render.math.Vector3;
 
 class VulkanBuildingPickTest {
     @Test
-    void cachedAndStandaloneShellsHitTheSameRoofAndDeck() {
+    void shellsHitTheRoofAndItsDeck() {
         var model = roof();
-        var cached = VulkanBuildingPick.Faces.borrow(model);
-        var standalone = VulkanBuildingPick.Faces.of(model);
-        assertSame(model.vertices(), cached.xyz());
-        assertNotSame(model.vertices(), standalone.xyz());
-        assertEquals(6 * 3, standalone.xyz().length);
-        for (var faces : List.of(cached, standalone)) {
-            assertSame(model.indices(), faces.indices());
-            var part = new VulkanBuildingPick(new Coords(0, 0), new Matrix4().setToTranslation(3, 6, 9),
-                  "building", model.box(), faces, false, null);
-            var deck = part.deck();
-            assertSame(faces.xyz(), deck.shell().xyz());
-            assertEquals(14, part.support(3.25f, 6.25f));
-            assertEquals(11, deck.support(3.25f, 6.25f));
-        }
+        var faces = VulkanBuildingPick.Faces.of(model);
+        assertEquals(6 * 3, faces.xyz().length);
+        // A model the editor keeps must not cost a second copy on the next revision.
+        assertSame(faces.xyz(), VulkanBuildingPick.Faces.of(model).xyz());
+        var part = new VulkanBuildingPick(new Coords(0, 0), new Matrix4().setToTranslation(3, 6, 9),
+              "building", model.box(), faces, false, null);
+        var deck = part.deck();
+        assertSame(faces.xyz(), deck.shell().xyz());
+        assertEquals(14, part.support(3.25f, 6.25f));
+        assertEquals(11, deck.support(3.25f, 6.25f));
     }
 
     private static VulkanModel roof() {

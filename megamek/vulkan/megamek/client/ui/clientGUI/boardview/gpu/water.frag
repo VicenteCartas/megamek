@@ -142,6 +142,14 @@ vec2 impactProjection(vec2 p, float arrival) {
     return vec2(dot(p, vec2(1.63, -.79)), arrival * .69) + .24 * p;
 }
 
+// Falling water is metres deep, and every strand of it stands at another depth, so no shadow has an edge there.
+vec3 spraySun(vec3 sunlight, float strand) {
+    vec3 up = vec3(u_light[0].z, u_light[1].z, u_light[2].z) * (2.5 * u_metre);
+    float seen = 0.0;
+    for (int i = 0; i < 4; i++) { seen += .25 * visibilityAt(lightPosition + (float(i) - 3.5 + 2.5 * strand) * up, 1.0); }
+    return sunlight * mix(1.0, seen, u_illumination[0].w * mix(.4, 1.0, sunBeam));
+}
+
 void main() {
     bool fall = surface.x > 0.0;
     bool cut = surface.x < 0.0;
@@ -165,10 +173,21 @@ void main() {
     // The first strip of the fall is still horizontal river. Keep its waves, refraction
     // and foam, and only pay for both paths while water is turning over the rock.
     FallingWater stream;
+    bool loose = fall && tint.w < 0.0;
     float spill = 0.0;
+    vec4 broad = textureLod(u_surfaceNoise, rainNoiseAt(p * .008 + .29), 0.0);
     if (fall) {
-        stream = fallingWater(u_detail, 0.0, texCoord, sheetDx, sheetDy, tint.rgb);
+        // From above the curtain is on edge everywhere, so only the level part of the view can turn it away.
+        // The loose strands would only hide the mist below them there.
+        float facing = mix(loose ? 0.0 : 1.0, abs(dot(normalize(N.xy + 1e-5), normalize(V.xy + 1e-5))), smoothstep(.2, .6, length(V.xy)));
+        stream = fallingWater(texCoord, sheetDx, sheetDy, tint.rgb, broad.gr, dot(vec2(-N.y, N.x), L.xy), facing, loose);
         spill = stream.spill;
+        // The last bit sinks into the boil, except for an eye so low that it would see the rock there.
+        // The fall's height follows from its time and the part of it already fallen.
+        if (tint.r > .5) {
+            float left = 4.9 * texCoord.y * texCoord.y * (1.0 / tint.r - 1.0);
+            stream.cover *= mix(1.0, smoothstep(.0, .8, left), smoothstep(.12, .35, V.z));
+        }
     }
     vec2 uv = (world.xy * surface.y - surface.zw) / vec2(textureSize(u_field, 0).xy);
     vec4 field = textureLod(u_field, vec3(uv, 0.0), 0.0);
@@ -182,7 +201,8 @@ void main() {
     float optical = depth;
     float sight = depth;
     float wetBank = 0.0;
-    float lip = fall ? 1.0 - smoothstep(0.0, .25, texCoord.y) : 1.0;
+    // Past the crest the tongue hides what lies behind it, be it the ledge or the open air beside it.
+    float lip = loose ? 0.0 : fall ? 1.0 - smoothstep(-.10, .04, texCoord.y) : 1.0;
     // Looking uphill from the receiving pool, the bed can be above the eye and still
     // several metres below the flow. Only the approach to a free fall stays horizontal.
     float incidence = fall ? V.z : clamp(dot(V, N), 0.0, 1.0);
@@ -243,8 +263,7 @@ void main() {
     if (effects && pool && u_wakeEnabled > 0.0 && wakeMap.x > 0.0) { wake = waterContact(world.xy); }
     float quench = fall ? 0.0 : clamp(4.0 * (tint.w - paletteIndex), 0.0, 1.0);
     float agitation = pool && effects ? max(fall ? tint.w : tint.z, .48 * wake.g) : 0.0;
-    float detail = effects ? rainRippleDetail(dx, dy) : 0.0;
-    vec4 broad = textureLod(u_surfaceNoise, rainNoiseAt(p * .008 + .29), 0.0);
+    float detail = effects ? rainRippleDetail(dx, dy, 4.0) : 0.0;
     // A coherent crosswind bends short crests over tens of metres. Keep the bending fixed in world
     // space as the wind turns, and filter the actual footprint before any divergent branches.
     vec3 turbulence = textureLod(u_surfaceNoise, rainNoiseAt(p * .035), 0.0).rgb;
@@ -269,8 +288,8 @@ void main() {
     RiverDetail river = riverDetail(p + bend, current, flow, running, descent, wall, shore, shorePixel,
           agitation, broad, small, uv, fieldPerHex);
 
-    if (cut && !gl_FrontFacing) discard;
-    waterCoast = (1.0 - spill) * (1.0 - flowing);
+    if (cut && !gl_FrontFacing || loose && stream.cover < .1) discard;
+    waterCoast = (1.0 - spill) * waterSea(world.xy);
     waterOpen = spill < 1.0 ? waterOffshore(world.xy) : 0.0;
     vec3 sunlight = sunlightAt(world);
     vec3 sun = directLight(sunlight, dot(face, L));
@@ -290,7 +309,6 @@ void main() {
         vec3 bed = vec3(0.0);
         if (z > 0.0) {
             float submerged = max(0.0, tint.y + submergedDepth(V, z));
-            waterCoast = 0.0;
             bed = incident(gl_FragCoord.xy) * waterBedTint(palette, submerged);
         }
         color = mix(bed, scatter, alpha);
@@ -305,6 +323,7 @@ void main() {
         float impactLight = 0.0;
         float crest = 0.0;
         float rainCrest = 0.0;
+        float wavelets = 0.0;
         vec3 baseNormal = N;
         vec3 sheetLight = light;
         if (pool && effects) {
@@ -363,6 +382,18 @@ void main() {
             if (lit.y > 0.0 || lit.z > 0.0) {
                 chop = oceanBand(1, shortA - delay, shortDx - delayDx, shortDy - delayDy);
                 ripple = oceanBand(2, shortA, shortDx, shortDy);
+                float close = 1.0 - smoothstep(.17, .33, length(dx) * WATER_WIDTH / u_metre);
+                if (close > 0.0) {
+                    // Up close the ripples are what makes a calm surface read as water. Their crests are narrow and their
+                    // troughs wide. The shortest simulated ones are still decimetres long, so finer ones cross them. Wind
+                    // raises them by itself.
+                    vec2 lean = ripple.xy * (.6 / HEX_METRES * inversesqrt(1.0 + 12.0 * dot(ripple.xy, ripple.xy)));
+                    ripple = mix(ripple, oceanBand(2, shortA - lean, shortDx, shortDy), close);
+                    vec4 finest = oceanBand(2, CROSSING * (shortA - lean) * 4.3,
+                          CROSSING * shortDx * 4.3, CROSSING * shortDy * 4.3);
+                    float raised = mix(2.6, 1.3, smoothstep(.0, .6, u_waterWind.z));
+                    ripple.xy = ripple.xy * mix(1.0, raised, close) + .6 * close * (finest.xy * CROSSING);
+                }
                 if (flowing > 0.0) {
                     vec2 shortB = b - offset + bend;
                     chop = mix(chop, oceanBand(1, shortB - delay, shortDx - delayDx, shortDy - delayDy), flow.weight.y);
@@ -394,19 +425,21 @@ void main() {
             large *= calmed;
             crest = max(smoothstep(-.1, 1.0, elevation / (.25 + 1.6 * u_waterWind.z)),
                   smoothstep(.15, .55, compression));
-            float channel = max(wall, running * smoothstep(.0, .055, shore));
-            // Bottom drag slows advection on a shoal. A small standing crest still breaks
-            // the surface above the pebbles, especially at the leading face of a pier.
+            // Drag slows the current over a shallow bed, but water still ripples over the stones.
+            // Recover the lost share for surface detail without speeding up the moving textures.
             float thin = (1.0 - smoothstep(.065, .30, depth)) * smoothstep(.0, .03, depth);
+            float drag = thin * max(0.0, waterFlowShare(waterSigned(field.ba)) - flowing);
+            float rippling = running + drag * (1.0 - wetShore);
+            float channel = max(wall, rippling * smoothstep(.0, .055, shore));
             float riffle = thin * smoothstep(.0, .013, shore)
                   * max(smoothstep(.025, .22, carried.r), smoothstep(.002, .025, carried.a));
             // Lift pins the crest to the bed while bubbles continue downriver. Require both
             // so a banked turn stays smooth and the downstream foam loses its raised lip.
             float standing = smoothstep(.13, .51, carried.a + .19 * river.rapid.b) * smoothstep(.13, .61, carried.r);
             riffle = max(riffle, standing);
-            large += river.rapid.rg * (.61 * running + .31 * riffle);
-            large += river.capillary * (.26 * running * (1.0 - lee));
-            slope += riverSlope(river, small.rg, running + .54 * riffle, descent, channel + .32 * riffle,
+            large += river.rapid.rg * (.61 * rippling + .31 * riffle);
+            large += river.capillary * (.26 * rippling * (1.0 - lee));
+            slope += riverSlope(river, small.rg, rippling + .54 * riffle, descent, channel + .32 * riffle,
                   agitation, detail, localWind);
             // Shorten the windward face of current-borne ripples. Leave their travel,
             // the foam backtrace and the underlying stream direction alone.
@@ -468,7 +501,7 @@ void main() {
                       * (1.0 - smoothstep(.0, reach + .19, distance)) * (.62 + .38 * leap);
                 foamLoad = .32 * run + .28 * leap;
             }
-            float boil = 0.0, landing = 0.0, submergedAir = 0.0;
+            float boil = 0.0, landing = 0.0, submergedAir = 0.0, churned = 0.0;
             if (!fall && tint.x < 3.0) {
                 // The impact lattice stores distance to the closest landing in radii. Recover its
                 // outward direction on the water plane, independent of camera azimuth and zoom.
@@ -495,11 +528,11 @@ void main() {
                 // Resolve the long crest with the same travel time as the mesh.
                 float phase = plungePhase(arrival, texCoord.x);
                 float breaker = -sin(phase + 1.4 * roll.g + 1.15 * small.r + .76 * spray.b);
-                vec2 roller = outward * (.13 * shoulder + .16 * breaker) + .48 * roll.rg;
+                vec2 roller = outward * ((.13 * shoulder + .16 * breaker) * clamp(texCoord.y, 1.0, 2.0)) + .48 * roll.rg;
                 slope += roller * apron * detail;
                 large += roller * (.46 * apron);
                 float torn = smoothstep(.21, .48, .51 * apron + veil + lace + .13 * breaker);
-                landing = max(boil * smoothstep(-.46, .13, lace + .28 * boil),
+                landing = max(boil * smoothstep(-.46, .13, lace + .5 * veil + .45 * boil),
                       torn * smoothstep(.0, .34, apron)) * mix(.83, 1.0, detail);
                 // Fine air follows the submerged jet. Sample a deeper layer with
                 // view parallax and a delayed rise through a deeper pool. A portion
@@ -517,9 +550,16 @@ void main() {
                 float fringe = max(0.0, cos(phase + 1.8 * roll.b + spray.g));
                 float escape = band * apron * (.2 + .8 * lift) * (.37 + .63 * fringe);
                 landing = max(landing, escape * smoothstep(-.23, .16, lace + .23 * spray.a));
+                // The foam of a free fall drifts well past the boil. It thins out into rafts, then into flecks.
+                float far = tint.x / 3.0, falls = step(.01, texCoord.y);
+                landing = max(landing, falls * (.55 + .45 * volume) * (1.0 - far * far)
+                      * smoothstep(-.20 + .30 * far, .20 + .36 * far, lace + .55 * veil));
                 submergedAir = apron * clamp(.19 + .44 * veil + .14 * shoulder + .23 * lace, .0, .54);
+                churned = falls * apron;
                 // Bubbles close to the falls catch the same diffuse light as the suspended spray.
                 impactLight = .78 * apron;
+                // The spray around a free fall spreads the sunlight, so no rock throws a sharp shadow there.
+                light = mix(light, sky + .55 * sunlight * max(L.z, 0.0), .85 * falls * (1.0 - far * far));
             }
             if (quench > .002) {
                 // Heat roils even a sheltered pool. Carry the ragged fringe away with the local current.
@@ -537,7 +577,7 @@ void main() {
                 boil = max(boil, .56 * apron * quench);
             }
             if (u_wetness > 0.0) {
-                vec3 rings = rainRippleField(p, detail);
+                vec3 rings = rainRippleField(p, dx, dy);
                 slope += rings.xy;
                 rainCrest = rings.z;
             }
@@ -548,18 +588,21 @@ void main() {
             vec3 broadNormal = normalize(N - vec3(large, 0.0));
             N = normalize(mix(N, vec3(0.0, 0.0, 1.0), .23 * descent * river.milk) - vec3(slope * edge, 0.0));
             light += sun * (.8 * (max(dot(broadNormal, L), 0.0) - max(L.z, 0.0)));
-            light *= clamp(1.0 - dot(large, normalize(L.xy + vec2(0.0, .001))) * 1.1, .6, 1.4);
+            light *= clamp(1.0 - dot(large, normalize(L.xy + vec2(0.0, .001))) * .8, .55, 1.65);
+            wavelets = -dot(slope - large, normalize(L.xy + vec2(0.0, .001)));
 
             float churn = mix(.55, 1.0, detail);
             float wash = max(wall, foamCoverage(optical, shore));
             // Even over a visible bed, air caught at a pier or in a rock's wake breaks the surface.
-            wash = max(wash, .68 * smoothstep(.04, .42, carried.r) * smoothstep(.0, .04, depth)
+            wash = max(wash, max(.68 * smoothstep(.04, .42, carried.r), smoothstep(.0, .3, churned)) * smoothstep(.0, .04, depth)
                   * smoothstep(.0, .01, shore));
+            // Broken water climbs the rock in tongues. Its foam never ends on the waterline itself.
+            wash *= mix(1.0, smoothstep(-.01, .05, shore + .05 * (small.b + river.capillary.x)), smoothstep(.0, .3, churned));
             float whitecap = burst;
             if (caps > 0.0) {
                 float lace = riverSample(CROSSING * p * 2.3 + .53, wx * 2.3, wy * 2.3).b;
                 float limit = 1.0 - .65 * caps;
-                whitecap = max(whitecap, smoothstep(limit, limit + mix(.8, .12, detail), .5 + mix(small.b, lace, .6))
+                whitecap = max(whitecap, smoothstep(limit - .12, limit + mix(.7, .28, detail), .5 + mix(small.b, lace, .6) + .5 * river.capillary.x + .4 * river.capillary.y)
                       * smoothstep(0.0, .35, caps) * churn);
             }
             if (wake.r > 0.0 || wake.a > 0.0) {
@@ -584,8 +627,8 @@ void main() {
             surf = max(surf, wallSplash * smoothstep(.15, .53, strands + foamLoad + .17 * river.rapid.g));
             surf = max(surf, 2.7 * rebound * smoothstep(.10, .48, strands + .23 * river.rapid.g));
             surf = max(surf, smoothstep(.012, .11, pressure.z) * smoothstep(.05, .35, strands + .17 * small.g));
-            // Break the residual foam into threads even after the last sheet drains away.
-            float residue = (1.0 - flowing) * smoothstep(.035, .39, carried.r);
+            // A slowed river already carries its own foam. Keep the extra residue for draining surf.
+            float residue = (1.0 - flowing - drag) * smoothstep(.035, .39, carried.r);
             surf = max(surf, .79 * residue * smoothstep(.03, .32, strands + .28 * carried.r));
             // The chop envelope survives when individual capillary waves are smaller than a pixel.
             // Let short opposing waves tear the moving crest into flecks of spray.
@@ -603,6 +646,10 @@ void main() {
             wash = max(wash, .61 * max(riffle, thin * rim));
             float flecks = smoothstep(.115, .39, strands + .13 * carried.r + .06 * riffle + .19 * river.capillary.y);
             carriedFoam = max(carriedFoam, .78 * riffle * flecks);
+            // Foam gathers along some reaches of a bank and leaves long quiet ones between them.
+            carriedFoam *= mix(.12, 1.0, max(descent, smoothstep(.44, .60, broad.g)));
+            // Thin the drifting lace over slow shallows before adding fresh foam at a standing crest.
+            carriedFoam *= 1.0 - .65 * drag;
             // The arriving jet folds over the rising face. Let the flat runout show through
             // the moving lace, even when a strong jump aerates the full width of the river.
             float rising = smoothstep(-.004, .021, dot(currentShape.xy, current));
@@ -629,6 +676,12 @@ void main() {
             // Clear tongues retain sharp highlights between the broad lobes of the breakers.
             rough = mix(rough, .17 + .14 * river.milk + .12 * foam, descent * detail);
             rough = mix(rough, .52, submergedAir);
+        } else if (pool && !fall) {
+            // Without effects no wave moves. The still ripples already read above, stronger where the wind falls,
+            // keep the surface from lying dead flat.
+            vec2 still = small.rg * (.15 + .48 * smoothstep(.35, .65, turbulence.r)) * edge;
+            N = normalize(N - vec3(still, 0.0));
+            wavelets = -dot(still, normalize(L.xy + vec2(0.0, .001)));
         }
         vec3 poolNormal = N;
         float poolRoughness = rough;
@@ -639,8 +692,8 @@ void main() {
             sheetRoughness = mix(.16, .45, stream.air);
             N = normalize(mix(N, sheetNormal, spill));
             edge = stream.cover * mix(edge, 1.0, spill);
-            foam = mix(foam, stream.white * mix(.35, 1.0, u_waterEffects), spill);
-            froth = mix(froth, stream.light, spill);
+            foam = mix(foam, stream.white * mix(.7, 1.0, u_waterEffects), spill);
+            froth = mix(froth, 1.0, spill);
             rough = mix(rough, sheetRoughness, spill);
             light = mix(light, sheetLight, spill);
         }
@@ -661,7 +714,14 @@ void main() {
         float fresnel = specularAlbedo(max(dot(N, V), 0.0), rough, f0).r;
         vec3 reflected = reflect(-V, N);
         vec3 ground = groundBounce(sunlight, L);
-        vec3 reflection = environmentRadiance(reflected, rough, ground, sky);
+        // A steep face mirrors the next wave, which mirrors the sky: never the land's colour.
+        reflected.z = abs(reflected.z);
+        vec3 reflection = environmentRadiance(reflected, rough, sky, sky);
+        if (u_environmentGain < 0.0) {
+            // A clear sky is pale and bright low down and deep blue overhead. That difference, not the light itself,
+            // draws the faces of the waves.
+            reflection *= mix(vec3(2.3, 2.1, 1.9), vec3(.30, .46, .74), 1.0 - exp(-2.4 * max(reflected.z, 0.0)));
+        }
         if (effects && u_cloudEnabled > .5 && reflected.z > .02) {
             float coverage = reflectedClouds(world, reflected, rough, wxWorld, wyWorld);
             // Isotropic scattering from sky, ground and the unoccluded source. Match the analytic
@@ -684,11 +744,14 @@ void main() {
             float coherence = 1.0 - descent * (.61 + .32 * river.milk);
             reflection += (hit.rgb - hit.a * reflection) * (1.0 - spill) * coherence;
         }
-        float glint = pointReflectance(N, L, V, rough, f0).r;
+        // Seen along one axis, the sparkle of single ripples lies on dark water like floating scraps. The broader lobe
+        // of rougher water joins it into a soft sheen.
+        float glint = pointReflectance(N, L, V, sunSpread(orthographicView() ? max(rough, .42) : rough), f0).r;
         if (orthographicView()) {
-            // A level orthographic lake can reflect the sun across the whole screen.
-            float knee = .225 * max(L.z, 0.0);
-            if (glint > knee) glint = knee + knee * (glint - knee) / glint;
+            // A level orthographic lake can reflect the sun across the whole screen, a dull film over its colour.
+            // Keep a trace of it on the waves that catch the sun best. The sky's reflection draws their relief.
+            float knee = max(L.z, 1e-4), level = glint / (glint + .031 * knee);
+            glint = .015 * knee * level * level;
         }
         // On steep beds the projected foam stretches down the face. Break it into
         // strands with the current's small eddies and scatter light as in the free fall.
@@ -707,8 +770,11 @@ void main() {
         // it approaches the lighter foam of the landing pool without losing its source palette.
         float stain = .42 + .16 * steep;
         if (fall) { stain = mix(stain, .74 + .16 * stream.volume - .39 * clamp(stream.air, .0, 1.0), spill); }
-        vec3 white = waterFroth(palette, stain)
-              * mix(light, fallIrradiance(light, sky, sunlight * max(L.z, 0.0)), max(impactLight, max(spill, steep)));
+        // Multiple scattering in the foam softens the rock's shadow. Direct reflections
+        // on clear streaks still use the local visibility of the light.
+        vec3 scattering = mix(light, sky + .58 * sunlight * max(L.z, 0.0), .76 * max(impactLight, steep));
+        if (fall) { scattering = mix(scattering, fallIrradiance(sky, mix(sunlight, spraySun(sunlight, stream.light), .4), sheetNormal, L, V, stream), spill); }
+        vec3 white = waterFroth(palette, stain) * scattering;
         vec3 bed = vec3(0.0);
         vec3 column = vec3(0.0);
         if (pool) {
@@ -732,6 +798,12 @@ void main() {
             float seen = z > 0.0
                   ? max(0.0, submergedDepth(V, gl_FragCoord.z + dot(planeSlope, pixel - gl_FragCoord.xy), z, incidence)) : depth;
             seen = mix(depth, seen, lip * (1.0 - hidden));
+            // Looking across a near bank, the snapshot jumps from its crest to the deep bed behind. The bent ray
+            // follows the slope down instead.
+            seen = min(seen, 2.2 * depth);
+            // The whole river passes the brow in one deep, fast tongue, which hides the ledge below it.
+            float brow = fall ? smoothstep(-.38, -.06, texCoord.y) : 0.0;
+            seen = max(seen, .7 * brow);
             // At grazing angles the bounded screen-space ray can still hit the near bank
             // far above the refracted bed. Fade the stretched image into the local column.
             // Keep contacts at the surface and the inclined water over a ledge sharp.
@@ -765,26 +837,32 @@ void main() {
                 body = mix(body, matter, palette.w * smoothstep(.04, .39, optical));
             }
             body = mix(body, waterSediment(habitat) * light * opacity, wetShore);
-            float behind = max(dot(normalize(-V.xy + 1e-5), normalize(L.xy + 1e-5)), 0.0);
-            body += waterShallows(palette) * (sun * (.15 + .85 * behind * behind) * .6 + light * .25)
-                  * crest * max(opacity, .35) * (1.0 - wetShore);
-            // From directly above, alternating crests and troughs remain visible even with little reflection.
-            body *= 1.0 + clamp(rainCrest, -1.0, 1.0) * .35;
+            // A crest lights up from inside when seen towards the sun. From above it hardly shows: more would look like
+            // lamps under the water.
+            float behind = max(dot(-V.xy, normalize(L.xy + 1e-5)), 0.0);
+            body += waterShallows(palette) * (sun * (.02 + .40 * behind * behind) * .6 + light * .03)
+                  * (.35 * crest) * max(opacity, .35) * (1.0 - wetShore);
+            // From directly above, alternating crests and troughs remain visible even with little reflection:
+            // the sunny side of every wavelet passes more light down and back up than the far side.
+            float ripples = 3.6 * wavelets, most = ripples > 0.0 ? .62 : .42;
+            float rippleLight = ripples * inversesqrt(1.0 + ripples * ripples / (most * most)) * mix(.85, 1.0, V.z * V.z);
+            body *= 1.0 + clamp(rainCrest, -1.0, 1.0) * .35 + rippleLight;
+            // In the shallows most of the light comes from the bed. The same ripples modulate its return.
+            float bedLight = 1.0 + opacity * rippleLight * (1.0 - smoothstep(.06, .45, optical));
             body = mix(body, white * .85, aerated);
             opacity = mix(opacity, .85, aerated);
             // The refraction snapshot also contains rocks and objects with no bank profile.
             // Apply the column tint once, across the entire visible bed.
-            waterCoast = 0.0;
             vec3 transmission = waterBedTint(palette, optical);
             // Air in fast water scatters light from the bed. With motion off, estimate
             // that loss of clarity from the slope. Shallow margins stay transparent.
             float scatter = (effects ? descent * (.34 + .66 * river.milk) : .83 * smoothstep(.09, .60, tilt))
                   * smoothstep(.015, .29, optical);
-            bed = mix(bed, scattered, scatter);
+            bed = mix(bed, scattered, max(scatter, brow));
             // The turbulent sheet scatters light that otherwise draws a bright,
             // stationary line of focused sunlight across the incoming crests.
             float frothy = swash * (1.0 - smoothstep(.03, .34, optical));
-            column = body + bed * transmission * (1.0 - opacity) * (1.0 - .52 * frothy);
+            column = body + bed * transmission * bedLight * (1.0 - opacity) * (1.0 - .52 * frothy);
             // Light scattered by air below the surface still crosses coloured water.
             // Fade against a visible shallow bed instead of painting bubbles over it.
             if (plume > .0) {
@@ -799,21 +877,37 @@ void main() {
         if (fall) {
             // A gap in the sheet sees the finished lower pool, which isn't in the
             // opaque refraction snapshot. Only send the stream's own light to the blend.
-            vec3 kept = waterTransmission(palette, .04 + .28 * stream.volume);
-            vec3 scatter = mix(waterScatter(palette), waterShallows(palette), .4);
+            // The tongue is deep where it bends over the lip and thins out as it speeds up.
+            vec3 kept = waterTransmission(palette, .1 + .5 * stream.volume + 1.1 * smoothstep(.1, .5, stream.volume) * (1.0 - smoothstep(.3, 1.1, texCoord.y)));
+            vec3 scatter = mix(waterScatter(palette), waterShallows(palette), .25);
             float clarity = dot(kept, vec3(.2126, .7152, .0722));
             through = spill * clarity * (1.0 - foam) * (1.0 - fresnel);
-            column = mix(column, scatter * light * (1.0 - clarity), spill);
+            // Bubbles and folds in the tongue change its tone. Its light has crossed the water, so a shadow on it is soft.
+            vec3 within = (sky + mix(sunlight, spraySun(sunlight, stream.light), .45) * max(L.z, 0.0)) * (.35 + .75 * stream.light);
+            column = mix(column, scatter * within * (1.0 - clarity), spill);
         }
         vec3 water = mix(column, reflection, fresnel) + sun * glint * float(dot(face, L) > 0.0) + localGlint;
+        // Thin foam is mostly water full of air, so it keeps the water's pale blue.
+        white *= mix(vec3(1.0), mix(vec3(.70, .94, 1.0), vec3(1.0), smoothstep(.05, .75, foam)), palette.x);
         vec3 lit = mix(water, white * froth, foam);
         if (pool) { lit *= mix(grid, 1.0, orthographicView() ? spill : max(spill, .86 * descent * foam)); }
         if (fall) {
             coverage = edge * (1.0 - through);
             if (!blendStreams && coverage <= dissolveThreshold()) discard;
             color = lit / (1.0 - through);
+            if (blendStreams && !loose) {
+                // A hole must not hide the fold of the curtain behind it. The wet rock in it stands in the shade of the water.
+                float shade = .68 * smoothstep(.15, .6, tint.g) * smoothstep(.1, .6, texCoord.y) * (1.0 - tint.r);
+                float closed = 1.0 - (1.0 - coverage) * (1.0 - shade);
+                // The sheet hides the mist behind it. So its thin sides need more than a trace of water.
+                if (closed < .55 - .37 * shade && texCoord.y > .1) discard;
+                color *= coverage / max(closed, .01);
+                coverage = closed;
+            }
         } else {
-            color = mix(bed, lit, edge);
+            // The last hand's depth thins to a film over the wet ground, whose own sheen carries on across the
+            // waterline. Foam and the water against a wall keep their full strength.
+            color = mix(bed, lit, edge * max(max(foam, wall), smoothstep(0.0, .035, sight)));
         }
     }
     levelDissolve(u_detailTime);

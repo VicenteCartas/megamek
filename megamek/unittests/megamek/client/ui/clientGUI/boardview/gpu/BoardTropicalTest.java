@@ -40,7 +40,7 @@ class BoardTropicalTest {
             assertEquals(.5f, tile.groundCover().tropical(), .00001f);
             assertEquals(.5f, tile.groundCover().desert(), .00001f);
             assertEquals(0, tile.groundCover().grass());
-            long canopy = tile.features().stream().filter(f -> f.kind() == BoardScene.FeatureKind.TREE && f.height() >= 2).count();
+            long canopy = tile.features().stream().filter(f -> f.kind() == BoardScene.FeatureKind.TREE && f.height() >= 1.8f).count();
             assertTrue(canopy > 0 && canopy <= BoardTreeCoverage.canopyLimit(1));
             assertEquals(canopy, tile.features().stream().filter(f -> f.asset().startsWith("vegetation/foliage-jungle")).count());
             palms += (int) tile.features().stream().filter(f -> f.asset().startsWith("vegetation/palm")).count();
@@ -63,7 +63,7 @@ class BoardTropicalTest {
             var hex = new Hex(3, terrain + ":" + density + ";foliage_elev:2;road:1:9", "TROPICAL", at);
             var trees = BoardFeatures.capture(hex, at, Map.of());
             var road = BoardRoad.clearance(at, hex, c -> null);
-            long canopy = trees.stream().filter(f -> f.height() >= 2).count();
+            long canopy = trees.stream().filter(f -> f.height() >= 1.8f).count();
             assertTrue(canopy > 0 && canopy <= BoardTreeCoverage.canopyLimit(density));
             assertTrue(trees.stream().filter(f -> f.asset().startsWith("vegetation/foliage-jungle")).count() <= canopy);
             assertEquals(trees, BoardFeatures.capture(hex, at, Map.of()), "Capture is deterministic");

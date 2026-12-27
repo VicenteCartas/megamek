@@ -20,6 +20,8 @@ float wornSoil(vec3 worldMetres, mat2 grad, vec3 fields, float weight, vec3 face
     // Expose earth where the lower floor rolls into a bank. Fade into the same soil on a wet slope.
     float slope = 1.0 - smoothstep(.68, .96, face.z + .18 * (fields.y - .5));
     float reach = 1.0 - smoothstep(.2, 3.0 + 4.0 * fields.x, bankProfile.z);
+    // Dry ground carried up beside a road wears as the step it runs into does.
+    if (bankProfile.y == 0.0) { slope *= openedTurf(lowerCover.x, fields.y); }
     soil = max(soil, slope * (.64 + .36 * reach));
     if (bankProfile.y >= -1.0 && bankProfile.y < 0.0) {
         float height = u_boardScale.x / (BOARD_HEX.x * u_metre);
@@ -60,7 +62,11 @@ float wornSoil(vec3 worldMetres, mat2 grad, vec3 fields, float weight, vec3 face
 // Per-family fraction of loose sand exposing the base material. Compute once for all projections.
 vec4 scour = vec4(0.0);
 vec4 coverShares = vec4(0.0);
+// The soil mantle's share of a bank, bare between its turf.
+float bareBank = 0.0;
 vec3 groundFields = vec3(.5);
+// How far the family's low floor (settleGround) replaces its ground here.
+float lowerCoverShare = 0.0;
 
 // Colour, relief, roughness and normals must agree on both projections, including along
 // mixed edges. Evaluate the dry earth once, before the palette competes by height.
@@ -69,9 +75,9 @@ struct DesertSample {
     vec4 finish;
 };
 DesertSample desertSample;
+float desertTone; // how much of its colour the same earth takes on where a steep facet shows it from the side
 
-void sampleDesert(vec4 ground, vec3 fields, mat2 metres) {
-    vec2 p = world.xy * vec2(1, -1) / u_metre;
+void sampleDesert(vec4 ground, vec3 fields, vec2 p, mat2 metres) {
     mat2 grad = metres * ground.y;
     vec3 uv = vec3(p * ground.y, ground.x);
     GroundPatch dust = groundPatch(uv);
@@ -135,6 +141,12 @@ struct Cliff {
     ivec2 indices;
     float share;
     vec4 rock;
+    vec2 thins; // 1 where a family's turf thins into its soil
+    vec4 loose; // 1 for a layer of fallen stone
+    float buried; // the share of fallen stone lying against the wall
+    vec4 snowed; // 1 for the stone under a layer of snow or loose ground
+    vec2 frosted; // 1 for the family of the two whose ground is snow
+    float drifted; // how close against that snow the bare stone is
     vec4 exposed;
     vec4 extraShares;
     float extraWeight;
@@ -208,15 +220,37 @@ float bankShelf(float up) {
     return (1.0 - cliffExposure()) * smoothstep(.67, .94, up);
 }
 
+// A ragged edge in place of a slow change of share, which would show solid stone through the loose ground over it.
+float brokenShare(float share, vec3 p) {
+    if (share <= .0001 || share >= .9999) { return share; }
+    vec2 q = acrossSlope(p);
+    float broken = .55 * biomeNoise(q / 2.9 + 3.1) + .30 * biomeNoise(q / .97 - 5.7) + .15 * biomeNoise(q / .31 + 1.9);
+    float soft = min(.05 + .5 * pixelMetres, .5);
+    return smoothstep(.5 - soft, .5 + soft, share + 4.4 * share * (1.0 - share) * (broken - .5));
+}
+
+// Exposed stone breaks out of the cover and mantle of its bank. Fallen stone lies against it block by block (cliffWeights).
+vec4 outcrop(vec4 roles, vec3 p) {
+    float rest = 1.0 - roles.z;
+    float bare = rest * brokenShare(roles.w / max(rest, .0001), p);
+    return vec4(roles.xy * ((rest - bare) / max(roles.x + roles.y, .0001)), roles.z, bare);
+}
+
 void prepareCliffPair(ivec4 ids, vec3 n, vec3 p, vec4 raw) {
     cliff.indices = dominantPair(raw);
     cliff.rock = vec4(0.0);
+    cliff.thins = vec2(0.0);
+    cliff.loose = vec4(0.0);
+    cliff.buried = 0.0;
+    cliff.snowed = vec4(0.0);
+    cliff.drifted = 0.0;
     int a = cliff.indices.x, b = cliff.indices.y;
 #ifdef CRUST_PASS
     // A material becomes two role slots. Keep heat, crust and contact with the bank aligned.
     crustFamilies(ivec2(ids[a], ids[b]).xxyy);
 #endif
     cliff.share = raw[b] / max(raw[a] + raw[b], .00001);
+    cliff.frosted = vec2(ids[a] == 5, ids[b] == 5);
     paletteSlots = ivec4(0);
     paletteCoverage = vec4(0.0);
     if (cliff.share < .02) {
@@ -234,6 +268,10 @@ void prepareCliffPair(ivec4 ids, vec3 n, vec3 p, vec4 raw) {
         }
     }
     float rock = cliffExposure();
+    // Loose ground piles up against a rock wall. It ends on the stone in an edge, whichever of the two leads here.
+    float first = ids[a] < ids[b] ? 1.0 - cliff.share : cliff.share;
+    float piled = brokenShare(first, p);
+    cliff.share = mix(cliff.share, ids[a] < ids[b] ? 1.0 - piled : piled, rock);
     // An authored mix settles back into the same level ground at the rounded foot.
     // Loose debris cannot end in a straight line along the last row of triangles.
     float shelf = bankProfile.w * smoothstep(.85, .99, n.z) * (1.0 - smoothstep(0.0, .6, bankProfile.z));
@@ -250,28 +288,46 @@ void prepareCliffPair(ivec4 ids, vec3 n, vec3 p, vec4 raw) {
         vec4 roles = cliffRoles(float(id), hasFungus && id == int(FUNGUS_FAMILY), p,
               clamp(n.z, 0.0, 1.0), bankProfile.z, bankProfile.x, rock,
               groundFields, 0.0, 0.0, true, 0.0, world.z, variation, foot, rim, plates);
-        // The lip and plateau share one fractured cap. Mars and volcano also use their
-        // ground material for the debris. Resolve each role only once on the upper slope.
-        if (id == int(DESERT_FAMILY) || id == int(MARS_FAMILY) || id == int(VOLCANO_FAMILY)) {
-            roles.x += roles.y;
+        vec4 layers = u_cliffLayers[id];
+        if (sandy(id)) {
+            // Drifting sand buries the stone that falls. Lip and plateau share one fractured cap.
+            roles.x += roles.y + roles.z;
+            roles.yz = vec2(0.0);
+        }
+        bool settles = stonySlope(id);
+        if (settles) {
+            // The mantle of the rocky grounds is the rock itself: loose ground covers it on a slope.
+            float slope = 1.0 - smoothstep(0.0, .3, rock);
+            float covered = roles.y * (id == 5 ? 1.0 : slope);
+            roles.x += covered;
+            roles.w += roles.y - covered;
             roles.y = 0.0;
-            // The horizontal grain projection takes over as the slope levels out.
-            float onWall = id == int(DESERT_FAMILY) ? 1.0 - bankShelf(n.z) : 0.0;
-            roles.x += roles.z * (1.0 - onWall);
-            roles.z *= onWall;
         }
         if (id != 4) { roles = mix(roles, vec4(1, 0, 0, 0), shelf); }
+        if (!settles) { roles = outcrop(roles, p); }
         ivec2 pair = dominantPair(roles);
-        vec4 layers = u_cliffLayers[id];
+
         int j = i * 2;
         cliff.rock[j] = float(pair.x == 3);
         cliff.rock[j + 1] = float(pair.y == 3);
+        if (layers.z == u_cliffLayers[0].z) {
+            cliff.loose[j] = float(pair.x == 2);
+            cliff.loose[j + 1] = float(pair.y == 2);
+        }
+        if (settles && pair.x * pair.y == 0) {
+            cliff.snowed[j] = float(pair.x > 0);
+            cliff.snowed[j + 1] = float(pair.y > 0);
+        }
+        cliff.buried += roles.z * (i == 0 ? 1.0 - cliff.share : cliff.share);
         paletteSlots[j] = int(layers[pair.x]);
         paletteSlots[j + 1] = int(layers[pair.y]);
         float first = roles[pair.x], second = roles[pair.y];
         paletteCoverage[j] = first;
+        // Turf thins into the soil of its bank: on a height contest alone, their contact is a cut-out from afar.
+        cliff.thins[i] = float((id == 0 || id == int(TROPICAL_FAMILY)) && pair.x + pair.y == 1);
         // The weaker role can only reach the contact if its tallest grains clear this threshold.
-        if (second > .02 && second + 1.52 * second * (1.0 - second) > first - materialBlendWidth() - .0001) {
+        if (second > .02 && (cliff.thins[i] > 0.0 || cliff.loose[j] + cliff.loose[j + 1] + cliff.snowed[j] + cliff.snowed[j + 1] > 0.0
+              || second + 1.52 * second * (1.0 - second) > first - materialBlendWidth() - .0001)) {
             paletteCoverage[j + 1] = second;
         }
     }
@@ -335,12 +391,38 @@ void prepareCliff(ivec4 ids, vec3 n, vec4 raw) {
     }
 }
 
+// The height of a rock around the mean of its scan, which the last mip holds: scans differ in how high and how deep they are.
+float rockRelief(float height, float layer) {
+    return .5 + 1.7 * (height - textureLod(u_groundAlbedo, vec3(.5, .5, layer), 20.0).a);
+}
+
 vec4 cliffWeights(vec4 height, float axisWeight) {
     vec4 raw = paletteCoverage;
     vec4 score = raw + height * 1.52 * raw * (1.0 - raw);
     vec4 weights = max(score - max(score.xxzz, score.yyww) + materialBlendWidth(), vec4(0.0))
           * step(vec4(.0001), raw);
     weights /= max(weights.xxzz + weights.yyww, vec4(.00001));
+    if (cliff.thins.x + cliff.thins.y > 0.0) {
+        // Single tufts still stand out up close, where their height is resolved.
+        vec2 other = raw.yw / max(raw.xz + raw.yw, vec2(.00001));
+        vec2 thin = vec2(heightFeather(other.x, height.y, height.x), heightFeather(other.y, height.w, height.z));
+        weights = mix(weights, vec4(1.0 - thin.x, thin.x, 1.0 - thin.y, thin.y), cliff.thins.xxyy);
+    }
+    if (dot(cliff.snowed, vec4(1.0)) > 0.0) {
+        bool frost = cliff.frosted.x + cliff.frosted.y > 0.0;
+        vec4 lies, relief = vec4(.5);
+        for (int i = 0; i < 4; i++) {
+            if (cliff.snowed[i] > 0.0) { relief[i] = rockRelief(height[i], u_terrain[paletteSlots[i]].x); }
+        }
+        vec4 stones = cliff.snowed * sandedStone(world / u_metre, raw, relief, lies);
+        weights = mix(weights, stones + cliff.snowed.yxwz * (1.0 - stones.yxwz), cliff.snowed + cliff.snowed.yxwz);
+        if (frost) cliff.drifted += axisWeight * dot(stones * lies, vec4(1.0 - cliff.share, 1.0 - cliff.share, cliff.share, cliff.share));
+    }
+    if (dot(cliff.loose, vec4(1.0)) > 0.0) {
+        vec4 stones = cliff.loose * vec4(screeShare(raw.x, height.x), screeShare(raw.y, height.y),
+              screeShare(raw.z, height.z), screeShare(raw.w, height.w));
+        weights = mix(weights, stones + cliff.loose.yxwz * (1.0 - stones.yxwz), cliff.loose + cliff.loose.yxwz);
+    }
     float t = cliff.share;
     if (t > 0.0 && groundGradient < 1.0) {
         // Each family's pair of layers contributes one height to the same contact as on level ground.
@@ -395,6 +477,11 @@ vec4 cliffPigment(vec3 uv, mat2 grad, out float blend) {
         vec3 contrast = clamp((chips.rgb + .028) / (mean + .028), .34, 1.76);
         a.rgb *= mix(vec3(1.0), contrast, .74 * grain);
     }
+    // The scan's rust and ochre veins would make bark of basalt columns.
+    float basalt = u_cliffLayers[int(VOLCANO_FAMILY)].w;
+    if (basalt >= 0.0 && uv.z == u_terrain[int(basalt)].x) {
+        a.rgb = mix(a.rgb, vec3(dot(a.rgb, vec3(.2126, .7152, .0722))), .8);
+    }
     return a;
 }
 
@@ -416,16 +503,101 @@ vec3 cliffFinish(vec3 uv, mat2 grad, float blend, out vec2 normal) {
     return a;
 }
 
+// The scans of rock and of fallen blocks carry their own height. Following the view down into it lets a block hide and
+// shade the hollow behind it. The march runs in world space along one of the three projections.
+struct Hollow {
+    vec3 planes; // the normal that orients the projection
+    int axis;
+    vec3 at; // the repeats per world unit, the layer, and the height at the top of the relief
+    float span; // the share of the scan's height it covers
+    float deep; // in world units
+    bool blocks;
+    mat2 grad;
+};
+vec3 reliefShift = vec3(0.0);
+float reliefSunk = 0.0, reliefSun = 1.0, reliefSide = 0.0;
+
+vec2 groundPlane(vec3 p, vec3 n, int axis);
+vec2 groundShift(int axis);
+
+Hollow hollow(vec3 planes, int axis, float repeats, float layer, bool blocks, mat2 grad) {
+    float mean = textureLod(u_groundAlbedo, vec3(0.0, 0.0, layer), 12.0).a;
+    vec2 range = blocks ? vec2(.26, .50) : vec2(.13, .36);
+    // Read a softer height than the colour: a sheer side would otherwise show one stretched row of texels.
+    return Hollow(planes, axis, vec3(repeats, layer, mean + range.x), range.y, (blocks ? .05 : .04) / repeats, blocks,
+          grad * (blocks ? 1.7 : 2.6));
+}
+
+// 0 at the top of the blocks, 1 in the deepest hollow.
+float hollowDepth(Hollow h, vec3 p) {
+    vec3 uv = vec3(groundPlane(p, h.planes, h.axis) * h.at.x + groundShift(h.axis), h.at.y);
+    float height;
+    if (h.blocks) {
+        GroundPatch patches = groundPatch(uv);
+        height = patchBlocks(albedoMap, patches, h.grad).a;
+    } else {
+        height = textureGrad(u_groundAlbedo, vec3(uv.xy + cliff.first, uv.z), h.grad[0], h.grad[1]).a;
+        if (cliff.blend > 0.0) {
+            float other = textureGrad(u_groundAlbedo, vec3(uv.xy + cliff.second, uv.z), h.grad[0], h.grad[1]).a;
+            height = mix(height, other, smoothstep(.15, .85,
+                  cliff.blend + (other - height) * 1.65 * cliff.blend * (1.0 - cliff.blend)));
+        }
+    }
+    return clamp((h.at.z - height) / h.span, 0.0, 1.0);
+}
+
+void enterHollow(Hollow h, vec3 n, float strength) {
+    h.deep *= strength;
+    vec3 V = towardEye(world);
+    float facing = max(dot(n, V), .22);
+    vec3 ray = -V * (h.deep / facing);
+    float layers = ceil(mix(20.0, 8.0, facing)), at = 0.0;
+    float gap = hollowDepth(h, world);
+    for (int i = 0; i < 20 && gap > 0.0 && at < 1.0; i++) {
+        at += 1.0 / layers;
+        gap = hollowDepth(h, world + ray * at) - at;
+    }
+    // Halve the last step down to the face the view meets.
+    if (gap < 0.0) {
+        float middle = .5 / layers;
+        for (int i = 0; i < 4; i++) {
+            at += gap < 0.0 ? -middle : middle;
+            gap = hollowDepth(h, world + ray * at) - at;
+            middle *= .5;
+        }
+    }
+    reliefShift = ray * at;
+    reliefSunk = at * strength;
+    // The sheer side of a block has no picture of its own, only the stretched edge of its top. It lies in its shade.
+    float near = hollowDepth(h, world + ray * (at - .12)), far = hollowDepth(h, world + ray * (at + .12));
+    reliefSide = strength * (h.blocks ? smoothstep(.10, .42, near - far) : .8 * smoothstep(.06, .40, near - far));
+    vec3 L = normalize(-u_light[2].xyz);
+    float up = dot(n, L);
+    if (up <= .02) { return; }
+    float run = min(at / up, 3.0) * h.deep, shade = 0.0;
+    for (int i = 1; i <= 6; i++) {
+        float s = run * (float(i) - .4) / 6.0;
+        float below = at - s * up / h.deep;
+        shade = max(shade, (below - hollowDepth(h, world + reliefShift + L * s)) * (1.0 - float(i) / 9.0));
+    }
+    reliefSun = 1.0 - strength * smoothstep(.02, .20, shade);
+}
+
 // Short shadows under the clumps. Both sizes use their blades' own root placement.
 float tuftShadow(vec2 p, float stand, bool small) {
-    vec3 tuft = meadowTuft(ivec2(floor(p)), small);
-    vec2 d = fract(p) - tuft.xy;
-    float height = meadowVigour(stand, tuft.z);
-    vec2 shade = normalize(u_light[2].xyz).xy * (.10 + .29 * height);
-    vec2 relative = d - shade * clamp(dot(d, shade) / max(.001, dot(shade, shade)), 0.0, 1.0);
-    float contact = 1.0 - smoothstep(.016, .29, length(relative));
-    vec2 edge = abs(fract(p) - .5);
-    return contact * (1.0 - smoothstep(.38, .50, max(edge.x, edge.y))) * (.19 + .56 * height);
+    ivec2 first = ivec2(floor(p - .5));
+    float shadow = 0.0;
+    // A clump may stand at its cell's edge. No shadow is longer than half a cell.
+    for (int i = 0; i < 4; i++) {
+        ivec2 cell = first + ivec2(i & 1, i >> 1);
+        vec3 tuft = meadowTuft(cell, small);
+        vec2 d = p - vec2(cell) - tuft.xy;
+        float height = meadowVigour(stand, tuft.z);
+        vec2 shade = normalize(u_light[2].xyz).xy * (.05 + .19 * height);
+        vec2 relative = d - shade * clamp(dot(d, shade) / dot(shade, shade), 0.0, 1.0);
+        shadow = max(shadow, (1.0 - smoothstep(0.0, .09 + .17 * height, length(relative))) * height);
+    }
+    return .58 * shadow;
 }
 
 float grassSurface(vec3 worldMetres, mat2 grad, vec4 turf, vec3 face, vec3 fields, float foot, float wear,
@@ -468,6 +640,8 @@ float grassSurface(vec3 worldMetres, mat2 grad, vec4 turf, vec3 face, vec3 field
           fields.x, fields.y, fields.z, rim, foot);
     color = mix(tone, color, share);
     float remainingTurf = turf.a * (1.0 - share);
+    // Upright blades shade each other's glints: a turf bank facing the sun shows no broad pale sheen.
+    orm.g = mix(orm.g, 1.0, remainingTurf);
     if (bankProfile.y == 0.0) {
         N = meadowNormal(N, worldMetres.xy, pixelMetres, remainingTurf);
     }
@@ -477,16 +651,20 @@ float grassSurface(vec3 worldMetres, mat2 grad, vec4 turf, vec3 face, vec3 field
 
 // A dry shoulder grades into damper soil downhill. Only the bank carries
 // this change in colour. Both ends meet level ground at its original tone.
-float bankTone(vec3 albedo, float grass, inout float meadow) {
+vec3 bankTone(vec3 albedo, float grass, inout float meadow, inout float roughness) {
     float rise = bankProfile.z / max(bankProfile.x + bankProfile.z, .01);
     float interior = smoothstep(0.0, .15, min(rise, 1.0 - rise));
     float shoulder = smoothstep(.28, .72, rise + .16 * (groundFields.x - .5));
     float peak = max(albedo.r, max(albedo.g, albedo.b));
     float tone = mix(-.12, .24 * max(0.0, 1.0 - peak), shoulder);
     float bank = (1.0 - cliffExposure()) * interior;
+    // Soil opened under a meadow is dark with roots and humus, and crumbles dry.
+    float open = grass * (1.0 - meadow) * bank;
+    vec3 humus = mix(vec3(1.0), vec3(.62, .61, .43), open);
+    roughness = mix(roughness, 1.0, .8 * open);
     // Exposed soil dries with the turf on the shoulder and stays damp at the foot.
     meadow = mix(meadow, grass, shoulder * bank);
-    return 1.0 + bank * tone;
+    return humus * (1.0 + bank * tone);
 }
 
 // Snow caught in low drifts is colder in the hollows. Use the same height fields for the
@@ -495,22 +673,61 @@ vec3 snowDrifts(vec2 p, vec3 fields, float weight, inout vec3 normal) {
     vec2 q = TURN * p + .83 * fields.xy;
     const vec2 span = vec2(6.7, 2.4);
     const vec2 grain = vec2(2.7, .83);
+    // The wind works some stretches into drifts and leaves others smooth, over a longer swell.
+    const vec2 swell = vec2(47.0, 19.0);
+    float wind = mix(.25, 1.35, smoothstep(.34, .64, biomeNoise(q / vec2(131.0, 74.0) + 7.9)));
+    vec3 rise = biomeNoiseGradient(q / swell + 2.3);
     vec3 drift = biomeNoiseGradient(q / span);
     vec3 crust = biomeNoiseGradient(q / grain + vec2(3.2, 1.7));
     float detail = 1.0 - smoothstep(.16, .50, pixelMetres);
-    vec2 tilt = .34 * drift.yz / span + detail * .066 * crust.yz / grain;
+    vec2 tilt = .34 * wind * drift.yz / span + 1.1 * rise.yz / swell + detail * .066 * crust.yz / grain;
     if (u_normalMaps > .5) {
         float lay = weight * smoothstep(.65, .95, normal.z) * (1.0 - smoothstep(.52, 1.26, pixelMetres));
         normal = normalize(normal - lay * vec3(tilt * TURN, 0.0));
     }
-    float hollow = clamp(1.0 - drift.x + .26 * detail * (.5 - crust.x), 0.0, 1.0);
+    float hollow = clamp(.5 + wind * (.5 - drift.x) + .7 * (.5 - rise.x) + .26 * detail * (.5 - crust.x), 0.0, 1.0);
     return -weight * (vec3(.015) + hollow * vec3(.134, .102, .065));
+}
+
+// The tone and wear of one family's level ground, as naturalGround gives them to the ground itself.
+vec3 familyPigment(int id, vec3 p, vec3 fields, vec3 face, vec3 normal, float height, float cavity) {
+    bvec4 tests = bvec4(id == 2, id == int(DESERT_FAMILY), id == int(MARS_FAMILY), false);
+    vec3 wear = materialWeathering(float(id), terrainWear(fields, height, cavity, face, normal), fields, cavity);
+    if (id == 5) { wear = .75 * wear + snowDrifts(p.xy, fields, 1.0, normal); }
+    return groundToneOf(tests, vec3(1.0), p, fields.x, fields.y, fields.z, 0.0, 0.0) * authoredPigmentGain(1.0 + wear);
+}
+
+// Martian regolith: the wind lays pale dust over the stony crust and gathers dark basalt sand between the drifts. Both
+// settle around the stones first and leave the smooth cap swept. The scan's stones are calmed, or from above they
+// repeat as an even speckle. The low floor keeps its own dark gravel.
+void marsGround(vec2 p, vec3 fields, float weight, vec3 face, inout vec4 base, inout vec3 orm, inout vec3 normal) {
+    weight *= (1.0 - lowerCoverShare) * smoothstep(.75, .97, face.z);
+    if (bankProfile.y < 0.0) { weight *= 1.0 - smoothstep(0.0, 1.0, -bankProfile.x); }
+    if (weight <= 0.0) { return; }
+    const vec3 CRUST = vec3(.31, .135, .058), DUST = vec3(.42, .185, .080), BASALT = vec3(.125, .060, .034);
+    vec2 q = TURN * p + 9.0 * fields.xy;
+    float lay = biomeNoise(q / vec2(71.0, 37.0)) * .56 + biomeNoise(q / vec2(23.0, 11.0) + 5.3) * .30
+          + biomeNoise(q / vec2(5.9, 3.7) + 1.7) * .14;
+    float settle = .30 * (.66 - base.a);
+    float dust = smoothstep(.51, .70, lay + settle);
+    float sand = smoothstep(.53, .73, 1.0 - lay + settle);
+    float loose = max(dust, sand);
+    base.rgb = mix(base.rgb, CRUST, .30 * weight);
+    base.rgb = mix(base.rgb, DUST, .58 * dust * weight);
+    base.rgb = mix(base.rgb, BASALT, .52 * sand * weight);
+    orm.r = mix(orm.r, 1.0, .5 * loose * weight);
+    normal = normalize(mix(normal, face, .55 * loose * weight));
 }
 
 // Compute relief wear once. Mix the pigment response of the families that survived the height blend.
 void naturalGround(vec3 p, vec3 fields, vec3 face, inout vec3 normal, ivec4 family, int count, float fungus,
       inout vec4 base, inout vec3 orm) {
-    float amount = bankProfile.y > 0.0 ? smoothstep(.75, .97, face.z) : 1.0;
+    float amount = 1.0;
+    if (bankProfile.y > 0.0) {
+        // Moss holds on to the banks of the tropics. A steeper face loses it with its litter.
+        float moss = dot(coverShares, vec4(equal(family, ivec4(int(TROPICAL_FAMILY)))));
+        amount = mix(smoothstep(.75, .97, face.z), smoothstep(.40, .75, face.z), moss);
+    }
     if (bankProfile.y < 0.0) { amount *= 1.0 - smoothstep(0.0, 1.0, -bankProfile.x); }
     if (amount <= 0.0) { return; }
     vec4 wear = terrainWear(fields, base.a, orm.r, face, normal);
@@ -531,6 +748,12 @@ void naturalGround(vec3 p, vec3 fields, vec3 face, inout vec3 normal, ivec4 fami
     if (hasFungus) {
         // The same colony share also controls the raised crust and emissive veins.
         pigment += fungus * fungalWeathering(wear);
+        // The scan's black moss reads as holes from above. Let it grow as plum felt, rosier in some stretches.
+        float light = dot(base.rgb, vec3(.2126, .7152, .0722));
+        float rosy = smoothstep(.40, .62, fields.x * .6 + fields.z * .4);
+        vec3 felt = mix(vec3(.085, .060, .125), vec3(.122, .062, .122), rosy) * (1.15 + 5.0 * light);
+        base.rgb = mix(base.rgb, felt, .85 * fungus * amount * (1.0 - smoothstep(.05, .13, light)));
+        base.rgb *= mix(vec3(1.0), mix(vec3(.93, 1.0, 1.06), vec3(1.08, .97, .97), rosy), fungus * amount);
         tone += fungus * (groundToneOf(bvec4(false), vec3(1.0), p, fields.x, fields.y, fields.z, 0.0, 0.0) - 1.0);
         other *= vec4(notEqual(family, ivec4(int(FUNGUS_FAMILY))));
     }
@@ -551,6 +774,15 @@ void naturalGround(vec3 p, vec3 fields, vec3 face, inout vec3 normal, ivec4 fami
                 float lip = smoothstep(.0, .146, h);
                 float bed = smoothstep(.003, .248, -h);
                 response += share * vec3(.225 * lip - .132 * bed) * (.21 + fields.x + .57 * fields.z);
+            }
+            if (id == int(TROPICAL_FAMILY)) {
+                // Moss and seedlings grow in the litter, not on the bare rock and fallen stone of a bank.
+                float bare = texCoord.y < 0.0 ? 1.0
+                      : bankProfile.y > 0.0 ? min(1.0, cliff.exposed[i] / share + cliff.buried) : 0.0;
+                response *= 1.0 - bare;
+                // Fallen leaves shine out against the dark litter: at full strength they read as confetti from above.
+                float light = dot(base.rgb, vec3(.2126, .7152, .0722));
+                base.rgb *= mix(1.0, 1.24 / (1.0 + 4.5 * light), share * amount * (1.0 - bare));
             }
             pigment += response;
             bvec4 tests = bvec4(id == 2, id == int(DESERT_FAMILY), id == int(MARS_FAMILY), false);
@@ -579,7 +811,8 @@ void tundraGround(vec2 p, vec2 dx, vec2 dy, vec3 face, ivec4 families, float amo
     if (earth > .0001) {
         amount *= 1.0 - snow * smoothstep(.55, .72, biomeNoise(p / 8.0 + 29.0));
         float pixels = u_bladePixels * gl_FragCoord.w;
-        amount *= 1.0 - max(earth - concrete, 0.0) * sqrt(u_coverParams.x)
+        // Between its blades the ground keeps a part of the sward's tone, as their litter.
+        amount *= 1.0 - .7 * max(earth - concrete, 0.0) * sqrt(u_coverParams.x)
               * smoothstep(SWARD_START, SWARD_FULL, pixels);
         if (amount < .0001) { return; }
         sward = max(earth - concrete, 0.0) * tundraSward(p);
@@ -623,10 +856,12 @@ void tundraGround(vec2 p, vec2 dx, vec2 dy, vec3 face, ivec4 families, float amo
     }
     amount *= mix(1.0, lichen / max(earth, .0001), concrete);
     if (sward > .0001) {
-        vec3 stands = tundraSwardStands(p) * vec3(.85, .85, 1.0);
+        // Where no blades are drawn, the ground shows what they would leave to see from afar: their stands' colours
+        // over the ground between them.
+        vec3 stands = tundraSwardStands(p) * vec3(.55, .7, 1.0);
         float grain = clamp(dot(pigment, luma) / .21, .45, 1.7);
-        vec3 thatch = tundraSwardColor(stands, .59, .5) * mix(1.0, grain, .49);
-        pigment = mix(pigment, thatch, sward * .9);
+        vec3 thatch = tundraSwardColor(stands, .66, .5) * mix(1.0, grain, .49);
+        pigment = mix(pigment, mix(base.rgb, thatch, .56), sward * .9);
     }
     base.rgb = mix(base.rgb, pigment, amount);
     float carpet = amount * (1.0 - .8 * sward);
@@ -638,28 +873,84 @@ void tundraGround(vec2 p, vec2 dx, vec2 dy, vec3 face, ivec4 families, float amo
     }
 }
 
-// Puddle height, soil and reflections share the same patches, even across a muddy natural bridge.
+// Standing water in a marsh pool or a puddle: a light breeze and rain ring its surface.
+vec3 poolNormal(vec2 p, vec2 dx, vec2 dy, float bare) {
+    float visible = 1.0 - smoothstep(.15, .55, pixelMetres);
+    if (visible <= 0.0) { return vec3(0.0, 0.0, 1.0); }
+    vec2 drift = wetlandDrift(u_waterDrift, u_levelClock);
+    vec2 detail = textureGrad(u_detail, vec3(p * .20 - drift, 0.0), dx * .20, dy * .20).rg - .5;
+    vec2 ripple = wetlandRipple(p, bare, max(CALM_BREEZE, u_wind.z), u_levelClock, detail);
+    if (u_wetness > 0.0) { ripple += rainRippleField(p * .03, dx * .03, dy * .03).xy * .035; }
+    return normalize(vec3(-ripple * visible, 1.0));
+}
+
+// Mud is the local soil, soaked: it keeps the hue of the ground it covers. Water stands in the material's hollows where
+// the ground sinks, the earth beside it is slick, and only the ridges dry.
 void mudSurface(vec2 p, vec2 dx, vec2 dy, vec3 face, float cover, inout vec4 base,
       inout vec3 orm, inout vec3 N, inout vec2 wet) {
+    const vec3 luma = vec3(.2126, .7152, .0722);
+    // Lobes some metres wide break the outline, and the ground around it soaks up water before mud covers it.
+    float lobes = .50 * biomeNoise(p / 10.3 + 13.0) + .32 * biomeNoise(p / 4.1 - 7.0) + .18 * biomeNoise(p / 1.3 + 3.0) - .5;
+    float soaked = clamp(cover + 4.6 * lobes * cover * (1.0 - cover), 0.0, 1.0);
+    vec3 soil = base.rgb / max(dot(base.rgb, luma), .02);
+    base.rgb = wetAlbedo(base.rgb, .80 * smoothstep(.02, .42, .5 * (soaked + cover)));
+
     vec2 scale = vec2(1.0, -1.0) * u_mudMaterial.y;
     mat2 grad = mat2(dx * scale, dy * scale);
     GroundPatch patches = groundPatch(vec3(p * scale, u_mudMaterial.x));
     vec4 mud = patchRead(albedoMap, patches, grad);
-    float amount = materialWeights(vec4(1.0 - cover, cover, 0.0, 0.0), vec4(base.a, mud.a, 0.0, 0.0)).y;
+    float amount = materialWeights(vec4(1.0 - soaked, soaked, 0.0, 0.0), vec4(base.a, mud.a, 0.0, 0.0)).y;
+    wet.y = max(wet.y, smoothstep(.12, .50, soaked));
     if (amount <= 0.0) { return; }
+
+    float sink = .65 * biomeNoise(p / 15.0 + 21.0) + .35 * biomeNoise(p / 5.3 - 17.0);
+    float level = mix(-.14, .30, smoothstep(.42, .72, sink)) - .5 * (1.0 - smoothstep(.50, .85, soaked));
+    // Standing water joins over the smaller clods. It shrinks where the ground starts to tilt, and before a drop.
+    float bed = mix(.27, mud.a, .5);
+    if (bankProfile.y >= 0.0) { level -= .6 * (1.0 - smoothstep(.3, 2.2 + 1.6 * lobes, bankProfile.x)); }
+    level -= .9 * (1.0 - smoothstep(.980, .9998, face.z));
+    float soft = .035 + min(.20, pixelMetres * .9);
+    float pool = (1.0 - smoothstep(level - soft, level + soft, bed)) * smoothstep(.975, .985, face.z);
+    float moist = 1.0 - smoothstep(.02, .60, bed - level);
+
+    // The scan's clods are metres wide. Up close its own crumbs, four times finer, lie over them. From afar they would
+    // only be grain.
+    const float CRUMBS = 4.3;
+    float close = 1.0 - smoothstep(.045, .095, pixelMetres), crumb = 0.0;
+    vec2 crumbled = vec2(.5);
+    if (close > 0.0) {
+        GroundPatch crumbs = groundPatch(vec3(p.yx * scale * CRUMBS + .37, u_mudMaterial.x));
+        mat2 crumbGrad = CRUMBS * mat2(dx.yx * scale, dy.yx * scale);
+        crumb = patchRead(albedoMap, crumbs, crumbGrad).a - .5;
+        patchFinish(crumbs, crumbGrad, crumbled, true);
+    }
+    vec3 earth = mix(mud.rgb, dot(mud.rgb, luma) * soil, .92) * (1.0 + .75 * close * crumb);
+    earth = wetAlbedo(earth * .54, mix(.70, .71, moist));
+    vec3 water = siltyWater(earth, soil, level - bed);
+
     vec2 normal;
     vec3 finish = patchFinish(patches, grad, normal, true);
-    float rough2 = finish.y * u_mudMaterial.z * u_mudMaterial.z;
-    orm = vec3(mix(orm.x, finish.x, amount), sqrt(mix(orm.y * orm.y, rough2, amount)),
+    // The maps finish every hollow as water: a drained one is slick clay. Mud on a bank has drained dull.
+    float even = smoothstep(.90, .99, face.z);
+    float rough2 = max(finish.y * u_mudMaterial.z * u_mudMaterial.z, mix(.74, .68, even));
+    rough2 = mix(rough2, .52, moist * moist * moist * even);
+    // Across a whole board the clods are a few pixels wide: at full strength their shaded sides read as slate.
+    // The slopes lost to the filter widen the highlight instead.
+    // Soaked clods slump: the relief sinks away towards the water.
+    float relief = mix(.72, .27, smoothstep(.03, .10, pixelMetres)) * (1.0 - .6 * smoothstep(.45, 1.0, moist));
+    rough2 = max(rough2, .40 * (1.0 - relief));
+    orm = vec3(mix(orm.x, mix(mix(1.0, finish.x, relief), 1.0, pool), amount), sqrt(mix(orm.y * orm.y, rough2, amount)),
           mix(orm.z, finish.z * u_mudMaterial.w, amount));
     if (u_normalMaps > .5) {
-        vec2 xy = (normal * 2.0 - 1.0) * vec2(1.0, -1.0);
+        vec2 xy = (normal * 2.0 - 1.0) * vec2(relief, -relief) + .55 * close * (crumbled * 2.0 - 1.0).yx * vec2(-1.0, 1.0);
+        xy /= max(1.0, 1.2 * length(xy));
         vec3 detail = normalize(vec3(face.xy + xy, face.z * sqrt(max(.001, 1.0 - dot(xy, xy)))));
         N = normalize(mix(N, detail, amount));
     }
-    base = mix(base, mud, amount);
-    float puddle = (1.0 - smoothstep(.14, .20, mud.a)) * smoothstep(.94, .995, face.z);
-    wet = vec2(mix(wet.x, puddle, amount), max(wet.y, amount));
+    base = mix(base, vec4(mix(earth, water, pool), mud.a), amount);
+    pool *= amount;
+    if (pool > 0.0) { N = normalize(mix(N, poolNormal(p, dx, dy, .5), pool)); }
+    wet.x = wet.x * (1.0 - amount) + pool;
 }
 
 // Return permanent pool coverage and soil moisture separately for the transient rain film.
@@ -716,20 +1007,6 @@ vec2 soilSurface(vec3 worldMetres, vec3 dx, vec3 dy, vec3 face, vec3 V, float sa
         if (u_normalMaps > .5) { N = normalize(mix(N, soilNormal, wet.amount * (1.0 - sand))); }
         N = normalize(N - wet.slope);
     }
-    if (wet.pool > 0.0) {
-        vec2 ripple = vec2(0.0);
-        float visible = 1.0 - smoothstep(.15, .55, pixelMetres);
-        if (visible > 0.0) {
-            vec2 drift = wetlandDrift(u_waterDrift, u_levelClock);
-            vec2 detail = textureGrad(u_detail, vec3(worldMetres.xy * .20 - drift, 0.0), dx.xy * .20, dy.xy * .20).rg - .5;
-            ripple = wetlandRipple(worldMetres.xy, wet.bare, max(CALM_BREEZE, u_wind.z), u_levelClock, detail);
-            if (u_wetness > 0.0) {
-                float ringDetail = rainRippleDetail(dx.xy * .03, dy.xy * .03);
-                ripple += rainRippleField(worldMetres.xy * .03, ringDetail).xy * .035;
-            }
-            ripple *= visible;
-        }
-        N = normalize(mix(N, normalize(vec3(-ripple, 1.0)), wet.pool));
-    }
+    if (wet.pool > 0.0) { N = normalize(mix(N, poolNormal(worldMetres.xy, dx.xy, dy.xy, wet.bare), wet.pool)); }
     return vec2(wet.pool, wet.damp);
 }

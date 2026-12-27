@@ -55,6 +55,16 @@ vec4 patchBlend(texture2DArray image, GroundPatch p, mat2 grad, bool slopes) {
           + patchSample(image, p.c, grad, slopes) * p.weight.z;
 }
 
+// Where two patches of loose blocks meet, the higher block lies in front. Their mean would show both through each other.
+vec4 patchBlocks(texture2DArray image, inout GroundPatch p, mat2 grad) {
+    vec4 a = patchSample(image, p.a, grad, false), b = patchSample(image, p.b, grad, false),
+          c = patchSample(image, p.c, grad, false);
+    vec3 score = sqrt(sqrt(p.weight)) + vec3(a.a, b.a, c.a);
+    vec3 w = max(score - max(score.x, max(score.y, score.z)) + .06, 0.0);
+    p.weight = w / dot(w, vec3(1.0));
+    return a * p.weight.x + b * p.weight.y + c * p.weight.z;
+}
+
 vec4 patchRead(texture2DArray image, GroundPatch p, mat2 grad) {
     return patchBlend(image, p, grad, false);
 }

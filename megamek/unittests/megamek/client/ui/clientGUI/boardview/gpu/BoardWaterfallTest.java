@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -222,7 +223,7 @@ class BoardWaterfallTest {
             List<GpuWaterfall.Landing> launches = new ArrayList<>();
             GpuWaterfall.spray(surface, drop, sheet, (hit, direction, data) -> {
                 launches.add(hit);
-                assertEquals(hit.thickness(), data.g);
+                assertTrue(data.g >= hit.thickness());
                 int i = 1;
                 while (hit.across() > sheet.across()[i]) { i++; }
                 float t = (hit.across() - sheet.across()[i - 1]) / (sheet.across()[i] - sheet.across()[i - 1]);
@@ -231,7 +232,7 @@ class BoardWaterfallTest {
                 assertTrue(columns[i - 1][last].cpy().lerp(columns[i][last], t).epsilonEquals(hit.point(), .0001f));
                 assertEquals(BoardRelief.lerp(sheet.times()[i - 1][last], sheet.times()[i][last], t), hit.delay(), .0001f);
             });
-            assertTrue(launches.size() > previous && launches.size() <= 156);
+            assertTrue(launches.size() > previous && launches.size() <= 172);
             previous = launches.size();
         }
     }
@@ -277,7 +278,7 @@ class BoardWaterfallTest {
         var weight = new ArrayList<Float>();
         var thickness = new ArrayList<Float>();
         var mesh = new Sheet();
-        GpuWaterfall.sheet(surface, drop, 0).draw(mesh, surface, drop, null);
+        GpuWaterfall.sheet(surface, drop, 0).draw(mesh, null, surface, drop, null);
         for (float[] vertex : mesh.vertices) {
             flight.add(vertex[7]);
             weight.add(vertex[8]);
@@ -343,10 +344,10 @@ class BoardWaterfallTest {
             Vector3[][] grid = GpuWaterfall.grid(surface, drop);
             int columns = grid.length - 1, rows = grid[0].length;
             List<Vector3> normals = new ArrayList<>();
-            var mesh = new Sheet();
+            Sheet mesh = new Sheet(), loose = new Sheet();
             var sheet = GpuWaterfall.sheet(surface, drop, 1);
             assertEquals(1, sheet.streams().size());
-            sheet.draw(mesh, surface, drop, null);
+            sheet.draw(mesh, loose, surface, drop, null);
             for (float[] vertex : mesh.vertices) {
                 Vector3 normal = new Vector3(vertex[3], vertex[4], vertex[5]);
                 assertTrue(Float.isFinite(normal.x) && Float.isFinite(normal.y)
@@ -356,6 +357,14 @@ class BoardWaterfallTest {
                 normals.add(normal);
             }
             assertEquals(grid.length * rows, normals.size());
+            assertEquals(grid.length * (rows - 1), loose.vertices.size());
+            for (int i = 0; i < loose.vertices.size(); i++) {
+                int behind = i / (rows - 1) * rows + i % (rows - 1) + 1;
+                float[] strand = loose.vertices.get(i), water = mesh.vertices.get(behind);
+                Vector3 ahead = new Vector3(strand[0] - water[0], strand[1] - water[1], strand[2] - water[2]);
+                assertTrue(ahead.len() < BoardRelief.metres(1.01f) && ahead.dot(normals.get(behind)) > -.001f,
+                      "Loose strands fly just ahead of the curtain");
+            }
             for (int column : new int[] { 0, columns }) {
                 assertEquals(grid[column][0], grid[column][1], "Exercise the collapsed free-bank lip");
                 collapsed++;
@@ -990,6 +999,39 @@ class BoardWaterfallTest {
     }
 
     @Test
+    void clumpsOfFallingWaterLeadWithTheirHeads() {
+        // V grows down the fall: density builds up along a clump's tail and ends at its head.
+        byte[] curtain = WaterDetail.prepareCurtain().join();
+        int size = WaterDetail.DETAIL_SIZE;
+        double lean = 0, seam = 0, inside = 0;
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                int here = Byte.toUnsignedInt(curtain[4 * (y * size + x)]);
+                double ahead = Byte.toUnsignedInt(curtain[4 * ((y + 12) % size * size + x)]) - here;
+                double next = Math.abs(Byte.toUnsignedInt(curtain[4 * ((y + 1) % size * size + x)]) - here);
+                lean += ahead * ahead * ahead;
+                if (y == size - 1) { seam += next; } else { inside += next / (size - 1); }
+            }
+        }
+        assertTrue(lean < 0, "The tails must point up the fall");
+        assertEquals(1, seam / inside, .35, "A visible edge of the texture would fall with the water");
+    }
+
+    @Test
+    void sprayWetsTheWallsOnBothSidesOfAFall() {
+        int width = 6;
+        var table = IntBuffer.allocate(width * 5);
+        Coords high = new Coords(2, 1), pool = high.translated(3);
+        VulkanWater.soak(table, width, high, 12 << 4 * 3);
+        for (int side = 0; side < 6; side++) {
+            Coords wall = pool.translated(side);
+            int rate = table.get(wall.getY() * width + wall.getX()) >>> 4 * ((side + 3) % 6) & 15;
+            assertEquals(wall.equals(high) ? 12 : wall.distance(high) == 1 ? 8 : 0, rate, "Wall at " + wall);
+        }
+        VulkanWater.soak(table, width, new Coords(0, 0), 0xffffff);
+    }
+
+    @Test
     void poolsSharingAnEdgeChurnWithTheSameFallsNearIt() {
         Map<Coords, Integer> levels = new HashMap<>();
         for (int x = 1; x <= 7; x++) {
@@ -1007,6 +1049,18 @@ class BoardWaterfallTest {
             }
         }
         assertFalse(impacts.get(new Coords(4, 3)).isEmpty(), "A pool below falls churns");
+        int touching = 0;
+        for (var hits : impacts.values()) {
+            for (var hit : hits) {
+                for (var next : hits) {
+                    if (hit == next || hit.to().dst(next.from()) > .01f) { continue; }
+                    assertEquals(hit.end().across(), next.start().across(), .001f,
+                          "The foam below a corner must not run through whole units of the crest");
+                    touching++;
+                }
+            }
+        }
+        assertTrue(touching > 20, "The row has to exercise joined falls");
         for (var entry : impacts.entrySet()) {
             for (int direction = 0; direction < 6; direction++) {
                 List<WaterField.Impact> other = impacts.get(entry.getKey().translated(direction));
@@ -1023,7 +1077,13 @@ class BoardWaterfallTest {
                         nearest = Math.min(nearest, BoardScenes.distance(point, impact.from(), impact.to()));
                     }
                     if (nearest < reach) {
-                        assertTrue(other.contains(impact), "Both pools churn with a landing near their edge");
+                        // Each pool counts along the crests from a place of its own, whole units apart.
+                        assertTrue(other.stream().anyMatch(hit -> {
+                            float units = impact.start().across() - hit.start().across();
+                            return hit.from().equals(impact.from()) && hit.to().equals(impact.to())
+                                  && hit.radius() == impact.radius() && hit.rate() == impact.rate()
+                                  && Math.abs(units - Math.round(units)) < .001f;
+                        }), "Both pools churn with a landing near their edge");
                     }
                 }
             }

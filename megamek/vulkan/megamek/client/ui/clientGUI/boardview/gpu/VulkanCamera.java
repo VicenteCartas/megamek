@@ -95,6 +95,8 @@ final class VulkanCamera {
             corner.set(board.focus);
         }
         float required = size * ShadowGrid.NEAR_PIXELS * pixel * (high ? .5f : 1);
+        // On a wide screen the finest texels would leave the sides to the board's coarse map. Reach across it instead.
+        required = Math.max(required, view.viewportWidth * pixel);
         float span = whole.lightSpan();
         // Fade out before the two maps have the same resolution.
         crop[3] = Math.clamp((span / required - 1.25f) * 2, 0, 1);

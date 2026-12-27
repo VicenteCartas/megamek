@@ -63,7 +63,9 @@ class BoardBedLodTest {
             assertEquals(BoardGeometry.groundZ(scene.tile(at)),
                   BoardSurface.sampleHeight(rendered, center.x, center.y, Float.NaN), .001f,
                   "The unit anchor stays at game depth");
-            assertTrue(canonical.size() <= 360, "Canonical beds already omit unnecessary interior rings");
+            // Bars need their contours. Every other bed is a floor and its banks.
+            assertTrue(canonical.size() <= (scene.tile(at).waterDepth() == 0 ? 936 : 360),
+                  "Canonical beds already omit unnecessary interior rings: " + canonical.size());
         }
     }
 

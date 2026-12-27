@@ -22,6 +22,7 @@ import megamek.client.ui.clientGUI.GUIPreferences;
 import megamek.client.ui.toolkit.UiButton;
 import megamek.client.ui.toolkit.UiCardGrid;
 import megamek.client.ui.toolkit.UiChoiceGrid;
+import megamek.client.ui.toolkit.UiColorPicker;
 import megamek.client.ui.toolkit.UiHexSides;
 import megamek.client.ui.toolkit.UiKit;
 import megamek.client.ui.toolkit.UiMenuList;
@@ -256,9 +257,9 @@ final class GpuBoardEditor {
      */
     private final Label settingsResult;
     private String settingsMessage;
-    /** The Settings dialog's Map section, and the board settings it shows (tags and road option), to rebuild it on change. */
+    /** The Settings dialog's Map section, and the board settings it shows (tags and tints), to rebuild it on change. */
     private final Table mapSettings = new Table();
-    private List<String> mapState = List.of();
+    private List<?> mapState = List.of();
     /** Asks before Clear Board empties every hex. */
     private final megamek.client.ui.toolkit.UiConfirmation clearConfirm;
     /** The Settings dialog's scroll, which the Menu's New scrolls to the Size section. */
@@ -876,7 +877,7 @@ final class GpuBoardEditor {
             settingsMessage = next.message(); settingsResult.setText(next.message());
         }
         // The Map section follows the board's settings while they show, so a chip or checkbox is its own undo.
-        if (settingsLayer.isVisible() && !mapState.equals(next.tags())
+        if (settingsLayer.isVisible() && !mapState.equals(mapState(next))
               && !(stage.getKeyboardFocus() instanceof TextField field && field.isDescendantOf(mapSettings))) {
             showMapSettings(next);
         }
@@ -2968,7 +2969,7 @@ final class GpuBoardEditor {
         row.add(textField(label, value, commit)).growX().minWidth(0).height(29); return row;
     }
     /**
-     * Board settings in three sections: Map (the board's own settings: Arena, exit roads to pavement, tags), Whole board
+     * Board settings in three sections: Map (the board's own settings: Arena, tints, tags), Whole board
      * (commands over every hex, each one undo step: theme, level change, flatten, flood, remove, clear) and Size (a new
      * board). Every control only sends a session command; the session's messages show in the status line under the
      * sections.
@@ -3078,17 +3079,19 @@ final class GpuBoardEditor {
     }
 
     /**
-     * The Map section from {@code next}: the Arena checkbox, the manual tags as removable chips beside an
-     * Add tag field, and the automatic tags, read-only, with Update automatic tags. Rebuilt whenever the board's tags
-     * change while the settings show ({@link #refresh}).
+     * The Map section from {@code next}: the Arena checkbox, the ground's and the water's tint, the manual tags as
+     * removable chips beside an Add tag field, and the automatic tags, read-only, with Update automatic tags. Rebuilt
+     * whenever the board's tags or tints change while the settings show ({@link #refresh}).
      */
     private void showMapSettings(BoardEditorSession.Snapshot next) {
-        mapState = next.tags();
+        mapState = mapState(next);
         mapSettings.clearChildren(); mapSettings.defaults().growX().minWidth(0).padBottom(5);
         var arena = ui.checkbox(UiKit.text("BoardEditor.cheArena"), next.arena()); arena.setName("editor-settings-arena"); arena.left();
         ui.tip(arena).setText(UiKit.text("BoardEditor.cheArena.tooltip"));
         onChange(arena, () -> send(Action.BOARD, "arena", Boolean.toString(arena.isTicked())));
         mapSettings.add(arena).left().row();
+        mapSettings.add(tintRow(UiKit.text("BoardEditor.tintTerrain"), "terrain", next.tint().terrain(), GROUND_TINTS)).padTop(6).row();
+        mapSettings.add(tintRow(UiKit.text("BoardEditor.tintWater"), "water", next.tint().water(), WATER_TINTS)).row();
         mapSettings.add(ui.label(UiKit.text("BoardEditor.tags"), "hud-small", 12, UiTheme.TEXT)).padTop(6).row();
         // Arena has its own checkbox; automatic tags are listed apart, read-only.
         var manual = next.tags().stream().filter(tag -> !tag.equals(megamek.utilities.BoardClassifier.ARENA_TAG)
@@ -3117,6 +3120,44 @@ final class GpuBoardEditor {
         update.setName("editor-settings-update-auto-tags");
         ui.tip(update).setText(UiKit.text("BoardEditor.updateAutoTags.tooltip"));
         mapSettings.add(update).row();
+    }
+
+    private static List<?> mapState(BoardEditorSession.Snapshot shown) { return List.of(shown.tags(), shown.tint()); }
+
+    /** Middle grey tints nothing ({@link megamek.common.board.BoardTint}): the colour a picker starts from. */
+    private static final int NO_TINT = 0x808080;
+    private static final int[] GROUND_TINTS = { 0xc48077, 0xb8734a, 0xb79a5c, 0x7d8f5e, 0x8a7ba6, 0x606060, 0xb0b0b0 };
+    private static final int[] WATER_TINTS = { 0x4f86c6, 0x3f9a8a, 0x74904a, 0xa5553f, 0x7a5a9a, 0x505050, 0xb0b0b0 };
+
+    /** A tint of the whole board: a drop-down of the colour picker, whose drags show on the board, and its removal. */
+    private Table tintRow(String label, String part, String current, int[] presets) {
+        String target = "tint." + part;
+        int shown = current == null ? NO_TINT : UiColorPicker.parse(current);
+        Table row = new Table(); row.add(ui.label(label, "hud-small", 12, UiTheme.MUTED)).left().padRight(8);
+        Image swatch = new Image(ui.skin.getDrawable(UiColorPicker.SWATCH));
+        swatch.setColor(Color.valueOf(UiColorPicker.text(shown)));
+        row.add(swatch).size(SWATCH).padRight(6);
+        UiButton face = ui.select(current == null ? UiKit.text("BoardEditor.none") : current, false);
+        face.setName("editor-settings-tint-" + part);
+        ui.tip(face).setText(UiKit.text("BoardEditor.tint.tooltip"));
+        onChange(face, () -> {
+            stage.setKeyboardFocus(null);
+            var picker = new UiColorPicker(ui, rgb -> tint(target, rgb, false), rgb -> tint(target, rgb, true)).presets(presets);
+            picker.value(shown);
+            choices.header(label, null).content(picker).openedFrom(face);
+            choices.showAbove(face);
+        });
+        row.add(face).growX().minWidth(0);
+        if (current != null) {
+            UiButton remove = removeButton("", () -> send(Action.BOARD, target, ""));
+            remove.setName("editor-settings-untint-" + part);
+            row.add(remove).size(20).padLeft(4);
+        }
+        return row;
+    }
+
+    private void tint(String target, int rgb, boolean settled) {
+        source.editorValue(new Command(Action.BOARD, target, UiColorPicker.text(rgb)), settled, generation);
     }
 
     /** The whole-board Remove's list: each blueprint component some hex holds; choosing one removes it everywhere. */

@@ -9,6 +9,7 @@ import java.util.Set;
 
 import megamek.common.board.TilesetScenery;
 import org.junit.jupiter.api.Test;
+import org.megamek.render.math.Vector3;
 
 class GpuBuildingTest {
     static final String ASSET = "buildings/standard/building-light@battlements";
@@ -155,11 +156,30 @@ class GpuBuildingTest {
     }
 
     @Test
+    void aRoofsEquipmentTurnsWithItsBuilding() {
+        var kit = GpuBuilding.kit("buildings/standard/building-light");
+        for (long seed = 0; seed < 8; seed++) {
+            for (int direction = 0; direction < 3; direction++) {
+                // A run through the hex from one side to the other.
+                int[] reach = new int[6];
+                reach[direction] = reach[direction + 3] = 2;
+                var equipment = ConnectedKit.placements(kit, 0, 2, reach, 0, seed).stream()
+                      .filter(placement -> placement.node().contains("-fit-")).toList();
+                assertEquals(1, equipment.size());
+                var frame = equipment.getFirst().matrix();
+                var along = new Vector3(0, 1, 0).mul(frame).sub(new Vector3().mul(frame)).nor();
+                double angle = Math.toRadians(90 - 60 * direction);
+                assertEquals(1, Math.abs(along.x * Math.cos(angle) + along.y * Math.sin(angle)), .001, "Towards " + direction);
+            }
+        }
+    }
+
+    @Test
     void shippedLightBuildingVariantsShareTheirFloorFootprintInEveryLod() {
         var lods = GpuBuilding.kit("buildings/standard/building-light").lods();
         assertEquals(3, lods.size());
         for (var lod : lods) {
-            assertEquals(Set.of("base0", "base1", "floor0", "floor1", "roof0", "roof1", "roof2", "roof3", "roof4"), roles(lod).keySet());
+            assertEquals(Set.of("base0", "base1", "floor0", "floor1", "roof0"), roles(lod).keySet());
             // Variants share the room footprint, so neighbours join whichever stands. Recesses and the panels'
             // own inward thickness may differ; the floor caps define the occupied area.
             Map<String, org.megamek.render.math.BoundingBox> pieces = new java.util.HashMap<>();

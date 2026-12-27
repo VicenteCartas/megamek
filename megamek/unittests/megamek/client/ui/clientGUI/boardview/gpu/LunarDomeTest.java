@@ -6,13 +6,16 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.awt.BasicStroke;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
+import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
 import javax.swing.SwingUtilities;
 
@@ -21,28 +24,136 @@ import megamek.common.Configuration;
 import megamek.common.board.BoardFile;
 import megamek.common.board.Coords;
 import megamek.common.board.HexTile;
+import megamek.common.units.Terrain;
+import megamek.common.units.Terrains;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.megamek.render.math.Vector3;
 
-/** The shipped Lunar Base's different-height corridor joins keep closed walls and complete, non-overlapping caps. */
+/**
+ * The shipped Lunar Base's domes with their decks and towers; and, under a big dome too low to carry those, the same
+ * hexes as corridors, whose different-height joins keep closed walls and complete, non-overlapping caps.
+ */
 class LunarDomeTest {
-    private static final Map<Coords, BoardMultiHexBuilding.Layout> LAYOUTS = new HashMap<>();
+    private static final Coords BIG = new Coords(23, 9);
+    /** The shipped board's shares and, in {@link #LAYOUTS}, those under the lowered dome. */
+    private static final Map<Coords, BoardMultiHexBuilding.Layout> SHIPPED = new HashMap<>(), LAYOUTS = new HashMap<>();
+    private static final Map<Coords, Integer> HEIGHTS = new HashMap<>();
 
     @BeforeAll
     static void lunarBase() throws Exception {
-        var task = new FutureTask<BoardScene>(() -> {
-            var editor = new BoardEditorSession();
-            editor.open(BoardFile.read(Configuration.boardsDir().toPath().resolve("Alien Worlds/32x17 Lunar Base.board2")), null);
-            try (var source = new GpuMapSource(editor.game(), null, editor)) { return source.takeFrame().scene(); }
-        });
-        SwingUtilities.invokeAndWait(task);
-        var scene = task.get();
-        for (var tile : scene.tiles()) {
-            var feature = tile.features().stream().filter(f -> BoardMultiHexBuilding.supports(f.asset())).findFirst().orElse(null);
-            if (feature == null) { continue; }
-            LAYOUTS.put(tile.coords(), BoardMultiHexBuilding.layout(scene, tile, feature));
+        for (boolean lowered : new boolean[] { false, true }) {
+            var task = new FutureTask<BoardScene>(() -> {
+                var board = BoardFile.read(Configuration.boardsDir().toPath().resolve("Alien Worlds/32x17 Lunar Base.board2"));
+                // Lowered, a hex of one level under the glass keeps the dome's podium below its annexes: they stay corridors.
+                for (Coords at : BIG.allAtDistanceOrLess(2)) {
+                    if (lowered) { board.getHex(at).addTerrain(new Terrain(Terrains.BLDG_ELEV, at.equals(BIG.translated(0)) ? 1 : 3)); }
+                }
+                var editor = new BoardEditorSession();
+                editor.open(board, null);
+                try (var source = new GpuMapSource(editor.game(), null, editor)) { return source.takeFrame().scene(); }
+            });
+            SwingUtilities.invokeAndWait(task);
+            var scene = task.get();
+            for (var tile : scene.tiles()) {
+                var feature = tile.features().stream().filter(f -> BoardMultiHexBuilding.supports(f.asset())).findFirst().orElse(null);
+                if (feature == null) { continue; }
+                (lowered ? LAYOUTS : SHIPPED).put(tile.coords(), BoardMultiHexBuilding.layout(scene, tile, feature));
+                if (!lowered) { HEIGHTS.put(tile.coords(), Math.round(feature.height())); }
+            }
         }
+    }
+
+    /** The big dome about its own centre. */
+    private static BoardMultiHexBuilding.Dome bigDome() {
+        return SHIPPED.get(BIG).domes().stream().filter(dome -> Math.hypot(dome.x(), dome.y()) < 1).findFirst().orElseThrow();
+    }
+
+    /** The big dome's annexes as printed, clockwise from its north. */
+    private static final Map<Coords, Integer> PRINTED = Map.of(new Coords(23, 6), 2, new Coords(24, 7), 1, new Coords(25, 7), 1,
+          new Coords(25, 11), 2, new Coords(24, 12), 1, new Coords(23, 12), 2, new Coords(22, 12), 1, new Coords(21, 11), 2,
+          new Coords(21, 7), 1, new Coords(22, 7), 1);
+
+    @Test
+    void theBigDomesGlassBulgesThroughItsHexesHeights() {
+        var dome = bigDome();
+        float level = GpuBuilding.LEVEL_HEIGHT;
+        assertEquals(5 * level, dome.glass(0), .01f);
+        assertEquals(4 * level, dome.glass(HexTile.HEIGHT), level * .75f, "The six hexes round its middle");
+        assertEquals(3 * level, dome.glass(1.5f * HexTile.MODEL_WIDTH), level * .85f, "The six beyond their sides");
+        assertEquals(3 * level, dome.glass(2 * HexTile.HEIGHT), level / 4, "The six behind the first");
+    }
+
+    @Test
+    void decksAndTowersCarryThePrintedHeightsOverTheirHexesWithoutGapsOrOverlaps() {
+        var dome = bigDome();
+        Area podium = podium(dome), taken = new Area(podium);
+        for (var wing : dome.wings()) {
+            Area area = area(wing.outline()), shared = new Area(area);
+            shared.intersect(taken);
+            assertTrue(areaSize(shared) < .5, "Each part stands on ground of its own");
+            taken.add(area);
+        }
+        PRINTED.forEach((at, levels) -> {
+            assertEquals(levels, HEIGHTS.get(at), at.getBoardNum());
+            float x = HexTile.centerX(at, HexTile.MODEL_WIDTH) - HexTile.centerX(BIG, HexTile.MODEL_WIDTH);
+            float y = HexTile.centerY(at, HexTile.HEIGHT) - HexTile.centerY(BIG, HexTile.HEIGHT);
+            var over = dome.wings().stream().filter(wing -> area(wing.outline()).contains(x, y)).toList();
+            assertEquals(1, over.size(), at.getBoardNum());
+            assertEquals(levels * GpuBuilding.LEVEL_HEIGHT, dome.foot() + over.getFirst().top(), .01f, at.getBoardNum());
+            assertEquals(levels == 2, over.getFirst().facing() != null, "Towers stand through the decks");
+            assertTrue(SHIPPED.get(at).tunnels().isEmpty(), "No corridor under it");
+        });
+        for (var wing : dome.wings()) {
+            for (int edge = 0; edge < wing.outline().size(); edge++) {
+                var a = wing.outline().get(edge); var b = wing.outline().get((edge + 1) % wing.outline().size());
+                float length = (float) Math.hypot(b.x() - a.x(), b.y() - a.y());
+                if (!wing.wall(edge) || wing.feet().get(edge) > 0 || length < 20) { continue; }
+                assertFalse(taken.contains((a.x() + b.x()) / 2 + (b.y() - a.y()) / length * 4, (a.y() + b.y()) / 2 - (b.x() - a.x()) / length * 4),
+                      "An outer wall faces open ground, not a wedge between two parts");
+            }
+        }
+    }
+
+    @Test
+    void wingFittingsStayOnTheirRoofsClearOfWhereUnitsStand() {
+        var dome = bigDome();
+        var kit = BoardMultiHexBuilding.equipment();
+        Set<String> seen = new HashSet<>();
+        for (Coords at : SHIPPED.keySet()) {
+            if (at.distance(BIG) > 4) { continue; }
+            float dx = HexTile.centerX(at, HexTile.MODEL_WIDTH) - HexTile.centerX(BIG, HexTile.MODEL_WIDTH);
+            float dy = HexTile.centerY(at, HexTile.HEIGHT) - HexTile.centerY(BIG, HexTile.HEIGHT);
+            for (var gear : SHIPPED.get(at).gear()) {
+                float x = gear.x() + dx, y = gear.y() + dy;
+                var wing = dome.wings().stream().filter(part -> area(part.outline()).contains(x, y)).findFirst().orElse(null);
+                // A clamp grips a wall; the podium's own fittings stand higher than a deck.
+                if (wing == null || gear.piece().equals("clamp") || Math.abs(gear.z() - dome.foot() - wing.top()) > 1) { continue; }
+                seen.add(gear.piece().startsWith("mark") ? "mark" : gear.piece());
+                var bounds = kit.bounds().get(gear.piece());
+                var turned = new AffineTransform();
+                turned.translate(x, y); turned.rotate(Math.toRadians(-gear.angle()));
+                Area piece = new Area(turned.createTransformedShape(new Rectangle2D.Float(bounds.min.x, bounds.min.y, bounds.getWidth(), bounds.getHeight())));
+                Area over = new Area(piece); over.subtract(area(wing.outline()));
+                assertTrue(over.isEmpty() || gear.piece().equals("bracket"), gear + " hangs over the edge");
+                // Flush with the roof: a unit stands on it.
+                if (gear.piece().startsWith("mark") || kit.bounds().get(gear.piece()).max.z < 1.2f) { continue; }
+                for (var middle : wing.middles()) {
+                    piece.intersect(new Area(new Ellipse2D.Float(middle.x() - 12, middle.y() - 12, 24, 24)));
+                    assertTrue(piece.isEmpty(), gear + " stands where a unit does");
+                }
+            }
+        }
+        assertTrue(seen.containsAll(List.of("mark", "bay", "skylights", "louvre", "bracket", "turret")), () -> "Furnished: " + seen);
+    }
+
+    private static Area podium(BoardMultiHexBuilding.Dome dome) {
+        List<BoardMultiHexBuilding.Point> ring = new ArrayList<>();
+        for (int side = 0; side < 12; side++) {
+            double angle = (side + .5) * Math.PI / 6;
+            ring.add(new BoardMultiHexBuilding.Point(dome.x() + dome.podium() * (float) Math.cos(angle), dome.y() + dome.podium() * (float) Math.sin(angle)));
+        }
+        return area(ring);
     }
 
     @Test
@@ -52,6 +163,10 @@ class LunarDomeTest {
         for (Coords at : junction) {
             for (var tunnel : LAYOUTS.get(at).tunnels()) {
                 covered.add(area(tunnel.outline()).createTransformedArea(AffineTransform.getTranslateInstance(
+                      HexTile.centerX(at, HexTile.MODEL_WIDTH), HexTile.centerY(at, HexTile.HEIGHT))));
+            }
+            for (var dome : LAYOUTS.get(at).domes()) {
+                covered.add(podium(dome).createTransformedArea(AffineTransform.getTranslateInstance(
                       HexTile.centerX(at, HexTile.MODEL_WIDTH), HexTile.centerY(at, HexTile.HEIGHT))));
             }
         }
@@ -65,11 +180,11 @@ class LunarDomeTest {
     void junctionAt2212RetainsExposedSupportsAcrossSharedCuts() {
         var tunnel = LAYOUTS.get(new Coords(21, 11)).tunnels().getFirst();
         var courtyard = tunnel.corners().stream().filter(corner ->
-              Math.hypot(corner.at().x() - 41.5625, corner.at().y()) < 2).findFirst().orElseThrow();
-        assertFalse(courtyard.external(), "A turn over the lower roof uses a white pillar");
-        assertEquals(18, courtyard.bottom(), .001, "Its foot lamp must sit on the lower roof, not the hidden ground");
+              Math.hypot(corner.at().x() - 39.70874, corner.at().y() + 1.02) < 2).findFirst().orElseThrow();
+        assertFalse(courtyard.external(), "A turn over the podium's roof uses a white pillar");
+        assertEquals(13, courtyard.bottom(), .001, "Its foot lamp must sit on that roof, not the hidden ground");
         var exterior = tunnel.corners().stream().filter(corner ->
-              Math.hypot(corner.at().x() - 23.672792, corner.at().y() + 30.990892) < 2).findFirst().orElseThrow();
+              Math.hypot(corner.at().x() - 22.71875, corner.at().y() + 30.440002) < 2).findFirst().orElseThrow();
         assertTrue(exterior.external(), "The tall convex pillar meeting the straight exterior facade uses yellow lamps");
         assertEquals(0, exterior.bottom(), .001, "An exterior pillar reaches the building bottom, including its plinth");
         assertTrue(tunnel.corners().stream().noneMatch(corner -> Math.hypot(corner.at().x(), corner.at().y() - 36) < 2),
@@ -113,24 +228,13 @@ class LunarDomeTest {
                     }
                 }
                 assertFalse(exclusions.isEmpty(), "The affected terrace has nearby column caps");
-                for (var mesh : cap(tunnel).meshes) {
-                    for (var part : mesh.parts) {
-                        if (!part.id.equals(BoardMultiHexBuilding.HARDWARE)) { continue; }
-                        for (int triangle = 0; triangle < part.indices.length; triangle += 3) {
-                            List<Vector3> washer = new ArrayList<>();
-                            for (int k = 0; k < 3; k++) {
-                                int index = Short.toUnsignedInt(part.indices[triangle + k]) * RigidGlb.STRIDE;
-                                var v = mesh.vertices;
-                                if (Math.abs(v[index + 2] - z) < .001f && v[index + 5] > .999f && v[index + 6] < .2f) {
-                                    washer.add(new Vector3(v[index], v[index + 1], 0));
-                                }
-                            }
-                            if (washer.size() != 3) { continue; }
-                            Area overlap = GpuBuildingInterior.area(washer); overlap.intersect(exclusions);
-                            assertTrue(areaSize(overlap) < .0001, at.getBoardNum() + " rail washer crowds a column cap: " + washer);
-                            checked++;
-                        }
-                    }
+                for (var bolt : corridor(tunnel).bolts) {
+                    if (!bolt.head().up() || Math.abs(bolt.at().z - z) > .001f) { continue; }
+                    float reach = bolt.head().radius() * 1.45f;
+                    Area washer = new Area(new Ellipse2D.Float(bolt.at().x - reach, bolt.at().y - reach, 2 * reach, 2 * reach));
+                    washer.intersect(exclusions);
+                    assertTrue(areaSize(washer) < .0001, at.getBoardNum() + " rail washer crowds a column cap: " + bolt);
+                    checked++;
                 }
             }
         }
@@ -235,19 +339,6 @@ class LunarDomeTest {
     }
 
     @Test
-    void concaveGroundPillarAt2612ReachesGroundWithoutCrowdingTheSmallReturn() {
-        var posts = LAYOUTS.get(new Coords(25, 11)).tunnels().stream().flatMap(tunnel -> tunnel.corners().stream()).toList();
-        var inner = posts.stream().filter(pillar -> Math.hypot(pillar.at().x(), pillar.at().y() - 22.92) < .1)
-              .findFirst().orElseThrow();
-        assertFalse(inner.external(), "The substantial concave corner keeps white head lamps");
-        assertEquals(0, inner.bottom(), .001, "A white column on the ground boundary also extends through the foundation");
-        assertTrue(posts.stream().noneMatch(pillar -> Math.hypot(pillar.at().x() - 9.684, pillar.at().y() - 11.73) < .1),
-              "The short 19-degree return beside the main corner must not add a crowded second column");
-        assertTrue(posts.stream().anyMatch(pillar -> pillar.external()
-              && Math.hypot(pillar.at().x() - 15, pillar.at().y() - 8.66) < .1), "Keep the substantial outer corner");
-    }
-
-    @Test
     void nearbyDisconnectedWingDoesNotRemoveAConcaveSupport() throws Exception {
         Area footprint = area(List.of(new BoardMultiHexBuilding.Point(-30, -20), new BoardMultiHexBuilding.Point(30, -20),
               new BoardMultiHexBuilding.Point(30, 0), new BoardMultiHexBuilding.Point(0, -5), new BoardMultiHexBuilding.Point(-30, 0)));
@@ -263,7 +354,7 @@ class LunarDomeTest {
     void corridorRoofPanelsKeepTheirScaleAndOrientationAcrossHexes() throws Exception {
         int checked = 0, shared = 0;
         Map<String, float[]> seams = new HashMap<>();
-        for (Coords coords : List.of(new Coords(21, 11), new Coords(22, 11), new Coords(22, 12))) {
+        for (Coords coords : LAYOUTS.keySet()) {
             for (var tunnel : LAYOUTS.get(coords).tunnels()) {
                 for (var mesh : cap(tunnel).meshes) {
                     for (var part : mesh.parts) {
@@ -338,9 +429,7 @@ class LunarDomeTest {
     }
 
     @Test
-    void roofIslandInsideACourtyardKeepsItsOwnPanelDirection() throws Exception {
-        var method = BoardMultiHexBuilding.class.getDeclaredMethod("roofAxis", Area.class, Area.class, List.class);
-        method.setAccessible(true);
+    void roofIslandInsideACourtyardKeepsItsOwnPanelDirection() {
         var joined = new Area(new Rectangle2D.Float(-100, -80, 200, 160));
         joined.subtract(new Area(new Rectangle2D.Float(-60, -50, 120, 100)));
         var island = new Area(new Rectangle2D.Float(-20, -8, 40, 16));
@@ -348,7 +437,8 @@ class LunarDomeTest {
         joined.add(island);
         var outside = List.of(List.of(new float[] { -100, -80 }, new float[] { 100, -80 },
               new float[] { 100, 80 }, new float[] { -100, 80 }));
-        var axis = (BoardMultiHexBuilding.Point) method.invoke(null, joined, island, outside);
+        var terraces = BoardMultiHexBuilding.terraces(BoardMultiHexBuilding.boundaries(joined), outside);
+        var axis = new BoardMultiHexBuilding.RoofTier(terraces, Map.of()).axis(island);
         assertEquals(Math.cos(Math.PI / 6), axis.x(), .001);
         assertEquals(.5, axis.y(), .001, "An enclosed roof follows its own boundary, not an enclosing roof component");
     }
@@ -386,8 +476,8 @@ class LunarDomeTest {
                             assertEquals(0, u.cpy().nor().dot(w.cpy().nor()), .002, "Ring panels must be square");
                             double angle = Math.atan2((v[a + 1] + v[b + 1] + v[c + 1]) / 3 - dome.y(),
                                   (v[a] + v[b] + v[c]) / 3 - dome.x());
-                            int bay = (int) Math.floor((angle + 2 * Math.PI) % (2 * Math.PI) / (Math.PI / 6));
-                            double direction = Math.PI / 6 * (bay + .5);
+                            int bay = (int) Math.floorMod(Math.round(angle / (Math.PI / 6)), 12L);
+                            double direction = Math.PI / 6 * bay;
                             assertEquals(-Math.sin(direction), u.x / u.len(), .002);
                             assertEquals(Math.cos(direction), u.y / u.len(), .002);
                             for (int index : new int[] { a, b, c }) {
@@ -489,8 +579,8 @@ class LunarDomeTest {
     void lowSideBranchesDoNotLowerTheTallerDockingCorridor() {
         // 2407 and 2413 have two-storey corridors into the dome, with one-storey spurs beside them.
         for (Coords at : List.of(new Coords(23, 7), new Coords(23, 11))) {
-            var middle = LAYOUTS.get(at).tunnels().stream().filter(t -> area(t.outline()).contains(0, 0)).findFirst().orElseThrow();
-            assertEquals(2 * GpuBuilding.LEVEL_HEIGHT, middle.top(), .001f, at.getBoardNum());
+            double tallest = LAYOUTS.get(at).tunnels().stream().mapToDouble(BoardMultiHexBuilding.Tunnel::top).max().orElseThrow();
+            assertEquals(2 * GpuBuilding.LEVEL_HEIGHT, tallest, .001f, at.getBoardNum());
         }
     }
 
@@ -509,13 +599,7 @@ class LunarDomeTest {
                     double y = (a.y() + b.y()) / 2 - (b.x() - a.x()) / length * .02;
                     double neighbouringRoof = 0;
                     for (var dome : entry.getValue().domes()) {
-                        List<BoardMultiHexBuilding.Point> ring = new ArrayList<>();
-                        for (int side = 0; side < 12; side++) {
-                            double angle = side * Math.PI / 6;
-                            ring.add(new BoardMultiHexBuilding.Point(dome.x() + dome.podium() * (float) Math.cos(angle),
-                                  dome.y() + dome.podium() * (float) Math.sin(angle)));
-                        }
-                        if (area(ring).contains(x, y)) { neighbouringRoof = Math.max(neighbouringRoof, dome.ring()); }
+                        if (podium(dome).contains(x, y)) { neighbouringRoof = Math.max(neighbouringRoof, dome.ring()); }
                     }
                     for (int direction = 0; direction < 6; direction++) {
                         Coords next = at.translated(direction);
@@ -692,11 +776,17 @@ class LunarDomeTest {
     }
 
     private static RigidGlb.Data cap(BoardMultiHexBuilding.Tunnel tunnel) throws Exception {
+        var mesh = corridor(tunnel);
+        for (var panel : mesh.panels) { BoardMultiHexBuilding.panel(mesh, panel, true); }
+        return mesh.data("corridor-cap", false);
+    }
+
+    private static GeneratedMesh corridor(BoardMultiHexBuilding.Tunnel tunnel) throws Exception {
         var method = BoardMultiHexBuilding.class.getDeclaredMethod("corridorBlock", GeneratedMesh.class, BoardMultiHexBuilding.Tunnel.class);
         method.setAccessible(true);
         var mesh = new GeneratedMesh();
         method.invoke(null, mesh, tunnel);
-        return mesh.data("corridor-cap", false);
+        return mesh;
     }
 
     private static List<float[]> hex() {

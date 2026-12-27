@@ -12,6 +12,7 @@ import megamek.common.Configuration;
 import megamek.common.board.BoardDecoration;
 import org.megamek.render.math.Color;
 import org.megamek.render.math.Matrix3;
+import org.megamek.render.math.BoundingBox;
 import org.megamek.render.math.Matrix4;
 import org.megamek.render.math.Vector3;
 
@@ -25,6 +26,12 @@ record BoardShape(List<BoardShape.Polygon> polygons, float height, BoardShape.So
             float radius = 0;
             for (var point : points) { radius = Math.max(radius, (float) Math.hypot(point.x * sx, point.y * sy)); }
             return radius;
+        }
+
+        BoundingBox bounds() {
+            var box = new BoundingBox().inf();
+            for (var point : points) { box.ext(point); }
+            return box;
         }
     }
 

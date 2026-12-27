@@ -47,7 +47,7 @@ fog banks and lightning still animate.
 | --- | --- |
 | Time, moonlight, exposure, moon shadow contrast | `BoardAtmosphere.lighting()` determines the light; the composite applies user exposure. |
 | Shadows | Geometry shadow strength, 0–100%, independent of moon contrast and cloud shadows; default 100%. |
-| Ambient light | Ambient/direct balance, default 22%; 0 selects direct only, 100 ambient only. |
+| Ambient light | Ambient/direct balance, default 28%; 0 selects direct only, 100 ambient only. |
 | Sky contribution | Scales environment diffuse illumination and reflections, 0–200%, default 100%; leaves the visible sky unchanged. |
 | Lighting environment | Optional 2:1 panoramic PNG/JPEG or Radiance HDR, up to 8192×4096. Used only for lighting/reflections; clearing it restores generated sky lighting. |
 | Fixed sun/moon | Uses the camera basis for a stable screen direction; terrain, units, clouds and shafts must receive that same direction. |
@@ -57,6 +57,10 @@ fog banks and lightning still animate.
 | Ground fog, layer height, variation and calm drift | `GpuAtmosphere` controls height-dependent density, banks and movement. |
 | Rain, snow, hail, sand, lightning and wind | Select effect populations/intensity and motion; sand uses the atmosphere rather than a precipitation particle type. |
 | Haze, god rays, glare | Control uniform extinction, depth-limited shafts and the lens-facing sun effect. |
+
+An ordinary day (`BoardAtmosphere.fromScenario`, light DAY) is sampled between 09:00 and 10:30 or 13:30 and 15:00, with
+the sun 39 to 58 degrees up: shadows show the relief, and a low step facing away still catches light.
+Its sky has no clouds and no haze. Glare and solar flares keep 09:00 to 15:30.
 
 Lighting controls are window-local and reset with Defaults or an atmosphere preset.
 Manual lighting changes keep the scenario's exposure adaptation, so it cannot
@@ -110,14 +114,22 @@ VACUUM and disables incompatible weather controls; pressure is locked while grav
 ## Light and color contract
 
 `BoardAtmosphere.lighting()` supplies canonical linear direct and ambient
-colors. Its adaptation meters ambient plus direct light weighted by
-`max(0.5, -direction.z)`, so grazing light on slopes contributes alongside level
-ground. The meter includes vacuum readability and the daylight white point,
-before camera-relative light placement or manual light controls. Composition applies
-that one gain with user EV compensation to the complete scene, including emission,
-local spill and selected heat. Scene material evaluation, interpolation and blending stay
-linear. Exact piecewise sRGB conversion is shared by `GpuColor` and
-`color-space.glsl`; the final composite encodes display RGB once.
+colors. Its adaptation meters ambient plus direct light weighted by `max(0.5,
+-direction.z)`, so grazing light on slopes contributes alongside level ground.
+The meter includes vacuum readability and the daylight white point, before
+camera-relative light placement or manual light controls. Composition applies
+that one gain with user EV compensation to the complete scene, including
+emission, local spill and selected heat. By day the 3D views take a camera's
+response on top (`Lighting.dayGain`, `Lighting.contrast`, `exposed` in
+`board-lighting.glsl`): 0.43 stops more light (hardly any on a board full of
+snow, whose relief would burn out), and a power curve on luminance that deepens
+the shades below 0.3 and lifts the darkest, under 0.13, again, so the slope in a
+hill's shadow stays visible. Without it lit grass sat under half of the
+display's range and its shadows were a flat grey. It fades in over the upper two
+fifths of the daylight, so the calibrated night, the Tactical View and the
+previews keep their levels. Scene material evaluation, interpolation and
+blending stay linear. Exact piecewise sRGB conversion is shared by `GpuColor`
+and `color-space.glsl`; the final composite encodes display RGB once.
 
 Color-only images use `GL_SRGB8_ALPHA8`: hardware decodes RGB before filtering,
 while alpha remains numerical. Repeating materials use separate compact arrays:
@@ -151,7 +163,7 @@ lower hemisphere. Vacuum has no atmospheric scattering, but retains the explicit
 readability allowance.
 
 The clear-noon sun plus sky is calibrated to a neutral unit white on level
-ground. A single RGB gain, derived from that reference, transforms direct light,
+ground. The day sky itself is clearly blue (`SKY_TINT`), so shade is cool beside sunlit ground, as outdoors. A single RGB gain, derived from that reference, transforms direct light,
 diffuse fill together. Its strength follows daylight;
 full night keeps its existing palette. This corrects the overly blue illumination
 introduced when the visible gradient began lighting materials, including terrain
@@ -393,7 +405,8 @@ Weather particles and tactical/UI passes must retain the intended depth/order.
 **Shadows** (Tuning → Display, Normal until switched, saved). The sun's shadow texture holds two square maps whose
 texels follow the rendered pixels: 1.2 a pixel along the scene's longer side, from 2304 (1080p) to 4608 (4K); High
 doubles that, up to 8192 (`GpuTerrainShadows`). The near map is centred on the view's focus with a texel of 1.6 pixels
-of the focus's zoom (on the texel ladder), so turning or tilting the camera changes no shadow: at the Mines 1 zoom of
+of the focus's zoom (on the texel ladder), and at least as wide as the view, whose sides fell to the coarser outer map
+on a 4K screen; turning or tilting the camera changes no shadow: at the Mines 1 zoom of
 the user's report 0.11 m at every tilt, where one map fitted to the view took 0.09 m top-down, 0.14 m at 55 degrees and
 0.28 m at 79. The outer map, three times as wide round the same focus, holds what a low view shows beyond it, blended
 in across the near map's outer twentieth. Either takes the board-wide fit where its side would hold the board; at a
@@ -451,7 +464,8 @@ do not count.
   blend the two by the normal's height.
 - The hidden sky is not black (`hiddenSky`): seen from shade, the faces that hide it mostly turn away from the sun,
   so it takes the light of ground lit by the sky alone (albedo × sky). Fully sunlit ground, about as bright as the sky,
-  erased the occlusion in review captures. Of a face's light the sky is the share (1 + nz) / 2; the ground below keeps
+  erased the occlusion in review captures; for faces and reflections in relief `shelteredSky` counts a third of the
+  hidden wall as sunlit, or the depths of a canyon turn black. Of a face's light the sky is the share (1 + nz) / 2; the ground below keeps
   its own bounce.
 - Reflections (`skyReflection`: `shadeSurface`, `surfaceEnvironment`, ice; water's own reflection) read the
   visibility along the reflection, and the hidden share takes the same light, so a wet street or a pool in a canyon

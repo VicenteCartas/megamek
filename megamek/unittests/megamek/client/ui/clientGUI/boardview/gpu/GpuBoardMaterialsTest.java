@@ -274,9 +274,31 @@ class GpuBoardMaterialsTest {
     }
 
     @Test
+    void aGroundScanThatLeansAsAWholeIsLevelled() throws Exception {
+        var normal = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 16; y++) {
+            // Two facets, both tipped the same way by .2.
+            for (int x = 0; x < 16; x++) { normal.setRGB(x, y, x < 8 ? 0xff9980f8 : 0xffcc80dd); }
+        }
+        BoardMaterialFiles.sculpt(textures, "test", image(16, 16, 5), normal, 7.5f);
+        var packed = GpuMaterialMaps.packPixels(new GpuAssets().definition("terrain/surfaces/test"),
+              GpuMaterialMaps.Layout.NORMAL_OCCLUSION);
+        assertEquals(255, packed.value(0, 0) + packed.value(8, 0), 6, "The facets face away from each other");
+        assertTrue(packed.value(8, 0) > packed.value(0, 0) + 30, "Their own relief stays");
+    }
+
+    @Test
     void packingReproducesTheRenderersLayoutsExactly() throws Exception {
         var color = image(16, 16, 5);
         var normal = image(16, 16, 6);
+        // Opposite slopes cancel: this ground lies level.
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 8; x++) {
+                int texel = normal.getRGB(x, y) | 0xc0;
+                normal.setRGB(x, y, texel);
+                normal.setRGB(15 - x, y, texel ^ 0xffff00);
+            }
+        }
         BoardMaterialFiles.sculpt(textures, "test", color, normal, 7.5f);
         var sculpt = new GpuAssets().definition("terrain/surfaces/test");
         assertPixels(color, GpuMaterialMaps.packPixels(sculpt, GpuMaterialMaps.Layout.COLOR_HEIGHT), "colour and height");
@@ -301,10 +323,10 @@ class GpuBoardMaterialsTest {
               GpuMaterialMaps.Layout.MOLTEN_HEAT), "molten heat");
 
         // Mud keeps roughness in its normal's blue channel; the file's normal is complete.
-        BoardMaterialFiles.sculpt(textures, "biome-mud", color, normal, 64);
+        BoardMaterialFiles.sculpt(textures, "mud-ground", color, normal, 16);
         Path mud = textures.resolve("terrain/surfaces");
-        BoardMaterialFiles.write(mud, "biome-mud_orm.png", BoardMaterialFiles.channels(normal, 3, 2, -2, -3));
-        assertPixels(normal, GpuMaterialMaps.packPixels(new GpuAssets().definition("terrain/surfaces/biome-mud"),
+        BoardMaterialFiles.write(mud, "mud-ground_orm.png", BoardMaterialFiles.channels(normal, 3, 2, -2, -3));
+        assertPixels(normal, GpuMaterialMaps.packPixels(new GpuAssets().definition("terrain/surfaces/mud-ground"),
               GpuMaterialMaps.Layout.NORMAL_ROUGHNESS), "mud's packed roughness");
     }
 

@@ -158,7 +158,7 @@ class BoardTreeCoverageTest {
         var trees = BoardTreeDistributionTest.capture(new Hex(0, "woods:1;foliage_elev:3;mud:1", "", at), at, true);
         assertTrue(trees.size() >= 2 && trees.size() <= 3);
         assertTrue(trees.stream().noneMatch(tree -> tree.asset().equals("vegetation/willow-broad")));
-        assertTrue(trees.stream().allMatch(tree -> tree.height() >= 3), "Compact crowns retain the required cover height");
+        assertTrue(trees.stream().allMatch(tree -> tree.height() >= 2.7f), "Compact crowns retain the required cover height");
         assertEquals(.3f, coverage(trees), .10f);
     }
 
@@ -231,7 +231,7 @@ class BoardTreeCoverageTest {
                             assertEquals(previous, trees.subList(0, previous.size()), "Separate cover rules retain their existing sequence");
                         }
                         assertTrue(coverage(trees) >= coverage(previous), theme + " h" + height + " density " + density + " at " + at);
-                        long canopy = trees.stream().filter(t -> t.height() >= 1 && !BoardFeatures.rigid(t.asset())
+                        long canopy = trees.stream().filter(t -> t.height() >= .9f && !BoardFeatures.rigid(t.asset())
                               && !BoardTreeCoverage.bare(t.asset())).count();
                         assertTrue(canopy <= density * 3, "Ordinary canopy plants stay within 3/6/9, including mixed stands");
                         assertTrue(trees.stream().filter(t -> BoardFeatures.solid(t.asset())).count()

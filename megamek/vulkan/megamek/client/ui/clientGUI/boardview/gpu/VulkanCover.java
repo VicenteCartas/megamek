@@ -6,6 +6,7 @@ import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
 
 import java.io.IOException;
+import java.util.BitSet;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.IntConsumer;
@@ -252,14 +253,15 @@ final class VulkanCover implements AutoCloseable {
         soil[mode].bindGround(cmd, target.width(), target.height(), camera);
     }
 
-    int drawSoil(VkCommandBuffer cmd, VulkanTarget target, VulkanCamera camera, VulkanIndexedBatch batch, int end) {
+    int drawSoil(VkCommandBuffer cmd, VulkanTarget target, VulkanCamera camera, VulkanIndexedBatch batch, int end,
+          BitSet inView) {
         int first = 0, calls = 0;
         for (int i = 0; i <= plainGround.length; i++) {
             int last = i == plainGround.length ? end : plainGround[i];
             if (last > first) {
                 var pass = (i & 1) == 0 ? soil[mode] : plain[mode];
                 pass.bindGround(cmd, target.width(), target.height(), camera.camera);
-                calls += batch.draw(cmd, pass, first, last - first);
+                calls += batch.drawSelected(cmd, pass, first, last - first, inView, true);
             }
             first = last;
         }

@@ -9,7 +9,6 @@ import org.megamek.render.math.Vector3;
 
 /** Place instanced stones and bushes and emit the small grass clumps baked into the terrain. */
 final class GpuScatter {
-    static final String GRANITE = "terrain/surfaces/scatter-stone";
     private static final String DRY_GRASS = "vegetation/dry-grass";
 
     private GpuScatter() { }
@@ -46,20 +45,8 @@ final class GpuScatter {
               radius, height, Math.round(feature.rotation()), slab);
     }
 
-    static final String SANDSTONE = "arid-stone";
-
-    static boolean arid(int family) {
-        return family == BoardScene.Surface.DESERT.ordinal() || family == BoardScene.Surface.SAND.ordinal();
-    }
-
-    /** A loose fragment shows mineral grain, without the ledges and ground cover of a whole cliff. */
-    static String stoneMaterial(BoardScene.Surface family) {
-        if (arid(family.ordinal())) { return "terrain/surfaces/" + SANDSTONE; }
-        return switch (family) {
-            case LUNAR, FUNGUS, MARS, VOLCANO -> "terrain/surfaces/" + family.wallMaterial();
-            default -> GRANITE;
-        };
-    }
+    /** Loose stones broke off the local rock: they show the face of its cliffs. */
+    static String stoneMaterial(BoardScene.Surface family) { return "terrain/surfaces/" + family.wallMaterial(); }
 
     static float diameter(BoardScene.Feature feature) {
         return (float) Math.hypot(8 * feature.scale() * BoardGeometry.hexScale(),

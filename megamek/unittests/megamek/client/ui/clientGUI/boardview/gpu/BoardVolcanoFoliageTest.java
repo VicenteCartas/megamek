@@ -33,7 +33,7 @@ class BoardVolcanoFoliageTest {
                         for (var feature : cover) {
                             assertTrue(height == 1 ? feature.asset().matches("vegetation/foliage-volcano(-[23])?")
                                   : BoardFeatures.VOLCANO_TREES.contains(feature.asset()), feature.asset());
-                            assertTrue(feature.height() >= height && feature.height() <= height * 1.1f);
+                            assertTrue(feature.height() >= height * .9f && feature.height() <= height * 1.1f);
                         }
                         assertEquals(cover, cover(hex, at), "Placement remains deterministic");
                         assertEquals(density, hex.terrainLevel(type.equals("woods") ? Terrains.WOODS : Terrains.JUNGLE));

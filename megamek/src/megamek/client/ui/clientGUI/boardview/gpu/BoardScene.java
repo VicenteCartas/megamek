@@ -26,6 +26,7 @@ import megamek.client.ui.clientGUI.boardview.BoardFieldOfView;
 import megamek.client.ui.clientGUI.boardview.BoardHexText;
 import megamek.client.ui.clientGUI.boardview.BoardMarker;
 import megamek.client.ui.clientGUI.boardview.BoardTactical;
+import megamek.common.board.BoardTint;
 import megamek.common.board.Coords;
 import megamek.common.board.RailRoute;
 import megamek.common.units.Entity;
@@ -37,7 +38,8 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
       List<Waypoint> plannedPath, int selectedId, String phase, List<Command> commands, Light light,
       List<FiringLine> firingLines, List<RangeBorder> rangeBorders, List<BoardMarker> markers, BoardTactical tactical,
       List<RangeLabel> rangeLabels, BoardFieldOfView fieldOfView, BoardElectronicWarfare electronicWarfare,
-      List<Designation> designations, List<StarShell> starShells, BoardGround ground, GpuEditorPreview.Data workGhosts) {
+      List<Designation> designations, List<StarShell> starShells, BoardGround ground, GpuEditorPreview.Data workGhosts,
+      BoardTint tint) {
 
     BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Unit> units,
           List<Waypoint> plannedPath, int selectedId, String phase, List<Command> commands, Light light,
@@ -46,7 +48,7 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
           List<Designation> designations, List<StarShell> starShells) {
         this(boardId, width, height, tiles, units, plannedPath, selectedId, phase, commands, light, firingLines,
               rangeBorders, markers, tactical, rangeLabels, fieldOfView, electronicWarfare, designations, starShells,
-              null, GpuEditorPreview.Data.NONE);
+              null, GpuEditorPreview.Data.NONE, BoardTint.NONE);
     }
 
     BoardScene withGround(BoardGround retained) {
@@ -321,16 +323,16 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
     enum Surface {
         GRASS("rock", "grassland-ground", "temperate-debris", "temperate-cliff", "temperate-bank", "grassland-floor", 0.25f),
         DIRT("dirt", "dirt-ground", "dirt-debris", "temperate-cliff", "temperate-bank", "dirt-floor", 0.15f),
-        SAND("sand", "sand-ground", "arid-debris", "arid-cliff", "arid-cliff", null, 0.05f),
+        SAND("sand", "sand-ground", "sand-ground", "arid-cliff", "arid-cliff", null, 0.05f),
         ROCK("rock", "rock-ground", "temperate-debris", "temperate-cliff", "temperate-cliff", "rock-floor", 0.7f),
         CONCRETE("concrete", "concrete-ground", "temperate-debris", "temperate-cliff", "concrete-bank", null, 1),
         SNOW("snow", "snow-ground", "temperate-debris", "temperate-cliff", "snow-ground", null, -1),
         LUNAR("rock", "lunar-ground", "lunar-debris", "lunar-cliff", "lunar-cliff", "lunar-floor", 0.7f),
         FUNGUS("fungus", "fungus-ground", "fungus-debris", "fungus-cliff", "fungus-bank", "fungus-floor", 0.35f),
-        DESERT("sand", "desert-ground", "arid-debris", "arid-cliff", "desert-cap", "desert-floor", 0.12f),
+        DESERT("sand", "desert-ground", "desert-ground", "arid-cliff", "desert-cap", "desert-floor", 0.12f),
         MARS("mars", "mars-ground", "mars-ground", "mars-cliff", "mars-cap", "mars-floor", 0.12f),
         VOLCANO("volcano", "volcano-ground", "volcano-ground", "volcano-cliff", "volcano-cap", "volcano-floor", 0.7f),
-        TROPICAL("rock", "tropical-ground", "dirt-ground", "temperate-cliff", "temperate-bank", "tropical-floor", 0.35f);
+        TROPICAL("rock", "tropical-ground", "dirt-ground", "temperate-cliff", "tropical-floor", "tropical-floor", 0.35f);
 
         static final List<Surface> FAMILIES = List.of(values());
         static final boolean SUBLEVEL_FLOORS = true;
@@ -1103,6 +1105,11 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
     /** Pressure and gravity apply to the whole board, including concrete and backdrop hexes. */
     Environment environment() { return tiles.getFirst().environment(); }
 
+    /** The part of the board's hexes with this ground. */
+    float share(Surface surface) {
+        return (float) tiles.stream().filter(tile -> tile.surface() == surface).count() / tiles.size();
+    }
+
     /** The view's terrain and the capture it came from. A change of atmosphere never clears the game's planting. */
     record Landscape(BoardScene source, BoardScene shown) {
         static Landscape of(BoardScene source, BoardAtmosphere.Settings sky, Landscape last) {
@@ -1141,13 +1148,19 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
         if (shown == tiles && retained == ground) { return this; }
         return new BoardScene(boardId, width, height, shown, units, plannedPath, selectedId, phase, commands, light,
               firingLines, rangeBorders, markers, tactical, rangeLabels, fieldOfView, electronicWarfare, designations,
-              starShells, retained, workGhosts);
+              starShells, retained, workGhosts, tint);
+    }
+
+    BoardScene withTint(BoardTint shown) {
+        return new BoardScene(boardId, width, height, tiles, units, plannedPath, selectedId, phase, commands, light,
+              firingLines, rangeBorders, markers, tactical, rangeLabels, fieldOfView, electronicWarfare, designations,
+              starShells, ground, workGhosts, shown);
     }
 
     BoardScene withUnits(List<Unit> shown) {
         return new BoardScene(boardId, width, height, tiles, shown, plannedPath, selectedId, phase, commands, light,
               firingLines, rangeBorders, markers, tactical, rangeLabels, fieldOfView, electronicWarfare, designations,
-              starShells, ground, workGhosts);
+              starShells, ground, workGhosts, tint);
     }
 
     private List<FiringLine> declaredLines() {
@@ -1159,7 +1172,7 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
     BoardScene withPlaybackSelection(int id) {
         return new BoardScene(boardId, width, height, tiles, units, List.of(), id, phase,
               List.of(), light, declaredLines(), List.of(), markers, tactical, List.of(), fieldOfView,
-              electronicWarfare, designations, starShells, ground, workGhosts);
+              electronicWarfare, designations, starShells, ground, workGhosts, tint);
     }
 
     /** Board artwork, terrain and authorized contacts advance with the queue; interactive tools stay live. */
@@ -1179,7 +1192,7 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
               tactical.duringPlayback(settled == null ? BoardTactical.EMPTY : settled.tactical, hideMovement),
               hideMovement ? List.of() : world.rangeLabels, hideMovement ? BoardFieldOfView.EMPTY : world.fieldOfView,
               world.electronicWarfare, world.designations, world.starShells, world.ground,
-              settled == null ? GpuEditorPreview.Data.NONE : settled.workGhosts);
+              settled == null ? GpuEditorPreview.Data.NONE : settled.workGhosts, tint);
     }
 
     /** Excludes HUD commands and other live controls, which do not need a playback checkpoint. */

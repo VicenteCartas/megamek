@@ -43,6 +43,8 @@ final class BoardRoadBank {
     private static final float RELEASE = .5f;
     /** Spacing of the world-aligned planes ground near a road is split on, in tile pixels. */
     static final float GRID = 3;
+    /** The longest edge of a face within one cell of the grid. */
+    private static final float CELL = 1.42f * GRID;
     /** Keep a grid diagonal level beyond the sidewalk, then ease back into the natural bank over six grid cells. */
     static final float PAD_RIM = 1.5f * GRID;
     private static final float PAD_BLEND = 6 * GRID;
@@ -263,9 +265,12 @@ final class BoardRoadBank {
             float release = smooth((z - grade.high() - verge(d) * BoardRoadGrade.CLEARANCE * level) / (RELEASE * level));
             if (release < 1) {
                 // Behind a containment wall the slope keeps up to the wall's height over the road; none stands beside
-                // a loose road's track (BoardRoadGrade#track).
-                float retained = d == 0 || grade.track() ? 0
-                      : Math.min(z - beds[i], WALL * level) * relief.walled(nearby[2 * i], nearby[2 * i + 1]);
+                // a loose road's track (BoardRoadGrade#track). The road's clip cuts the faces across its edge after
+                // they moved, so they stand as high just inside it: the slope then meets the wall's back in one line.
+                float wall = grade.track() ? 0 : d > 0 ? relief.walled(nearby[2 * i], nearby[2 * i + 1])
+                      : relief.walled(x, y);
+                if (d == 0 && wall > 0 && distance(grade.outline(), x, y, null) > CELL * scale) { wall = 0; }
+                float retained = Math.min(z - beds[i], WALL * level) * wall;
                 cut = Math.min(cut, lerp(beds[i] + settle(z - beds[i], limits[i] + retained), z, release));
             }
         }

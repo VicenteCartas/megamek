@@ -6,6 +6,7 @@ import static megamek.client.ui.clientGUI.boardview.gpu.VulkanSpirv.shader;
 import java.awt.Rectangle;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
@@ -68,10 +69,12 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private final Vector3 sunInView = new Vector3();
     private boolean antiAliasing;
     private boolean normalMaps = true;
-    private boolean parallax = true;
+    /** Fewer commands than this cost less than another draw call. */
+    private static final int MIN_GROUND_GAP = 32;
     private boolean drawFringe;
     private final VulkanWeather weather;
     private final boolean hasSpaceTiles;
+    private final float snowShare;
     private BoardAtmosphere.Settings atmosphere;
     /** Gradient colours, or null for the procedural space sky. */
     private float[] sky;
@@ -112,6 +115,8 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private VulkanShadow nearShadow;
     private boolean tacticalShadow;
     private final int firstRoad, afterRoad;
+    private final float[] groundSpheres, groundPlanes = new float[InstancePass.PLANE_FLOATS];
+    private final BitSet groundInView = new BitSet();
     private final int[] modelRanges;
     private boolean eid;
     private final GpuLavaMotion melt;
@@ -290,6 +295,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         picking = revision.picking();
         section = picking.objects() == null ? null : new VulkanSection(gpu, this);
         hasSpaceTiles = BoardBackdrop.hasSpaceTiles(picking.scene());
+        snowShare = picking.scene().share(BoardScene.Surface.SNOW);
         switches = picking.settings().switches();
         coverParameters = revision.cover().parameters();
         roofs = revision.roofs();
@@ -297,6 +303,8 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         falls = revision.falls();
         cutaways = revision.cutaways();
         elevators.index(revision);
+        groundSpheres = Arrays.copyOf(revision.batch().bounds(), 4 * afterRoad);
+        elevators.unbound(groundSpheres);
         trees = revision.trees();
         transmitting = revision.transmitting();
         fading = revision.fading();
@@ -342,7 +350,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         worldSun = sun;
         worldLight = VulkanCamera.illumination(lighting, settings);
         // Meter before the manual controls so eye adaptation doesn't undo a change in fill light.
-        worldLight[7] = base.exposure(settings.exposure());
+        worldLight[7] = base.exposure(settings.exposure()) * base.dayGain(snowShare);
         tacticalLight = VulkanCamera.illumination(options.tune(BoardAtmosphere.TACTICAL), BoardAtmosphere.DEFAULTS);
         tacticalLight[7] = BoardAtmosphere.TACTICAL.exposure(0);
         sky = BoardBackdrop.spaceSky(hasSpaceTiles, settings) ? null : palette(settings, options);
@@ -414,10 +422,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     void normalMaps(boolean enabled) { normalMaps = enabled; }
 
     boolean normalMaps() { return normalMaps; }
-
-    void parallax(boolean enabled) { parallax = enabled; }
-
-    boolean parallax() { return parallax; }
 
     /** Isolate the opaque silhouette for captures that compare color to the depth and ID planes. */
     boolean fringes(boolean enabled) {
@@ -808,12 +812,14 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         boolean softShadows = switches.on(BoardSwitch.CONTACT_SHADOWS);
         float grassPixels = cover == null ? 0 : cover.grassPixels();
         var radiance = background.radiance(sourceLight.environmentImage());
+        float contrast = board.tactical() ? 0 : sourceLight.contrast();
         float daylight = tacticalShadow ? BoardAtmosphere.TACTICAL.daylight() : sourceLight.daylight();
         materials.lighting(cmd, light, camera.camera, nearShadow, shadowCrop, clouds, projection,
-              coverParameters, phase, grassPixels, daylight,
-              normalMaps, parallax, specularAA, softShadows);
+              coverParameters, phase, grassPixels, daylight, contrast,
+              normalMaps, switches.on(BoardSwitch.ROCK_RELIEF), specularAA, softShadows);
         materials.environment(radiance, sourceLight.environmentGain());
-        materials.boardView(BoardGeometry.gridShade(), detailTime);
+        float[] tints = GpuColor.gains(scene().tint());
+        materials.boardView(BoardGeometry.gridShade(), detailTime, tints);
         int[] hidden = lights == null ? null : lights.hidden(units.scene().fieldOfView());
         flashes.write(materials, hidden, combat == null ? List.of() : combat.lights());
         if (melt != null && melt.lights.size > 0) {
@@ -841,8 +847,9 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         if (ice != null && !eid) {
             ice.materials.clearOverlay();
             ice.materials.lighting(cmd, light, camera.camera, nearShadow, shadowCrop, clouds, projection,
-                  null, 0, 0, daylight, normalMaps, false, specularAA, softShadows);
+                  null, 0, 0, daylight, contrast, normalMaps, false, specularAA, softShadows);
             ice.materials.environment(radiance, sourceLight.environmentGain());
+            ice.materials.boardView(BoardGeometry.gridShade(), detailTime, tints);
             ice.materials.borrowLights(switches.on(BoardSwitch.DETAILED_SKY) ? materials : null);
             units.searchlights.write(ice.materials);
             weather.storm.illuminate(ice.materials);
@@ -852,8 +859,9 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
                   atmosphere.gravity() * BoardAtmosphere.STANDARD_GRAVITY);
             magma.materials().clearOverlay();
             magma.materials().lighting(cmd, light, camera.camera, nearShadow, shadowCrop, clouds, projection,
-                  null, 0, 0, 1, normalMaps, false, specularAA, softShadows);
+                  null, 0, 0, 1, contrast, normalMaps, false, specularAA, softShadows);
             magma.materials().environment(radiance, sourceLight.environmentGain());
+            magma.materials().boardView(BoardGeometry.gridShade(), detailTime, tints);
             magma.materials().borrowLights(materials);
             units.searchlights.write(magma.materials());
             magma.materials().transport(cmd, flowTime, 0, 0, 0);
@@ -1068,7 +1076,35 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
           VulkanCamera view) {
         if (first == end) { return 0; }
         pass.bind(cmd, target.width(), target.height(), view.camera);
+        if (view == camera && end <= afterRoad) { return batch.drawSelected(cmd, pass, first, end - first, groundInView, true); }
         return batch.draw(cmd, pass, first, end - first);
+    }
+
+    /**
+     * Every ground and road draw holds one fixed placement, about two a hex. The GPU cull empties those out of view, yet
+     * still reads their commands in each pass. Submit the board's visible rows, and bridge small gaps, instead.
+     */
+    private void groundInView() {
+        if (Arrays.equals(groundPlanes, camera.planes)) { return; }
+        System.arraycopy(camera.planes, 0, groundPlanes, 0, groundPlanes.length);
+        groundInView.clear();
+        int last = 0;
+        for (int draw = 0; draw < afterRoad; draw++) {
+            if (!reaches(groundPlanes, groundSpheres, 4 * draw)) { continue; }
+            groundInView.set(draw - last < MIN_GROUND_GAP ? last : draw, draw + 1);
+            last = draw + 1;
+        }
+    }
+
+    private static boolean reaches(float[] planes, float[] spheres, int at) {
+        // Rounding must not drop a draw that the GPU's own test keeps.
+        float reach = -1.001f * spheres[at + 3] - .01f;
+        for (int p = 0; p < planes.length; p += 4) {
+            if (planes[p] * spheres[at] + planes[p + 1] * spheres[at + 1] + planes[p + 2] * spheres[at + 2] + planes[p + 3] < reach) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Link the material-dependent depth passes at install or when the user enables occlusion. */
@@ -1153,6 +1189,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     }
 
     private int shaded(VkCommandBuffer cmd, VulkanTarget target, float liquidSeconds, VulkanTimings timings) {
+        groundInView();
         int calls = ambient(cmd, target);
         target.begin(cmd, calls > 0);
         // Ambient occlusion already populated camera depth. Otherwise reject terrain and interiors hidden
@@ -1165,7 +1202,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         int first = 0;
         if (cover != null && cover.hasSoil()) {
             // Only the terrain prefix needs soil, biome and volcanic detail.
-            calls += cover.drawSoil(cmd, target, camera, batch, firstRoad);
+            calls += cover.drawSoil(cmd, target, camera, batch, firstRoad, groundInView);
             first = firstRoad;
         }
         if (timings != null) { timings.mark(cmd); }

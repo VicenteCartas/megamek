@@ -177,7 +177,7 @@ final class BoardRoadGrade {
         }
         if (BoardRoad.climbingTurn(exits, ramps(scene, tile))) { return 0; }
         // Measured from the centre, as a share of the centre-to-edge run (half the hex's width).
-        return next != null && partners(tile, next, direction) && junction(tile) == junction(next)
+        return next != null && !keepsLevel(next, tile) && partners(tile, next, direction) && junction(tile) == junction(next)
               && tile.liquid().present() == next.liquid().present() ? 1 - 2 * SHARED_RAMP : 0;
     }
 
@@ -316,24 +316,57 @@ final class BoardRoadGrade {
     }
 
     /**
+     * The edges a ramp crosses: this hex's own ({@link #ramps}), and those a structure's ground leaves to the road beyond
+     * ({@link #keepsLevel}). The concrete's fit keeps the corners of both hexes there.
+     */
+    static int openings(BoardScene scene, BoardScene.Tile tile) {
+        int result = ramps(scene, tile), arms = plot(tile) ? arms(scene, tile) : 0;
+        for (int d = 0; d < 6; d++) {
+            if ((arms & 1 << d) != 0 && (ramps(scene, scene.neighbor(tile, d)) & 1 << (d + 3) % 6) != 0) { result |= 1 << d; }
+        }
+        return result;
+    }
+
+    /**
      * The level at which a carriageway meets the edge in this direction. A junction keeps its crossing level, so the
      * road beyond it carries the whole ramp; two roads alike share it, meeting halfway. A road ending at unpaved ground
      * carries the whole ramp to that ground's level, which keeps its own shape. A bridge deck keeps its own approach
      * height. Dry ground keeps its level beside water, which would flood a ramp cut into it: the wet hex carries the ramp.
+     * A structure's ground keeps its level too ({@link #keepsLevel}): a ramp cut into it would leave the structure over a pit.
      */
     static float edgeLevel(BoardScene.Tile tile, BoardScene.Tile next, int direction) {
         if (next == null || tile.ultraSublevel() || next.ultraSublevel()) { return ground(tile); }
         if (BoardSurface.connectingBridge(tile, next, direction) != null) {
             return BoardSurface.roadEdgeElevation(tile, next, direction);
         }
-        if (!graded(tile, next, direction)) { return ground(tile); }
+        if (keepsLevel(tile, next) || !graded(tile, next, direction)) { return ground(tile); }
         if (tile.liquid().present() != next.liquid().present()) { return ground(tile.liquid().present() ? next : tile); }
-        if (!partners(tile, next, direction)) { return ground(next); }
+        if (keepsLevel(next, tile) || !partners(tile, next, direction)) { return ground(next); }
         boolean junction = junction(tile), across = junction(next);
         return junction == across ? (ground(tile) + ground(next)) / 2f : ground(junction ? tile : next);
     }
 
     private static boolean junction(BoardScene.Tile tile) { return Integer.bitCount(tile.wayExits() & 63) >= 3; }
+
+    /**
+     * Whether a hex leaves a ramp to the next hex, as a structure's ground does. Between two structures on concrete the
+     * step stays, closed by its cast wall; natural ground closes no step across a road, so there they share the ramp.
+     * So does a natural road coming down to a structure: that ramp takes no ground from under it, and the slopes beside
+     * the road bank to a shared ramp only.
+     */
+    private static boolean keepsLevel(BoardScene.Tile tile, BoardScene.Tile next) {
+        return plot(tile) && (tile.surface() == BoardScene.Surface.CONCRETE || !plot(next))
+              && (next.surface() == BoardScene.Surface.CONCRETE || ground(next) < ground(tile));
+    }
+
+    /**
+     * Whether a building or fuel tank stands on this hex's ground, or stood there as it was formed. A generated wall
+     * follows the ground it stands on, and an industrial plant stands beside its road.
+     */
+    static boolean plot(BoardScene.Tile tile) {
+        return tile.footing().objects().stream().anyMatch(object -> object.kind() == BoardScene.FeatureKind.FUEL_TANK
+              || object.kind() == BoardScene.FeatureKind.BUILDING && !BoardWall.supports(object.asset()));
+    }
 
     /**
      * Graded to each other across this edge: two carriageways sharing it (see {@link #partners}), or a road exit onto
@@ -586,11 +619,13 @@ final class BoardRoadGrade {
             }
             local.intersect(ext);
             int exits = arms & 63;
-            if (!eased && BoardRoad.climbingTurn(exits, ramps(scene, tile))) {
+            int a = Integer.numberOfTrailingZeros(exits), b = Integer.numberOfTrailingZeros(exits & ~(1 << a));
+            if (BoardRoad.climbingTurn(exits, ramps(scene, tile))
+                  && (!eased || tile.surface() == BoardScene.Surface.CONCRETE && edges[a] == edges[b])) {
                 // A climbing return turn runs through the centre (BoardRoad#of); in a column the wedge between its two
-                // ramps is cut with them, rather than left standing as a pillar between the cuts. Natural ground
-                // between them banks down to both instead (BoardRoadBank).
-                int a = Integer.numberOfTrailingZeros(exits), b = Integer.numberOfTrailingZeros(exits & ~(1 << a));
+                // ramps is cut with them, rather than left standing as a pillar between the cuts. So is the shaft
+                // concrete leaves there, between ramps to one level: others would meet in a step at the hex's corner.
+                // Natural ground between them banks down to both instead (BoardRoadBank).
                 int corner = Math.floorMod(1 - (Math.floorMod(b - a, 6) == 1 ? a : b), 6);
                 float[] pa = RailRoute.border(a), pb = RailRoute.border(b);
                 Path2D.Float wedge = new Path2D.Float();

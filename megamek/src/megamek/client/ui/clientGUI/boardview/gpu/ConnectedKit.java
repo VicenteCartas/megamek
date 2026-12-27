@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SplittableRandom;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -56,7 +57,8 @@ final class ConnectedKit {
         return role.startsWith("base") || role.startsWith("single");
     }
     private static final Pattern TAG = Pattern.compile("-(link|end)-(" + DIRECTION + ")");
-    private static final Pattern JUNCTION = Pattern.compile(".*-(junction-[0-9]+|fill|sill|crown|closed-[1-9][0-9]*-(?:valley|wall)|aol(-[0-5])?)");
+    private static final Pattern JUNCTION = Pattern.compile(".*-(junction-[0-9]+|fill|sill|crown|closed-[1-9][0-9]*-(?:valley|wall)|aol(-[0-5])?|fit-[0-9]+(-alone)?)");
+    private static final Pattern LAYOUT = Pattern.compile(".*-fit-[0-9]+");
     /**
      * In {@link #junctions}' roof row: the corner lies inside the building, where this hex and both hexes round it
      * stand to this roof's height and all connect. A roof corner piece linked both ways then draws as its
@@ -115,6 +117,12 @@ final class ConnectedKit {
           boolean symmetric, List<Map<String, Float>> grounds, KitDoors.Frame doors) {
         Kit withDoors(KitDoors.Frame doors) { return new Kit(lods, pieces, parts, roles, symmetric, grounds, doors); }
 
+        /** What a hex's roof carries: one of the kit's layouts of roof equipment (GeneratedKit.Equipment), either way round. */
+        int fitting(long seed) {
+            int layouts = parts.getFirst().layouts;
+            return layouts == 0 ? NO_FITTING : new SplittableRandom(seed ^ 0x526F6F66L).nextInt(2 * layouts);
+        }
+
         ModelNode node(int lod, String id) {
             var node = parts.get(lod).nodes.get(id);
             if (node == null) { throw new IllegalArgumentException("Missing kit node " + id); }
@@ -131,9 +139,11 @@ final class ConnectedKit {
         private final Map<String, Map<Long, Piece>> notched = new HashMap<>();
         private final Map<String, Map<Long, Integer>> notchable = new HashMap<>();
         private final List<Piece> representatives;
+        private final int layouts;
 
         private Parts(List<Piece> pieces, Map<String, ModelNode> nodes) {
             this.nodes = nodes;
+            layouts = (int) nodes.keySet().stream().filter(id -> LAYOUT.matcher(id).matches()).count();
             for (var piece : pieces) {
                 var variants = piece.closed() != 0 ? closed : piece.notch() != 0 ? notched : piece.bend() ? bends : byRole;
                 variants.computeIfAbsent(piece.role(), ignored -> new HashMap<>())
@@ -670,7 +680,7 @@ final class ConnectedKit {
     }
 
     static List<Placement> placements(Kit kit, int lod, int height, int[] reach, int steps, long seed, boolean stepped) {
-        return placements(kit, lod, GpuBuilding.select(kit.roles(), height, seed), reach, steps, stepped);
+        return placements(kit, lod, GpuBuilding.select(kit.roles(), height, seed), reach, steps, stepped, null, kit.fitting(seed));
     }
 
     /** {@code selected}: the base, the floors and the roof chosen for the levels ({@link GpuBuilding#select}). */
@@ -682,15 +692,23 @@ final class ConnectedKit {
         return placements(kit, lod, selected, reach, steps, stepped, null);
     }
 
+    static List<Placement> placements(Kit kit, int lod, List<String> selected, int[] reach, int steps, boolean stepped,
+          int[] junctions) {
+        return placements(kit, lod, selected, reach, steps, stepped, junctions, NO_FITTING);
+    }
+
+    /** A roof without its equipment ({@link Kit#fitting}). */
+    static final int NO_FITTING = -1;
+
     /**
      * Whether pieces stand by the ground's connections, the kit's caps closing the links exposed above; else (no caps, or
      * a stepped building) by each level's.
      */
     static boolean capped(Kit kit, boolean stepped) { return !stepped && kit.pieces().stream().anyMatch(Piece::cap); }
 
-    /** {@code junctions}: {@link #junctions} for the hex, or null for none. */
+    /** {@code junctions}: {@link #junctions} for the hex, or null for none; {@code fitting}: {@link Kit#fitting}. */
     static List<Placement> placements(Kit kit, int lod, List<String> selected, int[] reach, int steps, boolean stepped,
-          int[] junctions) {
+          int[] junctions, int fitting) {
         var source = kit.lods().get(lod);
         var ground = kit.grounds().get(lod);
         int height = selected.size() - 1;
@@ -802,7 +820,19 @@ final class ConnectedKit {
                 result.add(new Placement(node, roof, height, matrix, node + "@0/" + roof + "-at-" + height + "/"));
             }
         }
+        if (fitting != NO_FITTING) {
+            String node = source.id + "-fit-" + fitting / 2 + (wholeTop && top == 0 ? "-alone" : "");
+            // A Square building always stands along the column. Either way round, its layout fits.
+            int turn = (kit.doors() != null && kit.doors().square() ? 0 : way(top)) + 3 * (fitting % 2);
+            if (kit.node(lod, node).parts.length > 0) { result.add(placed(node, roof, height, ground.get(roof), turn, steps)); }
+        }
         return List.copyOf(result);
+    }
+
+    /** The way a hex's building runs, a direction: through the hex where it can, else to its first neighbour. */
+    static int way(int links) {
+        int through = links & links >> 3;
+        return links == 0 ? 0 : Integer.numberOfTrailingZeros(through != 0 ? through : links);
     }
 
     /**

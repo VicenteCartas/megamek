@@ -236,7 +236,7 @@ class BoardScatterTest {
         for (var vertex : vertices) {
             assertTrue(vertex.uv.x >= 0 && vertex.uv.x <= 1 && vertex.uv.y >= 0 && vertex.uv.y <= 1);
         }
-        assertEquals("terrain/surfaces/scatter-stone", GpuScatter.stoneMaterial(tile.surface()));
+        assertEquals("terrain/surfaces/temperate-cliff", GpuScatter.stoneMaterial(tile.surface()));
     }
 
     @Test
@@ -248,12 +248,8 @@ class BoardScatterTest {
             var tile = BoardScenes.newTile(new Coords(0, 0), 0, -1, false, 0, family, List.of(), List.of());
             var scene = new BoardScene(0, 1, 1, List.of(tile), List.of(), List.of(), -1, "", List.of());
             var surface = new BoardSurface(scene, tile);
-            String material = switch (family) {
-                case SAND, DESERT -> "arid-stone";
-                case LUNAR, FUNGUS, MARS, VOLCANO -> family.wallMaterial();
-                default -> "scatter-stone";
-            };
-            assertEquals("terrain/surfaces/" + material, GpuScatter.stoneMaterial(family));
+            // A loose stone broke off the cliffs beside it. Another rock would look brought here.
+            assertEquals("terrain/surfaces/" + family.wallMaterial(), GpuScatter.stoneMaterial(family));
             for (int rotation : new int[] { 0, 137, 359 }) {
                 for (String asset : List.of("scatter-rock", "scatter-slab")) {
                     var feature = new BoardScene.Feature(asset, 0, 0, rotation, 1, .15f, 0, BoardScene.FeatureKind.SCATTER);

@@ -75,7 +75,7 @@ class TerrainEditsTest {
         var before = board(24);
         var at = new Coords(7, 7);
         var after = replace(before, raised(at));
-        outline(BoardRelief.StepOutline.CORNERS).run(() -> {
+        outline(BoardRelief.StepOutline.HEX).run(() -> {
             var tiles = new HashSet<Coords>();
             var ground = new HashSet<Coords>();
             TerrainEdits.dependents(before, after, at, true, tiles, ground);

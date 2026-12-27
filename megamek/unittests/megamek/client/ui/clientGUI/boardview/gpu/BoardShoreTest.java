@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import megamek.common.Hex;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import org.junit.jupiter.api.Test;
+import org.megamek.render.FloatArray;
 import org.megamek.render.math.Ray;
 import org.megamek.render.math.Vector3;
 
@@ -48,12 +50,38 @@ class BoardShoreTest {
     }
 
     @Test
+    void theSeaIsWhereOpenWaterHoldsStillAndOnlyItsFloorIsSand() {
+        var center = BoardScenes.CENTER;
+        var mouth = center.translated(0, 3);
+        var scene = BoardScenes.scene(c -> BoardScenes.tile(c, BoardScene.Surface.GRASS, 0,
+              c.distance(center) <= 2 || c.equals(mouth) ? 1 : -1, 0));
+        var sea = TerrainShore.sea(scene, Map.of(mouth, new BoardFlow.Current(.1f, 0)));
+        assertTrue(TerrainShore.openWaters(scene).get(scene.index(mouth)));
+        assertFalse(sea.get(scene.index(mouth)), "A river's mouth is still the river");
+        assertEquals(19, sea.cardinality());
+
+        assertEquals(0, floor(scene, mouth, sea).length);
+        assertEquals(4, floor(scene, center, sea).length, "Offshore the floor needs no edge");
+        // Beside the mouth the sand has one edge to thin out at. A bank is a beach's business.
+        float[] beside = floor(scene, center.translated(0, 2), sea);
+        assertEquals(8, beside.length);
+        assertEquals(2, beside[3]);
+        assertEquals(4, beside[7], 1);
+    }
+
+    private static float[] floor(BoardScene scene, Coords at, BitSet sea) {
+        var edges = new FloatArray();
+        TerrainShore.appendFloor(scene, scene.tile(at), sea, edges);
+        return edges.toArray();
+    }
+
+    @Test
     void waterAboveLandKeepsItsOutlineOnTheEdge() {
         // A pond raised above the land round it, frozen or not: the land takes the whole step on its own side, so the
         // pond's bank stands at its own height right up to the hex edge (rim rocks may stand on it) and its ice rests
         // on it.
         Coords center = new Coords(3, 3);
-        for (Runnable tuning : tunings(true, () -> {
+        BoardScenes.withTransitions(true, () -> {
             for (int[] pond : new int[][] { { 1, 0 }, { 1, 1 }, { 2, 1 }, { 3, 1 }, { 3, 3 } }) {
                 for (boolean frozen : List.of(false, true)) {
                     BoardScene scene = BoardScenes.sandScene(7, 0, Map.of(center, pond[0]), Map.of(center, pond[1]), frozen);
@@ -73,9 +101,7 @@ class BoardShoreTest {
                     }
                 }
             }
-        })) {
-            tuning.run();
-        }
+        });
     }
 
     @Test
@@ -83,7 +109,7 @@ class BoardShoreTest {
         // Ponds and rivers a level deep whose banks mix slopes up from the water (land a level up), beaches (land at
         // the water's level) and walls (land two levels up): the bank strips never turn face down.
         Coords center = new Coords(3, 3);
-        for (Runnable tuning : tunings(true, () -> {
+        BoardScenes.withTransitions(true, () -> {
             List<int[]> ponds = new ArrayList<>(List.of(new int[] { 1, 2, 1, 1, 1, 1 }, new int[] { 1, 1, 0, 0, 0, 0 },
                   new int[] { 1, 3, 1, 2, 1, 4 }));
             for (int edge = 0; edge < 6; edge++) {
@@ -118,9 +144,7 @@ class BoardShoreTest {
                     }
                 }
             }
-        })) {
-            tuning.run();
-        }
+        });
     }
 
     @Test
@@ -128,7 +152,7 @@ class BoardShoreTest {
         // Water no deeper than its surface between slopes, and water raised above the land: the steps through a
         // mouth's corners move its ends, and both hexes of the mouth still meet without a step and never fold.
         Coords center = new Coords(3, 3);
-        for (Runnable tuning : tunings(true, () -> {
+        BoardScenes.withTransitions(true, () -> {
             for (int[] water : new int[][] { { 0, 0, 1 }, { 0, 0, 2 }, { 1, 1, 0 }, { 1, 2, 0 } }) {
                 for (int from = 0; from < 6; from++) {
                     for (int separation : new int[] { 2, 3 }) {
@@ -165,9 +189,7 @@ class BoardShoreTest {
                     }
                 }
             }
-        })) {
-            tuning.run();
-        }
+        });
     }
 
     @Test
@@ -379,14 +401,6 @@ class BoardShoreTest {
     /** A vertex rounded to a thousandth of a unit, to match shared vertices. */
     private static List<Long> key(Vector3 p) {
         return List.of(Math.round(p.x * 1000.0), Math.round(p.y * 1000.0), Math.round(p.z * 1000.0));
-    }
-
-    /** The check with hex transitions on, and again with the tiles padded eight (and three) metres apart. */
-    private static List<Runnable> tunings(boolean narrow, Runnable check) {
-        List<Runnable> result = new ArrayList<>(List.of(() -> BoardScenes.withTransitions(true, check),
-              () -> BoardScenes.withPadding(8, check)));
-        if (narrow) { result.add(() -> BoardScenes.withPadding(3, check)); }
-        return result;
     }
 
     /** No bank (TOP or SHORE face) of the given water hexes faces down. */

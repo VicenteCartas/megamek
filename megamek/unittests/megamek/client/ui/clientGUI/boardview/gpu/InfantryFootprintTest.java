@@ -240,18 +240,18 @@ class InfantryFootprintTest {
             shown.set(rough);
             var avoiding = stand(animator, model, placed, unit, shown.get());
             assertEquals(avoiding, stand(animator, model, placed, unit, shown.get()), "Another frame keeps the spots");
-            var rocks = surfaces.get(rough, rough.tile(at)).rough;
-            int onRocks = 0;
+            var rocks = surfaces.get(rough, rough.tile(at)).roughFaces();
+            int stepped = 0;
             for (var rig : model.rigs()) {
                 Vector3 from = level.get(rig.container()), to = avoiding.get(rig.container());
                 if (!rig.trooper()) {
                     assertEquals(from, to, "Rough never moves a transport");
                     continue;
                 }
-                if (onRock(rocks, from)) { onRocks++; }
+                if (from.dst(to) > BoardGeometry.HEX_SCALE) { stepped++; }
                 assertFalse(onRock(rocks, to), rig.container() + " stands clear of the rocks");
             }
-            assertTrue(onRocks > 0, "The plain layout puts a trooper on a rock");
+            assertTrue(stepped > 0, "The plain layout puts a trooper against a rock, which it steps off");
             shown.set(plain);
             assertEquals(level, stand(animator, model, placed, unit, shown.get()),
                   "Without the Rough, the plain layout");

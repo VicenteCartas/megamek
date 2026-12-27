@@ -739,6 +739,8 @@ class BoardRoadSlopeTest {
         }
         List<Segment> open = edges.values().stream().filter(list -> list.size() == 1).map(List::getFirst).toList();
         var center = BoardGeometry.center(at, 0);
+        // Ground meets a graded road's curved edge in chords. Their error, up to 7 mm, is no opening.
+        float tolerance = BoardRelief.metres(.007f);
         List<String> gaps = new ArrayList<>();
         for (var edge : open) {
             for (float t : new float[] { .25f, .5f, .75f }) {
@@ -749,13 +751,13 @@ class BoardRoadSlopeTest {
                     if (other == edge) { continue; }
                     var delta = new Vector3(other.b()).sub(other.a());
                     float u = Math.clamp(new Vector3(p).sub(other.a()).dot(delta) / delta.len2(), 0, 1);
-                    if (p.dst2(new Vector3(other.a()).mulAdd(delta, u)) < .0001f) { covered = true; break; }
+                    if (p.dst(new Vector3(other.a()).mulAdd(delta, u)) < tolerance) { covered = true; break; }
                 }
                 // An edge lying on another face is closed by it (a T junction with its interior); one under a road's
                 // surface is covered by the road, whose edge is closed down to the ground.
                 for (var face : all) {
                     if (covered) { break; }
-                    covered = face != edge.face() && onFace(p, face) < .01f;
+                    covered = face != edge.face() && onFace(p, face) < tolerance;
                 }
                 covered |= p.z <= over(road, p) + .01f * level;
                 if (!covered && gaps.size() < 12) { gaps.add(p + " on " + edge); }

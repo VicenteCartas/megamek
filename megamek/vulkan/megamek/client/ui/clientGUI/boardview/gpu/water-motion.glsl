@@ -171,7 +171,8 @@ float waveLift(vec4 p, vec4 patchData, vec4 contact, vec2 landing, vec3 normal) 
             float wave = cos(plungePhase(arrival, landing.x));
             float core = 1.0 - smoothstep(.0, .85, contact.x);
             float apron = 1.0 - smoothstep(.38, 3.0, contact.x);
-            height += volume * apron * (.23 * wave - .15 * core);
+            // The longer the water fell, the higher the pool heaves. A jump at the foot of a rapid counts as a second.
+            height += volume * apron * (.23 * wave - .15 * core) * clamp(landing.y, 1.0, 2.0);
             if (bounce > .01) {
                 // A hard bank sends the roller back after a round trip across the gap.
                 float speed = sqrt(9.81 * clamp(depth, .3, 8.0));

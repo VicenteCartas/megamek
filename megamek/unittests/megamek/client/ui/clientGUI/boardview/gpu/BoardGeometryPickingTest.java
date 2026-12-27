@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -103,8 +102,7 @@ class BoardGeometryPickingTest {
         try {
             BoardRelief.tune(BoardRelief.DEFAULTS);
             for (BoardGeometry.Tuning tuning : List.of(BoardGeometry.DEFAULTS,
-                  new BoardGeometry.Tuning(1, 1, 1, 18, .8f, 1, false, 2),
-                  new BoardGeometry.Tuning(1, 1, 1, 18, .8f, 1, false, 0))) {
+                  new BoardGeometry.Tuning(1, 1, 1, 18, .8f, 1, false))) {
                 BoardGeometry.tune(tuning);
                 compareFinishedTerrain();
             }
@@ -129,10 +127,10 @@ class BoardGeometryPickingTest {
             builder.walls(scene, floor, builders);
             BoardTacticalGeometry.Surface surface = BoardTacticalGeometry.Surface.of(builder, scene, floor);
             finished.put(tile.coords(), surface);
-            assertBorrowed(builder.faces, surface.faces());
-            assertBorrowed(builder.waterFaces, surface.water());
-            assertBorrowed(builder.walls(scene, floor), surface.walls());
-            assertBorrowed(builder.waterfalls, surface.waterfalls());
+            assertEquals(builder.solid(), surface.faces(), "The rocks standing apart are picked with the ground");
+            assertEquals(builder.waterFaces, surface.water());
+            assertEquals(builder.walls(scene, floor), surface.walls());
+            assertEquals(builder.waterfalls, surface.waterfalls());
             for (BoardSurface.Face face : surface.faces()) { kinds.putIfAbsent(face.finish(), face); }
             for (BoardSurface.Face face : surface.walls()) { kinds.putIfAbsent(face.finish(), face); }
             water += surface.water().size();
@@ -164,7 +162,7 @@ class BoardGeometryPickingTest {
         assertTrue(kinds.containsKey(BoardSurface.Finish.ICE), "The fixture includes frozen water");
         assertTrue(kinds.containsKey(BoardSurface.Finish.WALL), "The fixture includes exposed cliffs");
         assertTrue(water > 0 && falls > 0, "The fixture includes liquid surfaces and waterfalls");
-        if (BoardGeometry.tuning().stepsBetweenTops()) { assertTrue(slopes > 0, "The fixture includes talus/slopes"); }
+        if (BoardGeometry.tuning().transitions()) { assertTrue(slopes > 0, "The fixture includes talus/slopes"); }
         for (BoardSurface.Face face : kinds.values()) { probe(rays, face); }
         builders.clear();
 
@@ -180,11 +178,6 @@ class BoardGeometryPickingTest {
         Ray outside = new Ray(new Vector3(-1000, 1000, 400), new Vector3(0, 0, -1));
         assertEquals(BoardGeometry.hit(scene, outside, scene.tiles(), floor, cache),
               BoardGeometry.hit(scene, outside, scene.tiles(), floor, finished::get));
-    }
-
-    private static <T> void assertBorrowed(List<T> source, List<T> retained) {
-        assertEquals(source.size(), retained.size());
-        for (int i = 0; i < source.size(); i++) { assertSame(source.get(i), retained.get(i)); }
     }
 
     /** The editor's object picks look through water to its bed; lava stays opaque. */

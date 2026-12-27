@@ -34,6 +34,110 @@ final class WaterDetail {
         return detailPixels;
     }
 
+    /** The second detail layer, what free fall makes of water ({@link #curtainBytes}). */
+    private static CompletableFuture<byte[]> curtainPixels;
+
+    static synchronized CompletableFuture<byte[]> prepareCurtain() {
+        if (curtainPixels == null) { curtainPixels = GpuAssets.pooled(WaterDetail::curtainBytes); }
+        return curtainPixels;
+    }
+
+    /**
+     * Falling water, tiling across the lip and in fall time: V grows down the fall. Red holds dense clumps, each a
+     * bundle of filaments that gather in its head and part above it, where the air strips drops off; green the
+     * same as a fine, even fleece; blue broad, soft veils; alpha scattered drops.
+     */
+    private static byte[] curtainBytes() {
+        Random random = new Random(0x66616c6cL);
+        float[] clumps = strands(random, 170, 9, 22, 125, .11f, 28);
+        float[] fleece = strands(random, 900, 3, 7, 60, .10f, 28);
+        float[] drops = strands(random, 1700, 1, 1, 9, .3f, 12);
+        float[] veils = veils(random);
+        byte[] rgba = new byte[DETAIL_SIZE * DETAIL_SIZE * 4];
+        for (int i = 0; i < clumps.length; i++) {
+            rgba[i * 4] = unorm8(clumps[i]);
+            rgba[i * 4 + 1] = unorm8(fleece[i]);
+            rgba[i * 4 + 2] = unorm8(veils[i]);
+            rgba[i * 4 + 3] = unorm8(drops[i]);
+        }
+        return rgba;
+    }
+
+    /**
+     * Clumps of falling drops as optical density. Each clump sheds its filaments upwards; every drop of a filament
+     * is a short dash of its own fall. Sizes in texels: the widest half-width and the longest tail. The exposure draws
+     * every drop out along its fall, as an eye or a camera sees it. A frozen instant looks like chips of paint.
+     */
+    private static float[] strands(Random random, int clumps, int filaments, float wide, float tail, float dense,
+          int exposure) {
+        int size = DETAIL_SIZE;
+        float[] depth = new float[size * size];
+        for (int k = 0; k < clumps; k++) {
+            // Many small ones to each large one.
+            float share = .25f + .75f * random.nextFloat() * random.nextFloat();
+            float half = wide * share, drawn = tail * (.35f + .65f * random.nextFloat()) * (.5f + .5f * share);
+            float x = random.nextFloat() * size, y = random.nextFloat() * size;
+            for (int j = 0; j < filaments; j++) {
+                float aside = (float) random.nextGaussian() * .5f, reach = drawn * (.3f + .7f * random.nextFloat());
+                float bend = (random.nextFloat() - .5f) * half * .5f, phase = random.nextFloat() * 6;
+                int drops = Math.max(1, Math.round(reach * .9f));
+                for (int i = 0; i < drops; i++) {
+                    float up = (float) Math.pow(random.nextFloat(), 1.7);
+                    float middle = x + half * aside * (.35f + (float) Math.sqrt(up)) + bend * (float) Math.sin(phase + 3 * up)
+                          + (float) random.nextGaussian() * .5f * (1 + 2 * up);
+                    int column = (int) Math.floor(middle);
+                    float t = middle - column;
+                    int top = Math.round(y - up * reach + (float) random.nextGaussian() * 2);
+                    int length = 2 + random.nextInt(6);
+                    float strength = dense * (.4f + 1.2f * random.nextFloat()) * (1 - .55f * up);
+                    for (int row = 0; row < length; row++) {
+                        int at = Math.floorMod(top - row, size) * size;
+                        depth[at + Math.floorMod(column, size)] += strength * (1 - t);
+                        depth[at + Math.floorMod(column + 1, size)] += strength * t;
+                    }
+                }
+            }
+        }
+        expose(depth, exposure);
+        for (int i = 0; i < depth.length; i++) { depth[i] = 1 - (float) Math.exp(-depth[i]); }
+        return depth;
+    }
+
+    /** Average every column over the exposure, twice, so that no drop starts or ends abruptly. */
+    private static void expose(float[] depth, int exposure) {
+        int size = DETAIL_SIZE;
+        float[] column = new float[size];
+        for (int pass = 0; pass < 2; pass++) {
+            for (int x = 0; x < size; x++) {
+                float sum = 0;
+                for (int y = 0; y < size; y++) { column[y] = depth[y * size + x]; }
+                for (int y = 0; y < exposure; y++) { sum += column[y]; }
+                for (int y = 0; y < size; y++) {
+                    depth[y * size + x] = sum / exposure;
+                    sum += column[(y + exposure) % size] - column[y];
+                }
+            }
+        }
+    }
+
+    /** Broad swells of a sheet: a few long waves on integer wave vectors, spread over the whole byte range. */
+    private static float[] veils(Random random) {
+        int size = DETAIL_SIZE;
+        float[] result = new float[size * size];
+        for (int wave = 0; wave < 26; wave++) {
+            int kx = 1 + random.nextInt(7), ky = random.nextInt(9) - 4;
+            double phase = random.nextDouble() * Math.PI * 2, amplitude = Math.pow(Math.hypot(kx, .7 * ky), -.8);
+            for (int i = 0; i < result.length; i++) {
+                result[i] += (float) (amplitude
+                      * Math.cos(Math.PI * 2 * (kx * (i % size) + ky * (i / size)) / size + phase));
+            }
+        }
+        float low = Float.POSITIVE_INFINITY, high = Float.NEGATIVE_INFINITY;
+        for (float value : result) { low = Math.min(low, value); high = Math.max(high, value); }
+        for (int i = 0; i < result.length; i++) { result[i] = (result[i] - low) / (high - low); }
+        return result;
+    }
+
     private static byte[] detailBytes() {
         int size = DETAIL_SIZE;
         float[] slopeX = new float[size * size], slopeY = new float[size * size];

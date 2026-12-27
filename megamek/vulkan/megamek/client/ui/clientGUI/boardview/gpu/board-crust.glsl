@@ -32,7 +32,8 @@ void prepareCrust(vec3 n, vec3 V) {
     // cancel a positive crust slot and skip the normal needed by the adjacent specular derivative.
     crustCoverage = mixed ? max(tint, vec4(0.0)) : vec4(1.0, 0.0, 0.0, 0.0);
     float shore = -.4;
-    if (u_magmaFieldMap.x > 0.0 && any(greaterThan(bankSlots, vec4(0.0)))) {
+    // The field lies in the plan: down the cut edge of the board, every ripple of the shore would run on as a bar.
+    if (u_magmaFieldMap.x > 0.0 && n.z > .1 && any(greaterThan(bankSlots, vec4(0.0)))) {
         shore = magmaShore(magmaField(world.xy));
         // Cold rock runs farther across some patches of ground. Break up both
         // the vertex-painted band and the inner rim, preserving all other ratios.

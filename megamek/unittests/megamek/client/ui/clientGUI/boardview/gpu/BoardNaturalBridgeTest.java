@@ -685,7 +685,8 @@ class BoardNaturalBridgeTest {
                               || BoardGeometry.share(tile.coords(), 4, p.x, p.y) < 1) { continue; }
                         float bank = BoardSurface.sampleHeight(ground, p.x, p.y, Float.NaN);
                         if (!Float.isFinite(bank)) { continue; }
-                        assertTrue(p.z <= bank + BoardRelief.metres(.01f), lod + " exposed side " + p + " above " + bank);
+                        // A few centimetres stay under the rock's rounded rim.
+                        assertTrue(p.z <= bank + BoardRelief.metres(.05f), lod + " exposed side " + p + " above " + bank);
                         samples++;
                     }
                 }
@@ -1349,8 +1350,10 @@ class BoardNaturalBridgeTest {
         for (int d = 0; d < 6; d++) {
             var next = scene.tile(tile.coords().translated(d));
             if (!BoardBridge.abutment(tile, next, d)) { continue; }
-            var top = surfaces.get(next.coords()).foundation().stream()
-                  .filter(face -> face.finish() == BoardSurface.Finish.TOP).toList();
+            var bank = surfaces.get(next.coords());
+            // A cliff leans back: below its rim the bank's surface is the rising face of its wall.
+            var top = new ArrayList<>(bank.walls(scene, BoardGeometry.floor(scene), surfaces));
+            bank.foundation().stream().filter(face -> face.finish() == BoardSurface.Finish.TOP).forEach(top::add);
             // A cut follows the top's outline, to a centimetre of rounding.
             float reach = BoardRelief.metres(.01f);
             for (int k = 0; k <= 8; k++) {

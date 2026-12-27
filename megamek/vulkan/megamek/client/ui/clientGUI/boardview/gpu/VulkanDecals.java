@@ -143,7 +143,7 @@ final class VulkanDecals {
         for (var part : parts) {
             if (!receiver.equals(part.receiver())) { continue; }
             var mesh = part.shell();
-            for (int i = 0; i < mesh.indices().length; i += 3) {
+            for (int i = 0; i < mesh.size(); i += 3) {
                 mesh.vertex(i, a).mul(part.transform());
                 mesh.vertex(i + 1, b).mul(part.transform());
                 mesh.vertex(i + 2, c).mul(part.transform());

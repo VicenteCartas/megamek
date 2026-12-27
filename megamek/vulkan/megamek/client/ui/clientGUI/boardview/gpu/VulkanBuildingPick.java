@@ -97,7 +97,7 @@ record VulkanBuildingPick(Coords owner, Matrix4 transform, String receiver, Boun
     VulkanBuildingPick deck() {
         if (roof != null || shell.deck == null) { return null; }
         return new VulkanBuildingPick(owner, transform, receiver, bounds,
-              new Faces(shell.xyz, shell.stride, shell.deck, null),
+              new Faces(shell.xyz, shell.deck, null),
               null, null, terrainOwned, detail);
     }
 
@@ -122,33 +122,11 @@ record VulkanBuildingPick(Coords owner, Matrix4 transform, String receiver, Boun
         return t;
     }
 
-    /** Share welded geometry with the model cache. Standalone picks keep only positions and indices. */
-    static final class Faces {
-        private float[] xyz;
-        private int stride;
-        private final int[] indices;
-        private final int[] deck;
-
-        Faces(float[] xyz, int[] indices) { this(xyz, 3, indices, null); }
-
-        private Faces(float[] xyz, int stride, int[] indices, int[] deck) {
-            this.xyz = xyz;
-            this.stride = stride;
-            this.indices = indices;
-            this.deck = deck;
-        }
-
-        float[] xyz() { return xyz; }
-        int stride() { return stride; }
-        int[] indices() { return indices; }
+    /** Positions and corners alone. A model kept for the editor shares both with its picks. */
+    record Faces(float[] xyz, VulkanPackedMesh.Order corners, VulkanPackedMesh.Order deck) {
+        Faces(float[] xyz, int[] indices) { this(xyz, VulkanPackedMesh.Order.of(indices, indices.length), null); }
 
         static Faces of(VulkanModel model) {
-            var faces = borrow(model);
-            faces.compact();
-            return faces;
-        }
-
-        static Faces borrow(VulkanModel model) {
             // A material range owns the vertices it introduced. Keep just the roof deck's indices,
             // sharing the same positions and part transform as the shell used for picking.
             BitSet marked = null;
@@ -157,27 +135,19 @@ record VulkanBuildingPick(Coords owner, Matrix4 transform, String receiver, Boun
                 if (marked == null) { marked = new BitSet(); }
                 marked.set(range.first(), range.end());
             }
-            int[] order = model.indices();
-            if (marked == null) { return new Faces(model.vertices(), RigidGlb.STRIDE, order, null); }
+            var corners = model.mesh().order();
+            if (marked == null) { return new Faces(model.mesh().positions(), corners, null); }
             var deck = new IntArray();
-            for (int i = 0; i < order.length; i += 3) {
-                if (marked.get(order[i])) { deck.addAll(order, i, 3); }
+            for (int i = 0; i < corners.size(); i += 3) {
+                if (marked.get(corners.get(i))) { deck.add(corners.get(i), corners.get(i + 1), corners.get(i + 2)); }
             }
-            return new Faces(model.vertices(), RigidGlb.STRIDE, order, deck.shrink());
+            return new Faces(model.mesh().positions(), corners, VulkanPackedMesh.Order.of(deck.items, deck.size));
         }
 
-        /** Called only during scene construction, before any reader can use the new board. */
-        void compact() {
-            var positions = new float[xyz.length / stride * 3];
-            for (int at = 0, src = 0; at < positions.length; at += 3, src += stride) {
-                System.arraycopy(xyz, src, positions, at, 3);
-            }
-            xyz = positions;
-            stride = 3;
-        }
+        int size() { return corners.size(); }
 
-        Vector3 vertex(int index, Vector3 target) {
-            int at = stride * indices[index];
+        Vector3 vertex(int corner, Vector3 target) {
+            int at = 3 * corners.get(corner);
             return target.set(xyz[at], xyz[at + 1], xyz[at + 2]);
         }
 
@@ -186,7 +156,7 @@ record VulkanBuildingPick(Coords owner, Matrix4 transform, String receiver, Boun
             var b = new Vector3();
             var c = new Vector3();
             float nearest = Float.POSITIVE_INFINITY;
-            for (int i = 0; i < indices.length; i += 3) {
+            for (int i = 0; i < size(); i += 3) {
                 float t = Intersector.triangleDistance(ray, vertex(i, a), vertex(i + 1, b), vertex(i + 2, c));
                 if (t < nearest) { nearest = t; }
             }

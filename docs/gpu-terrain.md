@@ -136,7 +136,8 @@ outline is read even without earthwork groups; it never digs ground. Only recedi
 15 cm of clearance inside the rim and embedding a fitted pile's base 10 cm into the ground. Horizontal scale changes
 uniformly while vertical scale stays authored. Level ground, ice and bridge decks keep the original placement. The
 same fitted feature drives the visible mesh, shadows and vegetation clearance; game terrain and movement rules do
-not change. Narrow tops can make the pile's horizontal proportions more compact.
+not change. Narrow tops can make the pile's horizontal proportions more compact. A pile turns in steps of 22.5° by its
+hex (`BoardFeatures.wreckTurn`), so neighbouring wrecks of one model lie differently; a cleared path keeps its bearing.
 `BoardRubbleFitTest` checks all ten assets and their model detail levels against the actual top triangles, flat-ground
 placement, all six single-edge cliffs and ice/deck support.
 

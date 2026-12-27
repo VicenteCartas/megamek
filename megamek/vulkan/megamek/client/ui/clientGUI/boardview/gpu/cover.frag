@@ -46,7 +46,10 @@ void main() {
     if (coverage < v_coverFade.x || coverage >= v_coverFade.y || plant.a < .32) { discard; }
     // The bent clump supplies the material frame, even on the camera-facing distant card.
     if (facing < 0.0) { N = -N; }
-    float rough = u_groundMap.z;
+    // Each card stands for many leaves turned every way. Seen edge-on, its one flat plane would mirror the sun and
+    // flash white.
+    N = normalize(N + V * max(0.0, .4 - abs(facing)));
+    float rough = max(u_groundMap.z, .8);
     vec3 pigment = plant.rgb;
 #else
     vec3 dx = dFdx(world), dy = dFdy(world);
@@ -75,14 +78,23 @@ void main() {
 #ifndef REED_PASS
     if (v_coverRoot.z > 0.0) { level = v_coverRoot.z; }
 #endif
+#ifndef REED_PASS
+    // Turf is the ground's own colour. Crops keep theirs, as trees do.
+    if (grounded) { leafColor = tintedGround(leafColor, 1.0); }
+#endif
     leafColor = levelGrade(leafColor, level, MEADOW_STOPS, 1.0);
-    float film = .6 * u_wetness;
+    // A wet blade gleams along its midrib only: a full film would strew the meadow with sparks.
+    float film = .3 * u_wetness;
     rough = boardRoughness(mix(clamp(rough, MIN_ROUGHNESS, 1.0), .06, film), variance);
     vec3 linear = boardBlade(leafColor, N, N, V, rough, film, v_coverData.y);
 #ifdef REED_PASS
     linear += u_coverRun.rgb;
 #else
-    linear *= terrainGrid(v_coverRoot.xy * (u_boardScale.z / u_boardScale.x));
+    // A crop hides the ground's line. Draw it on the plants at their own height, wide enough to hold over their gaps.
+    // Its own light and dark hide a faint line, so it takes the shade of three. It lies on the ears and top leaves: the
+    // stalks at a field's open side would stand there black.
+    linear *= grounded ? terrainGrid(v_coverRoot.xy * (u_boardScale.z / u_boardScale.x))
+          : mix(1.0, pow(terrainGrid(world.xy / u_boardScale.x, .022), 3.5), smoothstep(.2, .6, v_coverData.y));
 #endif
     outColor = vec4(toDisplay(exposed(linear)), 1.0);
     outID = objectID;

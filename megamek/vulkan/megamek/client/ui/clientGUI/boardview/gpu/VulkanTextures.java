@@ -525,8 +525,9 @@ final class VulkanTextures {
         String format = "Vulkan material " + SIZE;
         if (plant != null) {
             var mesh = plant[TreeLod.IMPOSTOR - 1];
-            format = "Tree projection " + Arrays.hashCode(mesh.vertices()) + "/" + Arrays.hashCode(mesh.indices())
-                  + "/" + Arrays.hashCode(plant[TreeLod.IMPOSTOR].vertices());
+            format = "Tree projection " + Arrays.hashCode(mesh.mesh().unpack()) + "/"
+                  + Arrays.hashCode(mesh.mesh().order().unpack())
+                  + "/" + Arrays.hashCode(plant[TreeLod.IMPOSTOR].mesh().unpack());
             for (var range : mesh.ranges()) {
                 var finish = range.material();
                 format += "/" + layer(finish) + "/" + Arrays.hashCode(finish.baseColor()) + "/" + finish.card()

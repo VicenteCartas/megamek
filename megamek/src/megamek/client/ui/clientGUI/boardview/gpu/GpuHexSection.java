@@ -2,9 +2,8 @@
 package megamek.client.ui.clientGUI.boardview.gpu;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.IdentityHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.DoubleSupplier;
@@ -546,8 +545,7 @@ final class GpuHexSection extends Widget {
             solid = profile;
             return;
         }
-        var water = Collections.newSetFromMap(new IdentityHashMap<BoardSurface.Face, Boolean>());
-        water.addAll(surface.water());
+        var water = new HashSet<>(surface.water());
         faces.clear();
         faces.addAll(surface.slopes());
         for (var face : surface.top()) {

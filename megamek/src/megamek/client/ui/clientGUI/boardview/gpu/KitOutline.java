@@ -797,6 +797,9 @@ final class KitOutline {
         result.add(body.clipped(wall.keeps()));
     }
 
+    /** How far an isolated building's outline reaches north and south of its hex's middle. */
+    static double loneHalfLength(boolean square, float scale) { return (square ? A : H - 5) * scale; }
+
     /**
      * Every piece a kit of one footprint authors: the corner pieces in their four link states, a compact isolated
      * building, and for Angled its one-link whole-hex pieces (a hexside wide band
@@ -828,7 +831,7 @@ final class KitOutline {
             isolated = List.of(new double[] { -A, -A }, new double[] { A, -A }, new double[] { A, A }, new double[] { -A, A });
         } else {
             // Keep the facade and its curb inside the hex, with the entrance on the south face.
-            double inset = (H - 5) / H;
+            double inset = loneHalfLength(false, 1) / H;
             isolated = List.of(new double[] { -A * inset, -H * inset }, new double[] { A * inset, -H * inset },
                   new double[] { R * inset, 0 }, new double[] { A * inset, H * inset },
                   new double[] { -A * inset, H * inset }, new double[] { -R * inset, 0 });

@@ -575,8 +575,9 @@ final class BoardConcrete {
 
     /**
      * The lattice corners this fit put in the course of a way that does not run on this pavement (a road, a rail or
-     * a bridge deck beside or below it: #ways, #inWay). In the next fit each goes back on its hex and its run stays as
-     * fitted. A way that runs on the pavement moves with it: that is what paving under a road means.
+     * a bridge deck beside or below it: #ways, #inWay), or off the edge a road below ramps up to by itself
+     * (BoardRoadGrade#openings), which would end short of the wall. In the next fit each goes back on its hex and its run
+     * stays as fitted. A way that runs on the pavement moves with it: that is what paving under a road means.
      */
     private static Set<Long> inWays(BoardScene scene, ConcreteFit fit, Set<Long> held) {
         Set<Long> result = new HashSet<>();
@@ -584,13 +585,15 @@ final class BoardConcrete {
             if (tile.surface() != BoardScene.Surface.CONCRETE || tile.liquid().present()) { continue; }
             List<ConcreteFit.Shift> shifts = fit.corners(tile.coords());
             List<BoardRoad> ways = null;
+            int mouths = BoardRoadGrade.openings(scene, tile) & ~BoardSurface.ramps(scene, tile);
             for (int k = 0; k < 6; k++) {
                 ConcreteFit.Shift shift = shifts.get(k);
                 long key = fit.cornerKey(tile.coords(), k);
                 if (shift.x() == 0 && shift.y() == 0 || held.contains(key)) { continue; }
                 if (ways == null) { ways = ways(scene, tile); }
                 Vector3 corner = BoardGeometry.corner(tile.coords(), 0, k);
-                if (inWay(ways, corner.x + shift.x(), corner.y + shift.y())) { result.add(key); }
+                if ((mouths & (1 << BoardGeometry.edgeDirection(k) | 1 << BoardGeometry.edgeDirection((k + 5) % 6))) != 0
+                      || inWay(ways, corner.x + shift.x(), corner.y + shift.y())) { result.add(key); }
             }
         }
         return result;
@@ -659,7 +662,7 @@ final class BoardConcrete {
                     && kit(scene, tile, feature) == null);
         return new ConcreteFit.Cell(tile.coords(), tile.elevation(), tile.surface() == BoardScene.Surface.CONCRETE,
               tile.liquid().present(), tile.liquid().molten(), tile.frozen(), tile.ultraSublevel(), fixed, tile.wayExits(),
-              BoardSurface.ramps(scene, tile), tile.pavementSides());
+              BoardRoadGrade.openings(scene, tile), tile.pavementSides());
     }
 
     /**

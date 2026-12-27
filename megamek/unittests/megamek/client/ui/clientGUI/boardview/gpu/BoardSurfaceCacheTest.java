@@ -148,6 +148,23 @@ class BoardSurfaceCacheTest {
     }
 
     @Test
+    void aSecondRingBuildingRebuildsTheGroundBesideTheRampUpToIt() {
+        BoardScene scene = scene(0, 7, 7);
+        Coords road = CENTER.translated(0), end = road.translated(0);
+        scene = replace(scene, shape(scene.tile(road), 1, 1, BoardScene.Surface.GRASS));
+        scene = replace(scene, shape(scene.tile(end), 2, 8, BoardScene.Surface.GRASS));
+        var cache = new BoardSurface.Cache();
+        var first = cache.get(scene, scene.tile(CENTER));
+
+        // The road still ramps up to the same edge, but alone: the building's ground no longer takes half the ramp.
+        var building = new BoardScene.Feature("building", 0, 0, 0, 1, 3, 0, BoardScene.FeatureKind.BUILDING);
+        var edited = replace(scene, BoardScenes.newTile(end, 2, -1, false, 8, BoardScene.Surface.GRASS, List.of(building),
+              List.of(), BoardLiquid.NONE, null, BoardRoad.Kind.PAVED));
+        assertEquals(BoardSurface.ramps(scene, scene.tile(road)), BoardSurface.ramps(edited, edited.tile(road)));
+        assertNotSame(first, cache.get(edited, edited.tile(CENTER)));
+    }
+
+    @Test
     void ownElevationChangesSupportWhileDistantEditsKeepItCached() {
         BoardScene scene = scene(0, 15, 15);
         BoardSurface.Cache cache = new BoardSurface.Cache();

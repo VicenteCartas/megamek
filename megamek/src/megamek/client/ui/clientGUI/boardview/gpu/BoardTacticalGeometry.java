@@ -58,7 +58,10 @@ final class BoardTacticalGeometry {
             destination.accept(new Triangle(topA, bottomB, topB, argb));
         }
     }
-    /** Only the finished triangles are retained; none of the terrain builder's scene or shoreline caches. */
+    /**
+     * Only the finished triangles are retained; none of the terrain builder's scene or shoreline caches. {@code faces}
+     * is all that is solid, {@code ground} the same without Rough cover.
+     */
     record Surface(List<BoardSurface.Face> top, List<BoardSurface.Face> slopes,
           List<BoardSurface.Face> faces, List<BoardSurface.Face> water, List<BoardSurface.Face> walls,
           List<BoardSurface.Side> waterfalls, List<GpuFrozenWaterfall.Geometry> frozenFalls, float highestTop,
@@ -102,22 +105,64 @@ final class BoardTacticalGeometry {
                 }
             }
             if (!surface.tile.frozen()) { top.addAll(surface.waterFaces); }
-            List<BoardSurface.Face> walls = Faces.copyOf(surface.walls(scene, floor, sources));
-            List<BoardSurface.Face> faces = Faces.copyOf(surface.faces);
-            return new Surface(List.copyOf(top), BoardGeometry.tuning().stepsBetweenTops() ? lying(walls) : List.of(),
-                  faces, Faces.copyOf(surface.waterFaces), walls, List.copyOf(surface.waterfalls),
-                  surface.frozenFalls(), highest(top),
-                  surface.groundFaces().size() == surface.faces.size() ? faces : Faces.copyOf(surface.groundFaces()));
+            List<BoardSurface.Face> walls = surface.walls(scene, floor, sources);
+            List<BoardSurface.Face> ground = Faces.copyOf(
+                  surface.faces.subList(0, surface.faces.size() - surface.rough.size()), surface.groundBoulders());
+            List<BoardSurface.Face> faces = !surface.hasRough() ? ground
+                  : Faces.copyOf(surface.faces, surface.relief.boulders());
+            return new Surface(Faces.copyOf(top), BoardGeometry.tuning().transitions() ? Faces.copyOf(lying(walls)) : List.of(),
+                  faces, Faces.copyOf(surface.waterFaces), Faces.copyOf(walls), List.copyOf(surface.waterfalls),
+                  surface.frozenFalls(), highest(top), ground);
         }
     }
     /**
      * Faces with a grid of their outlines seen from above, built the first time a ray straight down or up asks
-     * ({@link #under}): a pick at a point of a sculpted hex tests its few faces there instead of its thousands.
+     * ({@link #under}): a pick at a point of a sculpted hex tests its few faces there instead of its thousands. Until
+     * the first is read they are kept packed, and those of the boulders not made at all: a large board carries millions
+     * of faces and hundreds of thousands of boulders, and a game touches few.
      */
     static final class Faces extends AbstractList<BoardSurface.Face> implements RandomAccess {
         private static final int CELLS = 8;
-        private final List<BoardSurface.Face> faces;
+        private Packed packed;
+        private List<BoardRelief.Boulder> boulders;
+        private volatile List<BoardSurface.Face> faces;
         private volatile Grid grid;
+
+        /** Faces as plain numbers: their points, three of these a face, and its finish, land edge and scatter in a byte. */
+        private record Packed(float[] points, int[] corners, byte[] kinds) {
+            private static final BoardSurface.Finish[] FINISHES = BoardSurface.Finish.values();
+
+            static Packed of(Collection<BoardSurface.Face> faces) {
+                var numbers = new HashMap<Vector3, Integer>(faces.size() * 2);
+                var corners = new int[faces.size() * 3];
+                var kinds = new byte[faces.size()];
+                int at = 0;
+                for (BoardSurface.Face face : faces) {
+                    kinds[at / 3] = (byte) (face.finish().ordinal() | face.landEdge() + 1 << 4 | (face.scatter() ? 128 : 0));
+                    for (Vector3 corner : List.of(face.a(), face.b(), face.c())) {
+                        corners[at++] = numbers.computeIfAbsent(corner, key -> numbers.size());
+                    }
+                }
+                var points = new float[numbers.size() * 3];
+                numbers.forEach((point, number) -> {
+                    points[3 * number] = point.x;
+                    points[3 * number + 1] = point.y;
+                    points[3 * number + 2] = point.z;
+                });
+                return new Packed(points, corners, kinds);
+            }
+
+            List<BoardSurface.Face> faces() {
+                var made = new Vector3[points.length / 3];
+                for (int i = 0; i < made.length; i++) { made[i] = new Vector3(points[3 * i], points[3 * i + 1], points[3 * i + 2]); }
+                List<BoardSurface.Face> result = new ArrayList<>(kinds.length);
+                for (int i = 0; i < kinds.length; i++) {
+                    result.add(new BoardSurface.Face(made[corners[3 * i]], made[corners[3 * i + 1]], made[corners[3 * i + 2]],
+                          FINISHES[kinds[i] & 15], (kinds[i] >> 4 & 7) - 1, kinds[i] < 0));
+                }
+                return result;
+            }
+        }
 
         /** The faces' extent seen from above, and in each of its cells the faces whose outline reaches it, in order. */
         private record Grid(float x, float y, float right, float top, float width, float height,
@@ -126,18 +171,38 @@ final class BoardTacticalGeometry {
             int row(float at) { return Math.min(CELLS - 1, Math.max(0, (int) ((at - y) / height * CELLS))); }
         }
 
-        Faces(Collection<BoardSurface.Face> faces) { this.faces = List.copyOf(faces); }
+        Faces(Collection<BoardSurface.Face> faces) { this(faces, List.of()); }
 
-        static List<BoardSurface.Face> copyOf(Collection<BoardSurface.Face> faces) {
+        private Faces(Collection<BoardSurface.Face> faces, List<BoardRelief.Boulder> boulders) {
+            packed = Packed.of(faces);
+            this.boulders = List.copyOf(boulders);
+        }
+
+        private List<BoardSurface.Face> faces() {
+            if (faces == null) {
+                synchronized (this) {
+                    if (faces == null) {
+                        faces = List.copyOf(BoardRelief.withBoulders(packed.faces(), boulders));
+                        packed = null;
+                        boulders = List.of();
+                    }
+                }
+            }
+            return faces;
+        }
+
+        static List<BoardSurface.Face> copyOf(Collection<BoardSurface.Face> faces) { return copyOf(faces, List.of()); }
+
+        static List<BoardSurface.Face> copyOf(Collection<BoardSurface.Face> faces, List<BoardRelief.Boulder> boulders) {
             // A linear scan of a small fan is cheaper than allocating an 8x8 index on its first vertical pick.
-            return faces.size() <= CELLS ? List.copyOf(faces) : new Faces(faces);
+            return faces.size() <= CELLS && boulders.isEmpty() ? List.copyOf(faces) : new Faces(faces, boulders);
         }
 
         @Override
-        public BoardSurface.Face get(int index) { return faces.get(index); }
+        public BoardSurface.Face get(int index) { return faces().get(index); }
 
         @Override
-        public int size() { return faces.size(); }
+        public int size() { return faces().size(); }
 
         /** The faces whose outline seen from above may hold (x, y). */
         List<BoardSurface.Face> under(float x, float y) {
@@ -148,6 +213,7 @@ final class BoardTacticalGeometry {
         }
 
         private Grid grid() {
+            var faces = faces();
             float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
             float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
             for (BoardSurface.Face face : faces) {

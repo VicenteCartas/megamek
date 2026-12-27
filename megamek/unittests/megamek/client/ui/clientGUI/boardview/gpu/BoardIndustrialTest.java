@@ -499,30 +499,30 @@ class BoardIndustrialTest {
     }
 
     /**
-     * A plant's memoised top, placement and sides follow the terrain settings in scope: beside a level step, hex padding
-     * gives the step room inside the hex, so the plant's top moves in; under each settings the memo answers what a fresh
+     * A plant's memoised top, placement and sides follow the terrain settings in scope: beside a level step, hex
+     * transitions give the step room inside the hex, so the plant's top moves in; under each settings the memo answers what a fresh
      * board of the same tiles computes, and the first settings keep their own values.
      */
     @Test
     void aPlantsLayoutFollowsTheTerrainSettingsInScope() {
         TerrainSettings plain = TerrainSettings.capture();
         BoardGeometry.Tuning g = plain.geometry();
-        TerrainSettings padded = new TerrainSettings(new BoardGeometry.Tuning(g.hexScale(), g.unitScale(), g.unitHeightScale(),
-              g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions(), 4f), plain.relief(), plain.revision() + 1000,
+        TerrainSettings joined = new TerrainSettings(new BoardGeometry.Tuning(g.hexScale(), g.unitScale(), g.unitHeightScale(),
+              g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), !g.transitions()), plain.relief(), plain.revision() + 1000,
               plain.terrainRevision() + 1000, plain.switches());
         Map<Coords, Integer> sites = Map.of(CENTER, 0, CENTER.translated(1), 0);
         BoardScene scene = scene(sites, 3, 1);
         var tile = scene.tile(CENTER);
         var plant = tile.features().stream().filter(BoardIndustrial::supports).findFirst().orElseThrow();
         var before = plain.call(() -> BoardIndustrial.placement(scene, tile, plant));
-        var after = padded.call(() -> BoardIndustrial.placement(scene, tile, plant));
-        assertNotEquals(before.top(), after.top(), "Padding gives the step room inside the plant's hex");
-        for (TerrainSettings settings : List.of(plain, padded, plain)) {
+        var after = joined.call(() -> BoardIndustrial.placement(scene, tile, plant));
+        assertNotEquals(before.top(), after.top(), "Transitions give the step room inside the plant's hex");
+        for (TerrainSettings settings : List.of(plain, joined, plain)) {
             BoardScene fresh = scene(sites, 3, 1);
             assertEquals(settings.call(() -> BoardIndustrial.placement(fresh, fresh.tile(CENTER), plant)),
-                  settings.call(() -> BoardIndustrial.placement(scene, tile, plant)), "Placement under " + settings.geometry().padding());
+                  settings.call(() -> BoardIndustrial.placement(scene, tile, plant)), "Placement under " + settings.geometry().transitions());
             assertEquals(settings.call(() -> BoardIndustrial.layout(fresh, fresh.tile(CENTER))),
-                  settings.call(() -> BoardIndustrial.layout(scene, tile)), "Sides under " + settings.geometry().padding());
+                  settings.call(() -> BoardIndustrial.layout(scene, tile)), "Sides under " + settings.geometry().transitions());
         }
     }
 

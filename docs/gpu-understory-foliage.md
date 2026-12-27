@@ -15,7 +15,10 @@ Level-one woods and jungle use nine purpose-built understory GLBs. `BoardFeature
 chooses a family from the existing terrain and theme. `GpuTerrain` scales these
 models uniformly to the foliage height, preserving their authored proportions.
 They use the existing tree placement, asset cache, instancing and colour/depth/shadow
-LOD selection. Taller woods continue to use the tree catalog.
+LOD selection. Taller woods continue to use the tree catalog. Each of their
+trees is scaled as a whole, crown and height together, to between .9 and 1.025 of the woods' height
+(`BoardFeatures.growth`), so a height-two tree stands 1.8 to 2.05 levels tall. The first tree of a stand always
+reaches the full height, which tells the cover.
 
 The meshes and their textures are in the sibling `mm-data` repository:
 

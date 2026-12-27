@@ -242,7 +242,7 @@ class BoardFungusTest {
                 // Ordinary forests keep their existing representation.
                 hex.setTheme("grass");
                 assertTrue(BoardFeatures.capture(hex, new Coords(5, 8), Map.of()).stream()
-                      .filter(f -> f.kind() == BoardScene.FeatureKind.TREE).allMatch(f -> f.height() >= height));
+                      .filter(f -> f.kind() == BoardScene.FeatureKind.TREE).allMatch(f -> f.height() >= height * .9f));
             }
         }
     }

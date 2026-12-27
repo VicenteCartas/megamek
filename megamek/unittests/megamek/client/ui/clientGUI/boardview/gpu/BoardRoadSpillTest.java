@@ -64,7 +64,7 @@ class BoardRoadSpillTest {
         List<BoardRoad> allRoads = scene.tiles().stream().filter(BoardRoad::rendered).map(tile -> BoardRoad.of(scene, tile)).toList();
         int stones = 0;
         for (Coords at : intermediate(scene)) {
-            for (var face : new BoardSurface(scene, scene.tile(at)).faces) {
+            for (var face : new BoardSurface(scene, scene.tile(at)).solid()) {
                 if (face.finish() != BoardSurface.Finish.OUTCROP) { continue; }
                 for (var point : List.of(face.a(), face.b(), face.c())) {
                     assertTrue(BoardRoad.distance(allRoads, point.x, point.y) >= BoardRoad.SHOULDER - .01f,

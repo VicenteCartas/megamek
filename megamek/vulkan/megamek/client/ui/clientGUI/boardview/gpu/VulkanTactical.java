@@ -148,8 +148,11 @@ final class VulkanTactical {
     private void tint(Coords coords, int argb) {
         var surface = ground.surfaces().get(coords);
         float alpha = (argb >>> 24) / 255f * DEPLOYMENT_TINT_ALPHA;
-        for (var faces : List.of(surface.faces(), surface.water(), surface.walls())) {
-            for (var face : faces) { triangle(face.a(), face.b(), face.c(), argb, alpha); }
+        for (var faces : List.of(surface.ground(), surface.water(), surface.walls())) {
+            for (var face : faces) {
+                // Rocks keep their own colour: they stand on the tinted ground.
+                if (face.finish() != BoardSurface.Finish.OUTCROP) { triangle(face.a(), face.b(), face.c(), argb, alpha); }
+            }
         }
         var bridge = ground.bridges().get(coords);
         if (bridge != null) {

@@ -33,10 +33,13 @@ enum BoardSwitch {
                 + "blades is checked."),
     CROP_SHARE("Field plants", 0, 1, .05f, .75f, 1, 1,
           "Set the fraction of crops to draw in fields."),
-    GROUND_SECOND_LAYER("Second ground layer", 0, 1, 1, 0, 0, 1,
+    GROUND_SECOND_LAYER("Second ground layer", 0, 1, 1, 0, 1, 1,
           "Blend in cracked earth on desert flats, worn soil under grass and gravel along riverbanks."),
     GROUND_WEAR_THROUGH("Worn grass", 0, 1, 1, 1, 1, 1,
-          "Reveal patches of bare soil in worn grass. Requires Second ground layer.");
+          "Reveal patches of bare soil in worn grass. Requires Second ground layer."),
+    ROCK_RELIEF("Relief on rock", 0, 1, 1, 0, 1, 1,
+          "Give cliffs and fallen stone their depth: blocks hide and shade the hollows behind them. Off is flatter "
+                + "and faster where rock fills the screen.");
 
     final String label;
     final String help;

@@ -52,21 +52,12 @@ record VulkanStone(BoardScene.Surface family, String shape) {
         var rock = KIT.get().get("loose-" + shape + "-lod" + level);
         int variant = shape.hashCode();
         var data = rock.corners().clone();
-        boolean arid = GpuScatter.arid(family.ordinal());
-        float span = arid ? assets.sculptTile(GpuScatter.SANDSTONE)
-              : surface.id().equals(GpuScatter.GRANITE) ? 2.8f : 3.7f;
-        float repeat = 1 / BoardRelief.metres(span * (.72f + .69f * BoardRelief.hash(variant, 17)));
-        // Field stones weather paler than a broken face.
-        float pigment = arid ? .66f + .43f * BoardRelief.hash(variant, 93)
-              : family == BoardScene.Surface.LUNAR ? .85f + .3f * BoardRelief.hash(variant, 93)
-              : surface.id().equals(GpuScatter.GRANITE) ? 1.2f + .5f * BoardRelief.hash(variant, 93) : 1;
-        float warm = BoardRelief.hash(variant, 63);
-        float green = arid ? pigment * (.87f + .12f * warm) : pigment;
-        float blue = arid ? pigment * (.79f + .21f * warm) : pigment;
+        float repeat = VulkanBoulder.REPEAT / BoardRelief.metres(assets.sculptTile(family.wallMaterial()));
+        float pigment = VulkanBoulder.pigment(BoardRelief.hash(variant, 93));
         for (int i = 0; i < data.length; i += RigidGlb.STRIDE) {
             data[i + 6] *= pigment;
-            data[i + 7] *= green;
-            data[i + 8] *= blue;
+            data[i + 7] *= pigment;
+            data[i + 8] *= pigment;
             data[i + 9] = family.ordinal();
             data[i + 10] = repeat;
             data[i + 11] = -data[i + 11]; // Same signed occlusion as VulkanScene.terrainPoint.

@@ -37,6 +37,12 @@ class BoardAridSurfaceTest {
         var samples = bankSand(scene, high).values();
         assertFalse(samples.isEmpty(), "The middle of the bank must be sampled");
         float sand = marked || drop >= 3 ? 0 : scene.tile(high).groundCover().sand();
+        if (drop == 2 && !marked) {
+            // Its rock stands out of the loose ground in places, and only there it is bare.
+            assertTrue(samples.stream().filter(share -> Math.abs(share - sand) < .001f).count() > .6f * samples.size());
+            assertTrue(samples.stream().anyMatch(share -> share < .001f), "The ledges carry no sand");
+            return;
+        }
         for (var share : samples) { assertEquals(sand, share, .001f); }
     }
 

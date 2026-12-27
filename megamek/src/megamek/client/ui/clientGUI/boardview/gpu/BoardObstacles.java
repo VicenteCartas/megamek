@@ -415,8 +415,9 @@ final class BoardObstacles {
                 // local heights tests.
                 int levels = Math.max(1, Math.round(feature.height()));
                 var plans = new java.util.HashSet<Plan>();
-                for (var piece : ConnectedKit.placements(kit, 0, levels, ConnectedKit.reach(scene, tile, levels), 0,
-                      GpuBuilding.seed(tile, feature), megamek.common.board.HexAppearance.steppedBuilding(tile.appearance()))) {
+                var modules = GpuBuilding.select(kit.roles(), levels, GpuBuilding.seed(tile, feature));
+                for (var piece : ConnectedKit.placements(kit, 0, modules, ConnectedKit.reach(scene, tile, levels), 0,
+                      megamek.common.board.HexAppearance.steppedBuilding(tile.appearance()))) {
                     boolean roof = piece.role().startsWith("roof");
                     if (!earthwork && !roof && !plans.add(Plan.of(piece))) { continue; }
                     if (cache == null) {

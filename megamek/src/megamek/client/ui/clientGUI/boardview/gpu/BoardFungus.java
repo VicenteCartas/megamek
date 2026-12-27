@@ -104,7 +104,7 @@ final class BoardFungus {
             List<Float> areas = new ArrayList<>();
             float area = 0;
             for (var face : faces) {
-                if (face.landEdge() != edge || face.finish() != BoardSurface.Finish.WALL) { continue; }
+                if (!wall(face) || side(face, tile) != edge) { continue; }
                 Vector3 normal = face.b().cpy().sub(face.a()).crs(face.c().cpy().sub(face.a()));
                 float size = normal.len();
                 if (size == 0 || Math.abs(normal.z / size) > .6f) { continue; }
@@ -144,6 +144,20 @@ final class BoardFungus {
         return List.copyOf(result);
     }
 
+    /** Walls, and the free-form ground (BoardRelief.StepOutline#REALISTIC), whose top runs on down its cliffs. */
+    private static boolean wall(BoardSurface.Face face) {
+        return face.finish() == BoardSurface.Finish.WALL || face.finish() == BoardSurface.Finish.TOP
+              && BoardRelief.tuning().stepOutline() == BoardRelief.StepOutline.REALISTIC;
+    }
+
+    /** The edge a wall stands on, or the one before which a part of the free-form ground lies. */
+    private static int side(BoardSurface.Face face, BoardScene.Tile tile) {
+        if (face.finish() == BoardSurface.Finish.WALL) { return face.landEdge(); }
+        float x = (face.a().x + face.b().x + face.c().x) / 3 - BoardGeometry.centerX(tile.coords());
+        float y = (face.a().y + face.b().y + face.c().y) / 3 - BoardGeometry.centerY(tile.coords());
+        return Math.floorMod((int) Math.floor(Math.atan2(y, x) * 3 / Math.PI), 6);
+    }
+
     /** Bury all rear contacts in the drawn wall. Retry a different site if a cluster spans a gap or deep recess. */
     private static boolean embed(Mount mount, Matrix4 transform, Vector3 outward, float scale,
           List<BoardSurface.Face> faces) {
@@ -156,8 +170,7 @@ final class BoardFungus {
             ray.origin.set(point).mulAdd(outward, limit);
             float nearest = Float.POSITIVE_INFINITY;
             for (var face : faces) {
-                if (face.finish() != BoardSurface.Finish.WALL
-                      || point.z < Math.min(face.a().z, Math.min(face.b().z, face.c().z))
+                if (!wall(face) || point.z < Math.min(face.a().z, Math.min(face.b().z, face.c().z))
                       || point.z > Math.max(face.a().z, Math.max(face.b().z, face.c().z))) { continue; }
                 if (Intersector.intersectRayTriangle(ray, face.a(), face.b(), face.c(), hit)) {
                     nearest = Math.min(nearest, ray.origin.dst(hit));

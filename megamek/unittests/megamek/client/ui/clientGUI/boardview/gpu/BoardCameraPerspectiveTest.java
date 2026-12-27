@@ -340,7 +340,7 @@ class BoardCameraPerspectiveTest {
                 var initial = cached.visibleArea(scene);
                 BoardGeometry.tune(new BoardGeometry.Tuning(original.hexScale(), original.unitScale(),
                       original.unitHeightScale(), original.levelHeight() == 2 ? 18 : 2, original.gridShade(),
-                      original.multiHexUnitScale(), original.transitions(), original.padding()));
+                      original.multiHexUnitScale(), original.transitions()));
                 var expected = visibleCamera(perspective, 0).visibleArea(scene);
                 assertNotEquals(initial, expected, "The level-height change must alter the viewport limits");
                 assertEquals(expected, cached.visibleArea(scene));

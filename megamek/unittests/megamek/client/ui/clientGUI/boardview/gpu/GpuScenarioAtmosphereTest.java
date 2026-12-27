@@ -20,7 +20,8 @@ class GpuScenarioAtmosphereTest {
     void sourcePublishesImmutableEffectiveConditionsWithoutChangingTheScenario() throws Exception {
         try (GpuBoardFixture fixture = GpuBoardFixture.create()) {
             float dayHour = fixture.source.takeFrame().scenarioAtmosphere().hour();
-            assertTrue(dayHour >= 9 && dayHour <= 15.5f, "The DAY scenario samples 09:00 to 15:30: " + dayHour);
+            assertTrue(dayHour >= 9 && dayHour <= 10.5f || dayHour >= 13.5f && dayHour <= 15,
+                  "The DAY scenario samples 09:00 to 10:30 or 13:30 to 15:00: " + dayHour);
             SwingUtilities.invokeAndWait(() -> {
                 var conditions = fixture.game.getPlanetaryConditions();
                 conditions.setLight(Light.FULL_MOON);

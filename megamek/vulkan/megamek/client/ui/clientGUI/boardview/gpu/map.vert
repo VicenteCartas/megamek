@@ -15,6 +15,7 @@ layout(location=2) out vec4 weights;
 layout(location=3) flat out vec2 maskRegion;
 layout(location=4) flat out uint owner;
 layout(location=5) out float drySoil;
+layout(location=6) out float rubble;
 
 // Grass, earth and snow come from the layer. The palette also identifies dry soil in mixed grassland.
 vec3 land(int layer) {
@@ -58,6 +59,17 @@ void main() {
         weights = vec4(shares, dot(color, vec4(1.0)));
     } else {
         weights = vec4(land(int(surface.w)), 1.0);
+    }
+    // No meadow grows on a wall of rock, nor through the stones that fell from it (fallenStone).
+    rubble = 0.0;
+    if (owner != 0u && surface.w < 0.0) {
+        if (uv.x < 0.0 && material.z > 0.0) {
+            rubble = fract(-.5 - .5 * uv.x) * 2.0 * smoothstep(.3, 1.2, material.y);
+        } else if (material.z <= -3.0) {
+            float levels = floor((-3.0 - material.z) / 128.0), foot = -3.0 - material.z - levels * 128.0;
+            float reach = min(.3 * levels * u_boardScale.y / u_boardScale.z, 6.0) * 1.2;
+            rubble = smoothstep(2.15, 2.9, levels) * (1.0 - smoothstep(.55 * reach, reach, foot));
+        }
     }
     float lift = structure ? u_mapLayer : (road || paint ? .25 : water ? .15 : 0.0) * u_boardScale.z;
     // The map's row zero is the lower edge in world coordinates.

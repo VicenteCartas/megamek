@@ -39,7 +39,8 @@ uses the same installed meshes as the scene.
 - The sculpted ground writes its height and four shares by what it is drawn
   as. Red, the meadow: the grass in its family or in a blended triangle's
   weights, with the turf's thresholds for mixtures and slopes, less the biome
-  stencil's cover (`biomeCoverage`). Green, earth tundra's sward: the tundra's
+  stencil's cover (`biomeCoverage`), and thinned to about half within a metre
+  or so of a hex's border: the shorter tufts there let its line show. Green, earth tundra's sward: the tundra's
   coverage on earth families, between the sward's openings
   (`swardOpenings`) and clear of the Snow theme's remnants.
   Blue, the ground a tussock can stand on: the same without the openings.
@@ -75,7 +76,7 @@ candidates and a pan other tiles, so neither moves a blade.
 
 | Kind | Candidates a tile | Grows where |
 | --- | --- | --- |
-| Grass (part 0) | 448 tall blades and up to 3,584 shorter meadow leaves | Red controls the meadow. Green controls the tundra sward, which uses only the first 448 candidates. |
+| Grass (part 0) | 448 tall blades and up to 3,584 shorter meadow leaves | Red controls the meadow. Green controls the tundra sward. |
 | Tussock (part 10) | 2 tufts of 112 blades, a blade of each in turn | A tuft stands anywhere in its half of the tile, carried up to 5 m by a slow drift (`coverNoise`) that gathers tufts into loose clusters, where the map's blue is over one half. |
 | Wheat (part 1) | 448 stalks | The map's alpha is .6 or more, in a wheat parcel, clear of its headland. |
 | Maize (parts 2 to 11) | 50: two a cell of 1.6 m, the cells in an order of the tile's own | The two plants of its parcel's planted rows nearest the cell's centre, each if it lies in the cell. |
@@ -83,7 +84,9 @@ candidates and a pan other tiles, so neither moves a blade.
 The ground map supplies the root height and rejects steep steps. Tall grass
 appears between 120 and 500 pixels per hex. Each square metre gets a clump
 whose inner shoots can carry seed heads. As a hex grows from 500 to 2,390 pixels,
-shorter leaves fill the half-metre cells between clumps. The order varies by cell.
+shorter leaves fill the half-metre cells between clumps. The order varies by cell. The tundra
+sward fills with more blades over the same sizes. A blade thinner than a pixel and a half is
+widened to it and takes only its own share of its colour, the rest its thatch's.
 Only the fine template needs these leaves. Both templates of all four kinds
 must fit together in the same unsigned 16-bit index range.
 
@@ -95,9 +98,15 @@ below 400 pixels. Wheat and maize thin out over 24 to 40 pixels per hex
 A meadow blade on a lip, where the ground a metre and a half on falls away by
 more than the slope under it, leans out that way and hangs as far as the ground
 falls: standing behind the lip, arching over it, hanging down a face. This
-replaces the planted rim blades; there are no blades on a bank's earth face.
+replaces the planted rim blades. Blades grow down a gentle slope and thin out between
+about 44 and 57 degrees (`ground-map.frag`); there are none on a bank's earth face.
 
-Earth tundra's sward lies over, combed one way, in stands of straw, russet and
+Turf takes the board file's ground tint with the ground under it (`tintedGround`); crops and reeds
+keep their own colours. The hex lines run on over the plants: a crop, which hides the ground's line,
+carries its own at its own height, wider and darker so that it holds over the gaps between the plants.
+
+Earth tundra's sward lies over, combed by the prevailing wind with a drift of
+its own every few metres, in stands of straw, russet and
 green (`terrain-tundra-sward.glsl`); its tussocks are tufts of finer blades that
 stand at their centre and lean out towards their rim.
 
@@ -106,7 +115,9 @@ stand at their centre and lean out towards their rim.
 The same world-space fields place straw-coloured stands and vary the density
 of the lower leaves. These fields control pigment and growth. Shading their
 gradient like a surface normal makes level ground look corrugated in low sun.
-Only the short contact shadows follow the light across individual clumps.
+Only the short contact shadows follow the light across individual clumps. A clump stands anywhere in its
+square metre, and vigorous ones gather in company (`meadowTuft`), so no grid shows from above. A clump's
+shadow grows with its height and can cross into the next cell: `tuftShadow` looks at four.
 
 At close range the turf resolves the finer flattened stems using the grass
 photograph and its matching finish and normals. Upright blades follow the

@@ -67,7 +67,7 @@ class TerrainSettingsTest {
         var g = installed.geometry();
         try (var ignored = TerrainSettings.use(installed)) {
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale(), g.unitScale(), g.unitHeightScale() * .75f,
-                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale() * .8f, g.transitions(), g.padding()));
+                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale() * .8f, g.transitions()));
             assertTrue(TerrainEdits.sameSettings(installed, TerrainSettings.capture()));
             assertEquals(installed.revision(), BoardGeometry.liveRevision());
             assertTrue(installed.geometryCurrent(true));
@@ -75,7 +75,7 @@ class TerrainSettingsTest {
             assertEquals(g.multiHexUnitScale() * .8f, BoardGeometry.multiHexUnitScale());
 
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale(), g.unitScale() * 1.2f, g.unitHeightScale(),
-                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions(), g.padding()));
+                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions()));
             assertTrue(installed.geometryCurrent(false));
             assertFalse(installed.geometryCurrent(true));
             assertEquals(g.unitScale() * 1.2f, BoardGeometry.unitScale());
@@ -94,7 +94,7 @@ class TerrainSettingsTest {
             float pixels = UnitScreenScale.hexPixels(.75f, 1);
             float level = BoardGeometry.level();
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale() * 1.5f, g.unitScale(), g.unitHeightScale(),
-                  g.levelHeight() + 4, g.gridShade(), g.multiHexUnitScale(), g.transitions(), g.padding()));
+                  g.levelHeight() + 4, g.gridShade(), g.multiHexUnitScale(), g.transitions()));
             assertNotEquals(installed.revision(), BoardGeometry.liveRevision());
             assertFalse(installed.geometryCurrent(false));
             assertEquals(pixels, UnitScreenScale.hexPixels(.75f, 1));
@@ -122,7 +122,7 @@ class TerrainSettingsTest {
                 assertTrue(entered.await(10, TimeUnit.SECONDS));
                 var g = original.geometry();
                 BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale() * 1.5f, g.unitScale(), g.unitHeightScale(),
-                      g.levelHeight() + 4, g.gridShade(), g.multiHexUnitScale(), g.transitions(), g.padding()));
+                      g.levelHeight() + 4, g.gridShade(), g.multiHexUnitScale(), g.transitions()));
                 changed.countDown();
                 assertEquals(expected, future.get(30, TimeUnit.SECONDS));
                 assertNotEquals(expected, new BoardSurface(scene, tile, TerrainLod.COARSE).faces);

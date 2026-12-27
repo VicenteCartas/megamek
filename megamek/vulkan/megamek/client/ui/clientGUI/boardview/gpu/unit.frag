@@ -59,7 +59,7 @@ void main() {
                 vec3 at = vec3(texCoord, surface.x);
                 vec3 tangent, bitangent;
                 bool mapped = u_normalMaps > .5 && modelFrame(N, dx, dy, du, dv, tangent, bitangent);
-                if (mapped && u_parallax > .5) {
+                if (mapped) {
                     at.xy += modelParallax(at, u_unitMaterials[slot + 1], V, tangent, bitangent, N, du, dv);
                 }
                 vec3 base = textureGrad(u_albedo, at, du, dv).rgb;

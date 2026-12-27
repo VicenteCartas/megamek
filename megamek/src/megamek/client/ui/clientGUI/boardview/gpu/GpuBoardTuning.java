@@ -58,11 +58,6 @@ final class GpuBoardTuning {
           // A value of one hides the grid.
           new Knob("Hex frame shade", 0f, 1f, 0.05f, "%.2f"),
           new Knob("Multi-hex unit scale", 0.25f, 1.5f, 0.05f, "%.2f"));
-    /** The Terrain page's hex padding, beside Hex transitions, which it replaces while on. */
-    private static final Knob PADDING = new Knob("Hex padding (m)", 0, BoardGeometry.MAX_PADDING, 0.5f, "%.1f",
-          "Gap the board opens between neighbouring hexes, in metres; each hex keeps its size. Where levels match the ground "
-          + "runs on through the gap; where they differ the gap holds a slope up to two levels and a cliff above its talus "
-          + "from three. Replaces hex transitions while on. Visual only; the game's levels and hexes are unchanged.");
 
     private static final List<Knob> LIGHTING_KNOBS = List.of(
           // One-minute steps, the same grid scenario times are chosen on (BoardAtmosphere.hourInWindow).
@@ -138,8 +133,6 @@ final class GpuBoardTuning {
     private TuningChoice<GpuGraphicsCard> graphicsCard;
     private Label cardPending;
     private final List<Control> geometry;
-    /** The hex padding slider on the Terrain page; null while the panel builds the pages before it. */
-    private List<Control> padding;
     private final CheckBox transitions;
     private final CheckBox grass;
     private final List<Control> grassHeight;
@@ -644,15 +637,15 @@ final class GpuBoardTuning {
                 if (!syncing) { applyGeometry(); }
             }
         });
-        padding = controls(skin, List.of(PADDING), this::applyGeometry, 0);
         stepOutline = choice(skin, "Hill outlines", "tuning-step-outline", BoardRelief.StepOutline.values(),
               this::applyRelief);
         syncing = true;
         stepOutline.setSelected(BoardRelief.tuning().stepOutline());
         syncing = false;
         descriptions.put(stepOutline, "How the slopes between levels run round a hill: along each hex's "
-              + "edges, with every hex corner rounded, or smooth, the hill's edge running as one curve along its "
-              + "row of hexes. Visual only; the game's levels and hexes are unchanged.");
+              + "edges, or smooth, the hill's edge running as one curve along its "
+              + "row of hexes. Realistic frees natural ground from the hexes: hillsides, gullies, rock faces and scree "
+              + "as in open country. Visual only; the game's levels and hexes are unchanged.");
         section(skin, "Water");
         cliffsIntoWater = checkbox(skin, "Cliffs directly into water", "tuning-cliffs-into-water");
         descriptions.put(cliffsIntoWater, "Keep more flat land above waterside cliffs and let their rock face "
@@ -927,7 +920,6 @@ final class GpuBoardTuning {
         float[] values = { defaults.hexScale(), defaults.unitScale(), defaults.unitHeightScale(),
               defaults.levelHeight(), defaults.gridShade(), defaults.multiHexUnitScale() };
         setValues(geometry, values);
-        setValues(padding, new float[] { defaults.padding() });
         syncing = true;
         transitions.setChecked(defaults.transitions());
         syncing = false;
@@ -1409,13 +1401,9 @@ final class GpuBoardTuning {
     private void applyGeometry() {
         // The Geometry sliders apply while the panel is still being built, before the Terrain page's controls exist.
         boolean steps = transitions != null ? transitions.isChecked() : BoardGeometry.DEFAULT_TRANSITIONS;
-        float gap = padding != null ? value(padding, 0) : BoardGeometry.DEFAULTS.padding();
         BoardGeometry.tune(new BoardGeometry.Tuning(value(geometry, 0), value(geometry, 1), value(geometry, 2),
-              Math.round(value(geometry, 3)), value(geometry, 4), value(geometry, 5), steps, gap));
-        // Padding replaces transitions while it is on.
-        if (transitions != null) { transitions.setDisabled(gap > 0); }
+              Math.round(value(geometry, 3)), value(geometry, 4), value(geometry, 5), steps));
         updateReadings(geometry);
-        if (padding != null) { updateReadings(padding); }
     }
 
     private void applyRelief() {

@@ -2089,7 +2089,8 @@ final class GpuBoardSource implements BoardSource {
               view.getRangeLabels().stream().map(label -> new BoardScene.RangeLabel(label.coords(),
                     TacticalStyle.rangeColor(label.bracket()).getRGB(),
                     TacticalStyle.rangeText(label.bracket()))).toList(), fieldOfView,
-              view.electronicWarfare(), designations(), starShells(), null, captureWorkGhosts(board, units));
+              view.electronicWarfare(), designations(), starShells(), null, captureWorkGhosts(board, units),
+              board.getTint());
         // The report log before the chat, whose round lines read it with the status (plan O6).
         GpuReportLog.Snapshot log = sbf != null ? sbf.reports() : captureReports();
         chat.roundLines(status, log);

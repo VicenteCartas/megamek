@@ -236,7 +236,7 @@ public final class BoardSurfaceBlend {
         if (aqueous(a)) {
             // The bank includes the submerged continuation of higher land, including tall cliffs.
             return natural(b) && (b.elevation() >= a.elevation()
-                  || BoardGeometry.tuning().stepsBetweenTops() && a.elevation() - b.elevation() == 1);
+                  || BoardGeometry.tuning().transitions() && a.elevation() - b.elevation() == 1);
         }
         // Constructed faces keep their material all the way to the adjoining ground.
         return a == b || a.surface() != BoardScene.Surface.CONCRETE && b.surface() != BoardScene.Surface.CONCRETE;
@@ -313,7 +313,9 @@ public final class BoardSurfaceBlend {
         private static float sandHeight(TerrainVertex v) {
             float z = v.position.z;
             if (v.color.b <= .375f || v.color.b > .5f) { return z; }
-            float cover = (1 - v.color.g) * v.uv.y * BoardRelief.smooth(v.uv.x / SAND_DEPTH_METRES);
+            // The rock reaches the surface at one half (BoardRelief.Shade).
+            float loose = 1 - BoardRelief.smooth((v.color.g - .5f) / .3f);
+            float cover = loose * v.uv.y * BoardRelief.smooth(v.uv.x / SAND_DEPTH_METRES);
             return z + BoardRelief.metres(cover);
         }
 
@@ -556,7 +558,9 @@ public final class BoardSurfaceBlend {
                 interpolation += amount * cover.interpolation();
                 total += amount;
             }
-            return total > .0001f ? cover(weights, total, interpolation / total) : cover(at, z);
+            // A gentle bank reaches further out than the pools' shares do: there its own pool alone decides.
+            return total > .0001f ? cover(weights, total, interpolation / total)
+                  : sampleAt(at, around, cover(at, z), x, y, z, z, false).cut();
         }
 
         /** A cover query's result: as shown, before the ground below a column is cut back by height, and that ground's share. */

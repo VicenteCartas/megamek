@@ -5,7 +5,14 @@
 // The second repeat of every map is 2.37 times larger and turned by 34 degrees.
 const mat2 TURN = mat2(.8253, .5646, -.5646, .8253);
 const float MEADOW_STOPS = .14;
-const vec3 TROPICAL_GROUND = vec3(.13, .15, .065);
+// Dust pales the Moon's highlands.
+const float LUNAR_STOPS = .34;
+// Mean reflectance of each family's installed ground, as weathering leaves it, for the light it throws on what stands
+// in it: warm from sand, bright from snow. Dark grounds keep about a sixth, or shaded canyons turn black; red ones
+// give up some colour to the pale dust in the air. In BoardScene.Surface order.
+const vec3 GROUND_REFLECTANCE[12] = vec3[](vec3(.14, .17, .07), vec3(.24, .18, .13), vec3(.46, .33, .20),
+      vec3(.18, .17, .15), vec3(.29, .28, .25), vec3(.70, .73, .77), vec3(.18, .17, .18), vec3(.15, .14, .21),
+      vec3(.46, .31, .20), vec3(.30, .15, .09), vec3(.29, .28, .27), vec3(.13, .15, .065));
 
 // The inherited pigment controls multiplied display RGB before the former gamma-2.2 lighting boundary.
 // Their equivalent linear coefficient is gain^2.2. This cubic response around gain=1 stays within .17%
@@ -15,6 +22,22 @@ vec3 authoredPigmentGain(vec3 gain) {
     vec3 change = gain - 1.0;
     return 1.0 + change * (2.2 + change * (1.32 + .088 * change));
 }
+
+// Map peak p to e*p/(1+(e-1)*p), with positive derivative even at bright texture samples.
+// The one scalar preserves RGB ratios; it does not clamp separate channels or force a new white ceiling.
+vec3 lifted(vec3 c, float exposure) {
+    return c * exposure / (1.0 + (exposure - 1.0) * max(c.r, max(c.g, c.b)));
+}
+
+// The board file's own tint, on everything natural that is not water. A lighter tint than middle grey eases into
+// white, as every other lift does.
+const float ROCK_TINT = .8;
+vec3 tintedGround(vec3 c, float share) {
+    vec3 gain = mix(vec3(1.0), u_terrainTint, share);
+    float peak = max(1.0, max(gain.r, max(gain.g, gain.b)));
+    return lifted(c * gain / peak, peak);
+}
+vec3 groundReflectanceOf(float family) { return tintedGround(GROUND_REFLECTANCE[clamp(int(round(family)), 0, 11)], 1.0); }
 
 // The intentional elevation cue operates on completed linear reflectance in [0,1]. It is a presentation
 // treatment, not illumination. Apply after all other pigment gains so no later bound can flatten its detail.
@@ -28,12 +51,19 @@ vec3 levelGrade(vec3 c, float level, float extraStops, float dry) {
     float down = 6.0 * (1.0 - exp(-max(-level, 0.0) / 6.0));
     // Low ground is darker and warmer. Lift the high ground at the surface's own rate.
     c *= vec3(1.0, 1.0 - .01 * down, 1.0 - .04 * down);
-    float exposure = exp2((.10 + extraStops) * up);
-    float peak = max(c.r, max(c.g, c.b));
-    // Map peak p to e*p/(1+(e-1)*p), with positive derivative even at bright texture samples.
-    // The one scalar preserves RGB ratios; it does not clamp separate channels or force a new white ceiling.
-    c *= exposure / (1.0 + (exposure - 1.0) * peak);
-    return c * (1.0 - mix(.06, .127, dry) * down);
+    return lifted(c, exp2((.145 + extraStops) * up)) * (1.0 - mix(.06, .127, dry) * down);
+}
+
+// Wear and weather bleach parts of a step's crest, and damp and litter darken its foot. Its whole slope is darker than
+// the level ground above and below, all round: on the side facing the sun, light alone would leave all three alike. A
+// steep wall, dark enough on its shaded side, keeps its own tone. Distances are metres from the crest and from the foot;
+// wander (0 to 1) varies the bands along the edge. On turf, whose blades break up the shade, the slope is darker still.
+vec3 stepTone(vec3 c, float crest, float rise, float up, float wander, float turf) {
+    float side = smoothstep(.30, .62, up) * (1.0 - smoothstep(.84, .985, up)) * rise;
+    float bare = 1.0 - turf;
+    return lifted(c, 1.0 + (.36 + .24 * bare) * mix(.45 + .25 * bare, 1.0, smoothstep(.2, .6, wander))
+                * (1.0 - smoothstep(.1, mix(.5, 1.5, wander) + .7 * bare, crest)))
+          * (1.0 - vec3(.95, 1.0, 1.05) * (.27 + .08 * turf) * side);
 }
 
 vec3 levelGrade(vec3 c, float level) { return levelGrade(c, level, 0.0, 1.0); }
@@ -67,7 +97,7 @@ vec3 groundToneOf(bvec4 tests, vec3 albedo, vec3 world, float broad, float fine,
     if (tests.w) {
         // Exposed rims dry faster. The foot of a bank stays greener.
         float dry = rim * smoothstep(.3, .75, fine);
-        gain = mix(.96, 1.04, fine) * mix(vec3(1.0), vec3(1.17, 1.07, .97), dry);
+        gain = mix(.96, 1.04, fine) * mix(vec3(1.0), vec3(1.08, 1.045, 1.0), dry);
         gain *= mix(vec3(1.0), vec3(.76, .905, .89), foot * .55);
     }
     return albedo * authoredPigmentGain(gain);

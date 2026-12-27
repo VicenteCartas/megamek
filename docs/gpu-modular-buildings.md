@@ -23,7 +23,9 @@ weight's ordinary building (`TilesetScenery.ordinaryLook`); the former light for
 variant `battlements`, which an author chooses as any variant. The weights are civilian, light, medium, heavy, hard and castle-brian
 (`TilesetScenery.buildingWeight`). The rules know the four in the middle: a building's `BUILDING` type is its weight as
 they see it (a civilian building is light, a Castle Brian hardened), and only those two store their own in
-`BLDG_WEIGHT`. A look's kit is `data/models/buildings/<look>/<look>.json`; the kit file's format is
+`BLDG_WEIGHT`. A player reads the weight off the walls and the roof at any distance and at night: the stronger the
+building, the fewer its windows and the thicker its roof's edge (`tools/buildings/standard_buildings.py` lists the marks of
+each). A look's kit is `data/models/buildings/<look>/<look>.json`; the kit file's format is
 described in `data/models/buildings/README.md`. A structure asset names its file (`TilesetScenery.customBuildingFile`):
 `buildings/fuel_tanks/fuel_tank_light` is `data/models/buildings/fuel_tanks/fuel_tank_light.glb`. A fuel tank's kit follows
 its weight (`TilesetScenery.genericFuelTank`), as a generic building's does; the Classic model tileset has no entry for it.
@@ -35,7 +37,7 @@ switches at one zoom. Both far levels are made from the near one with its own ma
 shows or what is thinner than half a pixel; the far one reduces a wall bay to one flat face with its windows, bands and
 doors on it. Lamps and lit windows stay at every level. Their JSON's `hull` leaves out the roof body past the near level
 (`BayKit`); every level seats its roof at the same height (`GeneratedKit.seated`). A lone hex of four storeys of the
-six standard building kits draws 6,348 to 23,417 triangles near, 1,027 to 5,574 in the middle and 638 to 1,457 far.
+six standard building kits draws about 8,600 to 25,700 triangles near, 900 to 8,100 in the middle and 600 to 1,100 far.
 
 Every kit may carry connection pieces (`data/models/buildings/README.md`). The hex's own exits pick them
 (`ConnectedKit.reach`): a connected side runs the structure's whole height, lowered to the top of a neighbour of the
@@ -140,6 +142,12 @@ goes whole, so none of it covers a token.
 Picking keeps one triangle set per LOD0 piece and moves the ray into each placed piece's frame. It does not retain
 expanded triangles for every possible building combination. Picking is independent of the displayed LOD.
 
+What stands on a kit's flat roofs is a node of its own beside the roof's pieces (`-fit-N`, one a layout of the kit's
+`fittings`; `-alone` for a compact lone building, its places moved in and its pieces in their own size).
+`ConnectedKit.placements` turns it the way the building runs (`way`: through the hex where it can, else to its first
+neighbour), either way round, by the hex's seed (`Kit.fitting`). Before, a layout was built into the roof piece and
+stood the same way on every hex, whichever way the building ran, and a turned corner piece carried it along.
+
 A unit on a generated kit's roof is drawn on the roof's own surface (`GpuTerrain#roofLift`, `GpuBuilding.Assembly#roof`
 over the roof parts keyed `GeneratedMesh.ROOF_DECK`): a vault's sheeting, a raised deck. Parapets, fittings and aviation
 lights are other parts and never raise it. The lift is looks only, at most half a level, and fades out within a quarter
@@ -176,7 +184,7 @@ matching rims at the joints. They keep the cooling tower and chimney mouths open
 octagonal cap, and the works bay's three roof vents. Baked panels and bands carry the smaller details. At the far
 level, repeated courses form one shaft prism. The two farthest plant levels share this kit on the GPU.
 
-Each plant has its own pipework mesh. The four levels follow the hex width on screen with hysteresis. Below 80 px
+Each plant has its own pipework mesh; its valves and pipe joints are instances of shared pieces (`BoardIndustrial.lay`). The four levels follow the hex width on screen with hysteresis. Below 80 px
 the runs become strips, below 24 px the strips straighten, and below 16 px the pipes disappear. Near pipework has
 an 8 MB board budget (`BoardIndustrial.NEAR_PIPEWORK_BYTES`), spent on the chunks nearest the focus first.
 Outside the budget the machines keep their level and only the pipes switch to strips. Near pipework is fine from

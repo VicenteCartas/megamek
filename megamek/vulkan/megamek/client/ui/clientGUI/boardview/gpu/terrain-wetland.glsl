@@ -17,20 +17,21 @@ WetlandFloor wetlandFloor(vec3 world, vec3 worldDx, vec3 worldDy, vec3 face, boo
     float wet = wetness.x;
     float quick = fringe.z / wetland;
     float bare = quick;
-    float aa = max(.003, abs(dot(wetness.yz, worldDx.xy)) + abs(dot(wetness.yz, worldDy.xy)));
+    float aa = max(.003, 1.8 * (abs(dot(wetness.yz, worldDx.xy)) + abs(dot(wetness.yz, worldDy.xy))));
     float emerged = shore ? smoothstep(-.10, -.01, above) : 1.0;
     float supported = clamp((cover.y + cover.z) / wetland, 0.0, 1.0);
     // Moss can anchor to saturated banks between marsh levels; reflecting pools still need level support.
     float anchored = max(supported, smoothstep(.15, .80, face.z) * .9);
     float hummock = smoothstep(.50, .67, wet) * (1.0 - bare) * emerged * anchored;
-    float water = (1.0 - smoothstep(.39 - aa, .43 + aa, wet)) * (1.0 - bare * .45 - quick * .2);
-    water *= supported * smoothstep(.94, .995, face.z);
+    // Pools shrink where a slope, a dry neighbour or a draining lip takes their water. They keep a crisp waterline.
+    float held = supported * smoothstep(.94, .995, face.z);
     // A draining lip breaks into peat shelves before the drop. Leave uphill/shore waterlines level.
     if (!shore) {
         // Low-step rim distances refer to the original seam through the bank, not its receded plateau lip.
         float retreat = mix(2.5, 7.0, biomeNoise(world.xy / 2.0 + 19.0));
-        water *= smoothstep(retreat * .2, retreat, rim);
+        held *= smoothstep(retreat * .2, retreat, rim);
     }
+    float water = (1.0 - smoothstep(.40 - aa, .42 + aa, wet + .42 * (1.0 - held))) * (1.0 - bare * .45 - quick * .2);
     // Use the same texture-height competition as grass/soil contacts, preserving the native slope's detail.
     float deposits = materialWeights(vec4(1.0 - wetland, wetland, 0.0, 0.0),
           vec4(materialHeight, soilHeight, 0.0, 0.0)).y;

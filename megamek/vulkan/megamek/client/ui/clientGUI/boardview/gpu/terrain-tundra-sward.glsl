@@ -15,9 +15,9 @@ vec3 tundraSwardStands(vec2 metres) {
 // The sward's colour at a height up its blades, from the thatch at their roots (0) to their sunlit tips (1); `tone`
 // is each blade's own, 0 to 1.
 vec3 tundraSwardColor(vec3 stands, float height, float tone) {
-    vec3 straw = mix(mix(toLinear(vec3(.45, .40, .24)), toLinear(vec3(.86, .78, .52)), height),
-          mix(toLinear(vec3(.42, .33, .14)), toLinear(vec3(.83, .68, .33)), height), stands.z);
-    vec3 russet = mix(toLinear(vec3(.33, .21, .11)), toLinear(vec3(.70, .40, .19)), height);
+    vec3 straw = mix(mix(toLinear(vec3(.38, .34, .22)), toLinear(vec3(.80, .74, .54)), height),
+          mix(toLinear(vec3(.36, .29, .15)), toLinear(vec3(.76, .63, .36)), height), stands.z);
+    vec3 russet = mix(toLinear(vec3(.28, .19, .12)), toLinear(vec3(.61, .39, .23)), height);
     vec3 green = mix(toLinear(vec3(.22, .27, .11)), toLinear(vec3(.56, .59, .26)), height);
-    return mix(mix(straw, russet, stands.x), green, stands.y * (1.0 - stands.x)) * mix(.84, 1.12, tone);
+    return mix(mix(straw, russet, stands.x), green, stands.y * (1.0 - stands.x)) * mix(.70, 1.26, tone);
 }

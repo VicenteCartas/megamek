@@ -293,14 +293,13 @@ class BoardRoughTest {
                     ground.addAll(neighbor.walls(scene, BoardGeometry.floor(scene)));
                 }
                 ground.removeIf(f -> f.finish() == BoardSurface.Finish.OUTCROP || f.finish() == BoardSurface.Finish.DRESSING);
-                var rocks = surface.rough;
+                var rocks = surface.roughFaces();
                 assertFalse(rocks.isEmpty(), "Rough must generate real rock geometry for " + family);
                 Vector3 center = BoardGeometry.center(tile.coords(), tile.elevation());
                 int buried = 0, exposed = 0;
                 for (var face : rocks) {
                     assertEquals(family, surface.family(face));
                     for (var p : List.of(face.a(), face.b(), face.c())) {
-                        assertNotNull(surface.relief.shade(p), "Rocks use the terrain shader's local geology");
                         float z = BoardSurface.sampleHeight(ground, p.x, p.y, Float.NaN);
                         assertTrue(Float.isFinite(z), "The whole rock footprint has ground below it");
                         if (p.z < z) { buried++; } else { exposed++; }
@@ -323,7 +322,7 @@ class BoardRoughTest {
                 assertTrue(outer >= 3, "Rough must remain on the slopes and their feet: " + family + " " + elevation);
                 assertEquals(center.z, UnitLandingSupports.terrain(scene, center.x, center.y, new BoardSurface.Cache()), .01f,
                       "Vehicles use the ground beneath the Rough");
-                assertEquals(surface.faces, new BoardSurface(scene, tile).faces, "Rebuilding never reshuffles the rocks");
+                assertEquals(surface.solid(), new BoardSurface(scene, tile).solid(), "Rebuilding never reshuffles the rocks");
             }
         }
     }

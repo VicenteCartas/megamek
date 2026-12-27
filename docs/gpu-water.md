@@ -112,7 +112,9 @@ support contour remain fixed. Level molten banks keep a flat shelf down to a nar
 lip; beside a short descent lava uses the water's graded bank.
 
 `terrain-sculpt.frag` uses its existing broad/fine material fields to vary the
-soil/gravel margin above the waterline, with a narrower damp strip inside it.
+soil/gravel margin above the waterline, with a narrower damp strip inside it. Above that strip `mesh.frag` keeps the
+bank half as dark for another 0.9 to 2.4 m, farther up some stretches than others. Stones that stand in a channel also
+carry a dark skin of silt and algae, which thins out towards their tops.
 The material fade spans the full exposed bank with linear coverage, rather than
 stacked height smoothsteps that compress it into a sharp strip. Both effects
 fade below the dry rim to preserve the adjoining land's material. This
@@ -141,12 +143,18 @@ Still, open clear water deposits fine sand along low natural shores. The
 On a DESERT shore the sand picks up a warmer ochre tint in proportion to
 the desert cover. The hardpan remains visible inland. The same rules for
 currents and lake size keep river and pond banks free of beach sand.
+The strip is a narrow rim along some shores and a broad beach along others, changing over a few hexes.
+A steep bank up to a level high behind it is a dune face: the sand covers its foot, lies bare between the turf above
+and thins out into the grass at the rim (`beachCover`, whose third part also replaces the bank's soil).
 Mapped SAND beside such a shore lies smooth under the wash and gives way to
 the wind ripples inland. Beside a river or a pond the ripples run to the bank.
 No ridges follow the shoreline: parallel to a hex edge they read as raked. Where
 a river meets a beach, both banks and the shallow bed use distance from the
 same shoreline, with the tallest pebbles showing through the sand first.
-The sandy shelf gives way to gravel 0.25 to 0.6 levels below the waterline.
+Under the sea the sand runs on over the whole floor and thins out within 11 m of water whose bed is not sand, such as
+a river's mouth (`TerrainShore.appendFloor`, `beachFloor`). It reaches a few decimetres up the dry bank, where the
+beach takes over: carried to the bank's edge it would end there in a straight line. Elsewhere the shelf gives way to gravel 0.25 to 0.6 levels
+below the waterline. Steep submerged faces stay rock.
 
 At the foot of a raised dune, `BoardSurfaceBlend` samples the layer exposed
 at the bank's elevation. The same layer supplies the shallow bed. In depth-zero
@@ -178,7 +186,10 @@ this reuses the existing vertex layout. Desert and Mars depth-zero surfaces mix
 their original near-water sediment curve 50/50 with the broader deposit curve.
 Their deeper beds retain the existing deposit textures and treatment.
 
-Exposed depth-zero bars keep their existing relief above water. During bed material
+Exposed depth-zero bars keep their existing relief above water. They follow one world-space field
+(`BoardSurface.shallowBed`), sampled on `SHOAL_RINGS` contours a hex, and run on across a bank or the mouth between
+two depth-zero hexes, which both shape it alike. Towards deeper water and over the centre, where a unit stands, they
+sink to the game's depth. During bed material
 preparation, the portions outside water coverage retain their own pool's height
 and depth-zero marker too. This lets the same sediment fade cross the waterline
 instead of cutting directly to dry grass or sand along clipped triangles, which
@@ -319,7 +330,9 @@ keeps the bed submerged even there.
 At water level the screen-space refraction search can fall short of the bed
 and stretch an image of the submerged bank across the pool. Where the
 sample is much shallower than the local column, the shader fades that image
-into scattered light. Surface contacts and steep drops keep their detail.
+into scattered light. Surface contacts and steep drops keep their detail. Looking
+across a near bank, the sample jumps from its crest to the deep bed behind, so the seen path is capped at 2.2 times the
+local depth and the water's edge stays soft.
 
 Speed increases with the height lost. Whitewater builds below the lip and decays
 into the receiving pool. A fixed noise sample on agitated pixels anchors the
@@ -327,6 +340,10 @@ breaking crests to the bed. The distance to the bank shapes the strands of foam
 that trail through constrictions. Each phase forms its own foam before the
 phases crossfade. Two finer samples from the same mipmapped texture, one per
 phase on flowing or agitated pixels, break up the foam and scatter the highlights.
+Even dense foam is torn into lace, because a whole patch reads as something floating on the river. In a rapid the bed
+heaps the water into rolls with dark tongues between them, and fixed eddies bend the threads of foam, which would
+otherwise line up the tiles of the detail map (`water-river.glsl`). Foam gathers along some reaches of a bank and
+leaves long quiet ones between them, except on a descent.
 The moving phases pick up fresh texture at zero weight as the cycle repeats.
 On a descent the foam travels across the shelf and down the face. Both
 phases use the undisturbed elevation as well as horizontal travel, including
@@ -334,7 +351,15 @@ when filtering their texture footprints. The flow blends fixed channel
 bearings where it bends. In steep gaps narrower than a current sample,
 the downhill slope restores surface motion lost to the neighbouring rock.
 Raised crests break into whitecaps and the suspended air softens the light
-from the bed.
+from the bed. A crest lights up from inside only when seen towards the sun; from above it is a little paler
+than its trough. Seen from above the water reflects little, so the sunny side of each wavelet is drawn brighter
+than its far side (`wavelets`, `water.frag`). Up close (full strength under 17 cm a pixel, gone at 33 cm) the ripple band
+is raised, more so in calm air, and sampled again a little down its own slope, which draws the crests narrow and the troughs
+wide; without that the surface read as blurred paint. A finer copy crosses it, because the band's own waves are decimetres
+long. That costs one more ocean sample per pixel up close. The long waves together and the ripples on them each have
+their steepness limited (`waveSlopes`, `water-river.glsl`): a face steeper than a breaking wave turned away from the
+eye and became a flat pale slab in a gale. Thin foam keeps some of clear water's blue, and a whitecap's edge is torn by the
+same capillaries as the foam of a river.
 A level reach marked as rapids can still churn without a net downstream
 direction when there is no inferred outlet.
 
@@ -378,8 +403,10 @@ from pools below them.
 
 The first strip of the waterfall mesh lies flat between the river and the
 crest. It keeps the river's depth, agitation, foam and reflections. The bed
-under a full-width approach stays submerged. As water turns over the lip,
-moving streaks of entrained air break up the transition to the falling sheet.
+under a full-width approach stays submerged. The whole river passes the lip in
+one deep, fast tongue, so the bed fades from view there. The tongue rolls over
+the edge clear and green. Air turns it white, at once where the water is thin
+and after a few metres where it is deep.
 
 `GpuWaterfall` measures the vertical drop from the crest to each row of
 the sheet. One level is six metres whatever the displayed level height.
@@ -389,24 +416,60 @@ is `sqrt(2 * dropMetres / 9.81)`, about 2.21 seconds for four levels.
 Foam and spray use the arrival time at the local height of the receiving pool.
 Each column samples that height at its final horizontal position, including
 the outward bend of the stream. This keeps the impact on sloping water.
-Joined crests share a speed and texture phase at the corner.
+Joined crests share a speed and texture phase at the corner. Deep tongues carry
+farther than the thin veils beside them, so the curtain is not a flat wall.
 OpenGL and Vulkan use the same `water-sheet.glsl` and `water-discharge.glsl`.
 The coordinate along the crest and the time a packet left it determine which
-strands are thick, thin or separated. The river current, falling sheet,
-foam and spray share a clock that advances at the square root of the scenario
-gravity in g. Changes in gravity preserve animation phase. Wind and rain
-keep their own timing.
+strands are thick, thin or separated. `WaterDetail.curtainBytes` computes their
+pattern once, as the second layer of the detail map. It lets drops fall from
+clumps that hold together in front and shed filaments behind, which is how a real
+fall comes apart. An exposure draws every drop out along its fall, as an eye or a
+camera sees it: a frozen instant looks like chips of paint. `water-sheet.glsl` lays great bursts, ropes and fine drops over
+each other. The ropes wear away on the way down and the finer drops, held back by
+the air, take over. The texture's V axis is time, so gravity stretches every clump.
+Foam is lit from all round and lets the sun through where it is thin. The folds
+between the tongues lose the sun first and keep the cool light of the sky. The
+curtain takes only part of the cliff's shadow, because light spreads inside it, and
+`spraySun` averages that shadow over several metres of falling water, so that it has
+no edge.
+Where little water leaves the lip the curtain stays torn and wet rock shows between its streams. It ends in whole
+streams: the last trickles beside it fade out, or they would hang before the rock as loose dashes. Only right above the
+pool does spray close it and hide the waterline behind it.
+
+A second, open layer flies up to a metre ahead of the curtain. Only the densest
+strands survive in it (a pool agitation of -1 marks its vertices). It gives the
+curtain depth and a ragged outline where a single sheet would show a smooth edge.
+The strands blend softly, so they are drawn after all the curtains. The free sides
+of a fall spread as they drop, a trickle less than a broad stream.
+
+The river current, falling sheet, foam and spray share a clock that advances at
+the square root of the scenario gravity in g. Changes in gravity preserve
+animation phase. Wind and rain keep their own timing.
 
 The bottom row supplies each spray launch with a position, crest coordinate,
 travel time and thickness. The vertex shader samples the arriving water at
 launch. An open gap stops new spray while the droplets already in flight
-finish their arcs. Mist drifts with the recent wind. The upper limits per
-mouth are still 80 puffs, 64 beads and 12 mist sprites. No readback or
+finish their arcs. Mist drifts with the recent wind. The splash and the mist
+grow with the height of the fall, and mist hangs in the air longer below a tall
+one. A puff takes its shadow from its middle, so a shadow fades through the spray
+instead of cutting across it. The sun lights each puff as a round billow, and the
+wider a puff has spread, the thinner it is. Seen from straight above, where the whole depth of the mist lies in the
+view, it is half as dense, so the hexes of the pool stay readable. At a free side the spray flies in front
+of the fall, because a single billow over the bank looks like smoke. The
+upper limits per mouth are 80 puffs, 64 beads and 28 mist sprites. No readback or
 per-frame mesh update is needed.
+`VulkanWater.writeSprayRates` also wets the walls on both sides of a fall. Behind
+and beside a tall curtain the rock is wet up to the lip.
 
 The receiving pool uses two segments of that landing line for foam and
-agitation. Foam persists between surges and travels outward. The sheet fades
-into the boil as it enters the pool. Both renderers draw the pools first,
+agitation. Its width and the height of its waves grow with the time the water fell. Waves need .6 of a
+gravity-scaled second for each radius of the impact (`waterImpactTime`).
+Falls that touch count their crest coordinate on from one to the next
+(`WaterField.joined`), which keeps the pattern of the foam whole below a shared
+corner. A pool takes its foam from every fall within two hexes. Foam persists
+between surges, travels outward and drifts past the boil in rafts and flecks. The
+spray also spreads the sunlight over the pool, so shadows are softer near a fall.
+The sheet fades into the boil as it enters the pool. Both renderers draw the pools first,
 then the falling sheets and finally the spray.
 
 In Vulkan, the gradient of the landing distance steers ripples away from the
@@ -465,43 +528,61 @@ displaces the surface, `water-river.glsl` carries foam and ripples with the
 current and `water-sheet.glsl` shapes free falls. The spray pass uses
 `water-spray.glsl` for flight and `water-spray.frag` for shading.
 
-`WaterField.palette` selects clear, Mars, volcanic or hazardous water.
-`water-optics.glsl` supplies the absorption and scattering shared with
+`WaterField.palette` selects clear, Mars, volcanic or hazardous water. A board file's water tint (`BoardTint`) is a
+dye: the purer its colour, the more it replaces the water's own green and blue (`waterDyed`), and a grey one only
+lightens or darkens it. It also takes the place of the Mars and volcanic stains (`waterPalette`). Hazardous liquid
+keeps its colour. Dyed water stains its shallows less than Mars and volcanic water, so its edge fades in over the bed.
+`water-column.glsl` supplies the absorption and scattering shared with
 submerged ground. Compatible neighbouring water at the same level blends
 optical inputs. Ice and magma retain their own materials.
 
-Water retains its original added optical tint over the first 0.05 depth levels
-and minimum surface opacity over the first 0.1 levels. Depth-zero water has only
-about 0.056 levels over its bed, so a wider ramp makes it appear almost dry.
-The surface and submerged terrain share `waterTransmission`; the land-material
-fade does not increase water transparency. Shallow water takes its colour from the
-bed seen through it, stones and caustics included: the surface adds only what a
-deepening column scatters back (nothing in the first 0.1 levels, all of it by 1.6).
-A river's gravel bed is drawn 2.6 times paler under more than 0.1 levels of water
-(`terrain-sculpt.frag`), as washed gravel is paler than its banks' soil.
+Depth-zero water has about 0.056 levels over its bed. The surface and submerged terrain share
+`waterTransmission`, which builds the tint over the first 0.05 levels and caps transmission at 100% in each
+colour channel. A coloured liquid keeps 2.7 times its stain there so a red river stays red across its fords.
+Inland, the film absorbs less than the water below it, most of all blue, so depth 0 stays lighter and clearer than depth 1
+from straight above too.
+As the column deepens, clear water scatters back a share of each colour according to how much it absorbs.
+
+`waterBody` brings the minimum opacity up to 30% over the first 0.06 levels in clear inland water and 0.10
+elsewhere. The inland ramp fits the shallow shelf so the brightest band no longer outlines the deeper pool.
+Less light returns through this thin layer over gravel than over bright coastal sand. The two grades blend
+with the same `waterCoast` field as the rest of the column.
+
+Washing away fine soil lightens sand and gravel by the same 35% (`washedBed`). In `mesh.frag` the gravel
+sampling footprint grows over the first few decimetres of water, varying with the sediment so larger stones
+remain distinct. Deeper down the length of the light path sets the footprint. In shallow water, ripples
+modulate the light returning from the visible bed as well as the water above it. Focused sunlight builds
+more gradually below the surface than reflected light does above it (`shore-wetting.glsl`).
+The first 0.012 levels keep the soil's own tone, or the still colourless edge of the water would draw a pale line.
+Over the last 0.035 levels before the waterline the surface thins to a film (`water.frag`), and the bed keeps the
+sun's glint that the surface gives up there (`boardSurface`), so the two meet without a step. Foam and the water
+against a wall keep their full strength.
+A crest glows from inside when seen towards the sun and hardly at all from above. A level orthographic lake can mirror
+the sun across the whole screen, so there only a trace of that sheen stays on the waves; the sky they reflect draws
+their relief. A clear sky is pale and bright low down and deep blue overhead (`water.frag`), and a steep face mirrors
+the next wave and through it the sky, never the land. Up close finer ripples cross the shortest simulated waves.
+With water effects off no wave moves, but the still ripples of the detail map keep pools from lying dead flat.
 
 Clear water comes in three kinds that grade into one another, at 6 m a level
-(`water-optics.glsl`, the file-scope `waterCoast` and `waterOpen` that whoever shades
+(`water-column.glsl`, the file-scope `waterCoast` and `waterOpen` that whoever shades
 water sets first):
 
 | Kind | Where | Bed light kept at 1 / 2 levels (green) | Tone |
 |---|---|---|---|
-| Running (`waterCoast` 0) | where the surface current runs | 29 % / 9 % | blue-green |
-| Coastal (`waterCoast` 1) | still water: ponds, lakes, a sea along its coast | 15 % / 2 % | sea-green |
-| Open sea (`waterOpen` 1) | still water far from land | as coastal | blue |
+| Inland (`waterCoast` 0) | rivers, ponds and small lakes | 25 % / 7 % | green, over gravel |
+| Coastal (`waterCoast` 1) | a sea or a large lake along its coast | 46 % / 23 % | turquoise over sand, then teal |
+| Open sea (`waterOpen` 1) | the same water far from land | as coastal | blue |
 
-The surface and the cut at the board edge use the same current and distance from
-land at the undisplaced position. Turning off water effects leaves these inputs
-intact. `waterColumn` sets `waterCoast` to one minus the flow share, so a river's tail
-into a lake blends over a few hexes. `waterOpen` rises smoothly from 0 within 60 m
-of land through 0.5 at 120 m to 1 at 180 m (`waterOffshore`, `water-wave.glsl`). That
-distance is the lower half of `GpuWaterExposure`'s texture, two chamfer sweeps over
-its lattice when water coverage changes, read on the surface's vertices; it follows
-the coastline, where the four directional fetches would draw a box. The coastal
-attenuation, about 0.40 red, 0.12 green and 0.18 blue per metre for a light path of
-2.45 times the depth, is the clearest coastal water type as remembered from the
-standard tables, not looked up; the running kind is a clear sea's. The existing depth field and opacity
-cap remain in use. The cut reads the current once from the existing water field.
+`TerrainShore.sea` decides between the first two once per hex: the sea is open water (a body with a hex three or more
+steps from its shore) that holds still. The same set of hexes gets the beaches and the sandy floor, so the colour of
+the water and of its bed change together. Deciding by the current at each pixel instead would draw a rim of sea water
+along the slow edges of every river. `GpuWaterExposure` stores the sea's share of the water within about a hex in the
+alpha of its lower half (`waterSea`, `water-wave.glsl`), so a river's mouth blends into the sea, and land counts for
+neither. `waterOpen` rises smoothly from 0 within 60 m of land through 0.5 at 120 m to 1 at 180 m (`waterOffshore`):
+far earlier than in nature, so that open water reads on the map. That distance is the red of the same lower half, two
+chamfer sweeps over its lattice when water coverage changes; it follows the coastline, where the four directional
+fetches would draw a box. The absorption and the tones are set by eye. The existing depth field and opacity cap
+remain in use, the cut at the board edge uses the same kinds, and turning off water effects leaves them intact.
 
 `GpuOcean` runs three 128×128 cascades over 250, 55 and 12.5 metre patches, side
 by side in one texture, so each transform stage is one draw for all of them: 16
@@ -608,19 +689,16 @@ towards land, so the crests slow as they approach. Wave sets arrive at different
 times along a beach. Two scales of the existing water noise travel with
 each breaking crest, leaving patches of foam that thin behind it.
 
-Both backends use `coastBreakers` in `water-river.glsl` for the incoming
-wave, broken foam and retreat. Vulkan samples the shore field in the water
-fragment shader. It uses the incoming swell and wind chop before shallow-water
-damping, so the lee of an island and small calm ponds stay sheltered. The
-gravity-adjusted liquid clock drives the wave sets. The wash moves within
-the water mesh and the terrain shader supplies the darker wet margin.
-OpenGL also projects the wash onto sandy banks using the same timing, with
-the bank height limiting run-up.
+The water fragment shader uses the incoming swell and wind chop before shallow-water
+damping, so the lee of an island and small calm ponds stay sheltered. The gravity-adjusted
+liquid clock drives the wave sets. The water and terrain shaders sample the same `shoreWave`
+as a sheet runs up a sandy bank. Bank height limits the run-up. Water drains between
+pebbles and grass blades on exposed bars, so `mesh.frag` reduces the reflective film and
+foam by the share of gravel and turf still visible through the sand.
 The water level used for picking, movement and support stays fixed.
 
-A current raises its own surface (`water-pool.glsl`, by the current's share
-`running`): riffles a few metres long that travel with it and take the light (the
-rapids' detail read, at a lower strength), and foam where it has a cause. One
+A current raises riffles a few metres long that travel with it and catch the light
+(`riverDetail` and `riverSlope` in `water-river.glsl`). One
 field read 0.3 hex widths upstream tells where the current comes out of open water
 onto a bank, a bar or a rock (the bank is nearer here than it was upstream) and
 where land lies just upstream (the lee of a point or a rock). Within 0.2 hex widths
@@ -661,11 +739,11 @@ cannot carry a fall's fast approach into a lake as rapids. Changes to this deriv
 map use the existing field/chunk invalidation, including removal of an inlet.
 It does not change routed flow or gameplay state, and distant lake interiors stay still.
 
-One continuous current-speed blend (0.001–0.10 hex widths/s) controls river detail,
-wind-wave suppression and shore wash. A visual bottom-drag approximation slows
-surface advection and damps ripples across shallow columns (0.02–0.45 levels),
-including depth-zero shelves. It uses the continuous optical depth, with no
-separate depth-zero surface switch; it is not a discharge or hydraulic calculation.
+The current-speed blend (0.001–0.10 hex widths/s) controls river detail, wind-wave suppression and shore wash.
+Bottom drag slows surface advection across shallow columns (0.02–0.45 levels). Over a shoal, `water.frag`
+uses the difference between the routed and slowed current shares to retain short ripples. This also keeps
+draining surf from doubling up on river foam. Drifting foam thins over the shelf while fresh foam still
+forms at standing crests. These effects follow continuous depth and leave transport speed unchanged.
 A full current's banks take no
 lake surf, surge or wind-drifted foam band. Descents and falls keep their own
 agitation. Running water is too narrow for the wind to raise a sea on it. Above a light breeze
@@ -702,9 +780,11 @@ receives them through `shadeSurface`.
 
 Orthographic views use a soft ceiling on direct sun glare: their parallel camera
 rays can put every level water surface at the mirror angle simultaneously.
-`WATER_ORTHOGRAPHIC_GLARE` in `water-lighting.glsl` limits this contribution to
-45% of the sunlight on white level ground, easing in above half that limit.
-Weak glints stay unchanged and highlight colour is preserved. This is a readability
+A glint (`water.frag`) grows with its square while it is weak and levels off at 1.5 % of the sunlight on white level
+ground, so only a trace of sheen stays on the waves. Its lobe is as wide as that of a surface of roughness .42 or more:
+a sharper one lights single facets, and a stronger limit strews a lake with flakes that read as scraps floating on it.
+At up to 33 cm a pixel a finer copy of the shortest waves breaks the glare up.
+Highlight colour is preserved. This is a readability
 choice at normal exposure, not a physical reflectance limit. It applies to pools
 and waterfall sheets with effects on or off; perspective reflections, sky/cloud
 reflections, local-light reflections, foam and the shared scene exposure remain

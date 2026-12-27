@@ -19,10 +19,10 @@ final class GpuBuilding {
 
     /**
      * {@code junctions}: {@link ConnectedKit#junctions} where the kit holds them, else empty. {@code doors}: the hex's
-     * large doors, bays blocked by terrain and damaged walls.
+     * large doors, bays blocked by terrain and damaged walls. {@code fitting}: {@link ConnectedKit.Kit#fitting}.
      */
     record Recipe(List<String> modules, List<Integer> reach, BuildingInteriors interiors, boolean stepped,
-          List<Integer> junctions, KitDoors.Layout doors) {
+          List<Integer> junctions, KitDoors.Layout doors, int fitting) {
         boolean brokenRoof() { return doors.damage() != null; }
 
         int floors() { return interiors == BuildingInteriors.NO_FLOORS ? 1 : modules.size() - 1; }
@@ -150,7 +150,7 @@ final class GpuBuilding {
             doors = new KitDoors.Layout(doors.doors(), doors.blocks(), BuildingDamage.of(levels, reach, capped, seed, ruin));
         }
         return new Recipe(select(kit.roles(), levels, seed), Arrays.stream(reach).boxed().toList(), policy, stepped,
-              junctions, doors);
+              junctions, doors, kit.fitting(seed));
     }
 
     static List<ConnectedKit.Placement> placements(ConnectedKit.Kit kit, Recipe recipe, int lod) {
@@ -161,7 +161,8 @@ final class GpuBuilding {
 
     static List<ConnectedKit.Placement> modules(ConnectedKit.Kit kit, Recipe recipe, int lod) {
         return ConnectedKit.placements(kit, lod, recipe.modules(), recipe.reach().stream().mapToInt(Integer::intValue).toArray(),
-              0, recipe.stepped(), recipe.junctions().isEmpty() ? null : recipe.junctions().stream().mapToInt(Integer::intValue).toArray());
+              0, recipe.stepped(), recipe.junctions().isEmpty() ? null : recipe.junctions().stream().mapToInt(Integer::intValue).toArray(),
+              recipe.fitting());
     }
 
     private static void require(boolean condition, String message) {

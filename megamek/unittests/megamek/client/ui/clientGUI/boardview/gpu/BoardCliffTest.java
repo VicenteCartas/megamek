@@ -143,6 +143,20 @@ class BoardCliffTest {
 
     @ParameterizedTest
     @ValueSource(ints = { 1, 2 })
+    void onlyASlopeOfTwoLevelsOpensOntoItsRock(int levels) {
+        BoardScenes.withTransitions(true, () -> {
+            BoardScene scene = island(CENTER, levels, 0);
+            BoardSurface surface = new BoardSurface(scene, scene.tile(CENTER));
+            var rock = surface.walls(scene, BoardGeometry.floor(scene)).stream()
+                  .flatMap(f -> List.of(f.a(), f.b(), f.c()).stream()).map(surface.relief::shade)
+                  .mapToDouble(BoardRelief.Shade::level).summaryStatistics();
+            assertEquals(levels == 2, rock.getMax() > .8, "Its ledges tell two levels from one");
+            assertTrue(rock.getAverage() < (levels == 2 ? .4 : .001), "It must not read as a cliff: " + rock);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 1, 2 })
     void onlyMarkedDirectionsUseCliffsAndKeepTheirActualHeights(int levels) {
         BoardScenes.withTransitions(true, () -> {
             for (Coords upper : List.of(CENTER, new Coords(2, 2))) {
@@ -164,8 +178,8 @@ class BoardCliffTest {
                               points.stream().mapToDouble(p -> p.z).max().orElseThrow(), .001);
                         double rock = points.stream().map(surface.relief::shade)
                               .filter(s -> s != null && s.kind() == BoardRelief.Kind.CLIFF)
-                              .mapToDouble(BoardRelief.Shade::level).max().orElseThrow();
-                        assertEquals(cliff, rock > .99, "Marked edges expose rock; other edges retain soil slopes");
+                              .mapToDouble(BoardRelief.Shade::level).average().orElseThrow();
+                        assertEquals(cliff, rock > .6, "A marked edge is rock, any other a slope of mostly loose ground");
                     }
                     Vector3 anchor = BoardGeometry.center(upper, levels);
                     assertEquals(anchor.z, surface.height(anchor.x, anchor.y), .001f);

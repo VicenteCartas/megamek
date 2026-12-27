@@ -37,10 +37,14 @@ Tall natural transitions use elongated joints along a shared oblique strike.
 The same joints connect vertical ribs, breaks in the caprock and deposits at the
 foot. Smaller slopes keep their soil mantle and quieter jointing. Fallen-block
 groups sample recesses in the actual shaped face; they reuse
-the existing candidate count, assets and clearance checks. The sampling grid stays
+the existing assets and clearance checks. A high wall with a dry foot leaves the most and the largest. The sampling grid stays
 fixed across dressing LODs. No additional terrain subdivisions are introduced.
 The transition band and rock relief share the talus-height field; fallen blocks
 use it too, so the deposit does not repeat a uniform horizontal band.
+The heap of blocks takes about a sixth of the wall and never more than some three metres, so a cliff is mostly rock. On
+the Moon it is a drift of dust instead, up to about a third of the wall (`BoardRelief.talusHeight`).
+Where a rock wall ends between two natural banks (three levels at one corner, no road or concrete), the banks
+give way over .55 of a level instead of .35 (`BoardRelief.wallEnd`), or its end shows a dark crease.
 
 Grass/dirt and snow use soil/cover mantles on small steps, exposing rock on taller
 faces. Desert, Mars and rock retain steeper geological profiles. Unmarked one- and
@@ -84,6 +88,13 @@ lip and patches on the shoulder, including overhead views with grass blades hidd
 and darkens the soil under the lip into a root mat, half a metre to a metre of dark topsoil
 before the paler subsoil of the face. From 100 projected pixels per hex the grass
 engine's rim blades hang over both contours; see [grass rendering](gpu-grass-rendering.md).
+A gentle step of one level keeps its turf whole: light and shade mark it. A higher one (`openedTurf`), or one steeper
+than about 55 degrees such as the bank above a river, opens onto earth between clumps of turf (`cliffRoles`), dense at
+the rim and sparse at the foot, and scarcer as the rise gains height. Dry ground carried up beside a road's ramp follows
+the step it runs into: its turf opens as that step's does (`wornSoil`), and it bares rock (`cutBank`) only beside a step
+that is itself a cliff, so the two meet without a seam. Rain runs off a bank's bared earth, so it is paler than the damp soil under the
+sward; behind a beach it is sand (`beachCover`, see [water](gpu-water.md)). Turf and soil share
+their contact by height gradually instead of competing for it, so its edge does not become a cut-out from afar.
 A meadow dries towards any convex rim only in patches (`groundToneFor`), never as a
 yellow band tracing every edge. At the river, the exposed soil continues through
 the waterline and fades under the submerged gravel. The same depth threshold
@@ -95,6 +106,14 @@ its own material down to the foot, without a rock foundation or fallen rubble.
 Along a level paved edge, the adjacent soil blend refines its interior while preserving
 both slab endpoints. Adding a midpoint to only the soil side can expose a hairline
 crack when the GPU rounds the projected positions.
+In the shader the neighbouring ground creeps over that straight edge: `VulkanScene.pavedEdges` lists each level edge
+between paving and soil with the neighbour's material and family, and `kerbCreep` (`terrain-footprints.glsl`) spreads its
+crumbs or turf over the slab in lobes, some three metres at most, with a ragged seam between them, toned and worn as
+the ground they come from (`familyPigment`; turf goes through `grassSurface`, as the meadow beside it does). Cracked desert and mineral ground carries its plates on to that ragged edge (`bankDeposits`). Thin dust
+drifts up to 9 metres further in. A side that a road or railway crosses stays clear.
+Weathering (`yardAge`, `terrain-concrete.glsl`) tones each pour of three by three slabs apart, repairs a few slabs paler
+or darker, and adds stains, old spills and a crack across about one slab in six; weeds root in the joints where the
+board has turf.
 A natural step of up to two levels above paving, a paved road included, slopes back inside its own hex
 (`BoardRelief.room`, `band`), so its foot ends on the paving's straight edge; a roadless cliff stands on that edge.
 A bank's corner that stays on the lattice beside paving (a paved road changing level, a road ramp, lower natural
@@ -170,12 +189,12 @@ These are art-directed surface responses, not erosion simulation or measured sca
 | Rock | More pronounced mineral fissures | Clearer abraded edges |
 | Concrete ground | Restrained grime in the existing pores | Original aggregate; no artificial bright crest outlines |
 | Snow | Irregular grey-blue compaction in granular crust | Restrained cool grain highlights; no repeated waves |
-| Lunar | Neutral regolith pockets | Pitted mineral rims; no wind/water treatment |
+| Lunar | Neutral grey regolith, darker in its pockets | Pitted mineral rims; no wind/water treatment |
 | Fungus | Worn colonies reveal mauve tissue | Raised skin retains the source's mauve/cyan hues |
 | Desert | Soft sandstone varnish in recesses | Restrained abrasion on rock plates |
 | Mars | Rust-coloured dust pockets | Lighter mineral ridges |
-| Volcano | Ash-darkened cold basalt pores | Slightly cooler exposed edges |
-| Tropical | Worn organic cover exposes soil | Warm dry litter highlights |
+| Volcano | Cold basalt pores under a film of pale ash that lifts the whole ground | Slightly cooler exposed edges |
+| Tropical | Worn organic cover exposes soil | Warm dry litter highlights, the fallen leaves' shine held back so they do not speckle from above; broad patches lean to moss or to dry litter, bare rock and fallen stone to neither |
 
 These responses use the **final** material blend weights, including authored
 mixtures and windows through sand onto the substrate. A material boundary does
@@ -198,7 +217,8 @@ they inherit the ground-family response, with damp ground reducing dry wear and
 wetland pools suppressing it. Submerged beds and active magma/cooling-crust
 materials omit the pigment effect. Pigment wear applies to sculpted ground tops and
 the level toe and lip of natural banks, fading as they steepen, so a bank meets its
-foot in the same worn tone; cover erosion shares the natural top/slope material mix so the rim contact stays
+foot in the same worn tone (the moss of tropical ground holds on to banks up to some 50 degrees); the mineral finish of the
+level ground likewise fades in over a bank as it flattens out; cover erosion shares the natural top/slope material mix so the rim contact stays
 continuous. The control does not affect separately drawn roads, buildings,
 vegetation or units.
 
@@ -206,7 +226,7 @@ vegetation or units.
 
 `GpuGroundDamage.COMBAT_SCARS` (also default `true`) controls runtime combat marks.
 Their shared terrain/grass mask sampling lives in `terrain-damage-mask.glsl`,
-with the ground material response in `terrain-damage.glsl`. Combat marks use
+with the material response of ground and walls in `scar-material.glsl`. Combat marks use
 the attack effects' captured endpoints and contact times, then sparse,
 mipmapped image tiles sampled in the existing sculpted-ground pass. They change
 colour, roughness and lighting normals, not geometry or game rules. Their stronger
@@ -354,16 +374,93 @@ Corner relief fades over the tangent space left by both transition bands and rou
 corners. Using the original edge length let adjacent columns reverse into a hanging
 strip in Mines 1; the corrected fade keeps the shared endpoints and triangle count.
 
-Natural hex transitions reserve room on each side of a step for the slope or cliff
-and its foot. Roads, buildings and special artwork have additional boundary constraints.
+Natural hex transitions reserve room on each side of a step for the slope or cliff and its foot: 4 metres a side by
+default (`BoardRelief.TRANSITION`). A one-level slope is nearly straight, with little roll at crest and toe, so it reads
+as one bank instead of a soft bulge. Rock relief stops where the slope alone has taken all of a corner's room. Near a
+corner of three levels a step's light turns to the ground's as the lower steps' beside it does (`besideBank`), or the
+two would meet in a crease. `stepTone` (`terrain-ground-color.glsl`) darkens the whole slope by about a quarter, turf by
+a third, against the level ground above and below and bleaches parts of a thin band along its crest, a broader and
+stronger one on bare mineral ground, where no turf marks the edge of a step that faces away. The tone is the same all round, so a step also reads where the sun shines on it and light alone would leave it like the tops. It follows
+the step's own rise, so the level ground at its foot carries no dark halo. Steep walls keep their own tone.
+
+A slope is a few large facets under smooth normals. Whatever changes along it (tone, cover, the strength of the fine
+relief, reflections) follows the smooth normal, or its facets show as polygons. Facets that stand edge-on to the sun
+would also print the shadow map's own depth steps on themselves, so sculpted ground looks its shadow up to three texels
+beside its surface there (`edgeOnShift`, `visibility.glsl`). Choosing that shift by facet cuts the shade along their
+edges and leaves a bright rim at a hill's foot. Only the projection of the maps still follows the facet, as they would
+stretch otherwise; dry earth on a steep facet therefore takes most of its tone from the ground around it.
+
+A board file can tint its ground (`BoardTint`, [Board2](board2-format.md)). `tintedGround` multiplies the finished
+natural ground by the tint's linear colour over middle grey, so `#808080` changes nothing. Rock faces and loose stones
+take four fifths of it (`ROCK_TINT`): bare rock is a little less stained than the soil on it. Turf takes it with its ground;
+crops, reeds, trees, roads, paving and buildings keep their own colours. The Classic artwork is not tinted.
+
+Slopes and cliffs never look alike, because the difference matters in play. A step of three levels or more, or one with
+the cliff-top flag, is a cliff. A lower one is a slope of loose ground from rim to foot. A slope of one level stays
+whole. One of two levels has the rock of its theme's cliffs buried in it (`BoardRelief.ledged`), also where it runs down
+to depth 0 water: `ledgeRelief` takes the
+higher of the loose ground and the rock, so the foot of a ledge lies in the ground and its ends sink away. The metres by
+which the rock stands out are also its share in the material (`ledge`), so shape and rock always end together. The smooth
+outline of a ledge bounds its rock and the blocks and joints only break it up, so no scraps lie beside it. Turf
+buries it deeper than sand, snow or moon dust. The Realistic outline forms its own rock instead. No extra columns are added
+for them. The taller a cliff, up to three levels, the farther its face leans back below the rim (`upperRetreat`,
+`BoardRelief`), so its rock also shows from straight above. An upright face would be a thin line there, fainter than a
+grassy step. Beside water and paving, and between a road above and one below, it stays upright (`Corner.open`): their
+outlines are fixed, and a narrow top has no room for it.
+
+Sand, snow and moon dust lie over that rock in its own hollows first (`sandedStone`, `terrain-cliff.glsl`). The heights of
+the scans lie differently high, so each is centred on its mean, which the last mip holds (`rockRelief`,
+`board-fields.glsl`). The backs of low ledges carry a dusting of snow rather than a closed cover, which would read as
+holes in the rock. On a snowy cliff the smoothed face decides what stays bare (`preparePalette`, `mesh.frag`), so snow
+buries the thin splinters on its gentle parts. On a desert floor, loose sand ends within about two metres of a rim or foot, or a single hex between
+slopes would lose its cracked ground. On steep earth, the ground read from above counts only by its mean tone: single
+pebbles would run down the face as streaks.
+
+Solid stone meets loose ground in a ragged edge (`brokenShare` in `board-fields.glsl`), not in a slow change of share:
+exposed rock on a bank, another ground piled against a rock wall, and beach sand at a cliff's foot. On sand, rock, lunar
+and arid ground the steepness of a bank of up to two levels decides what it shows: solid stone where it is steep, loose
+ground along its foot and rim and on gentle banks. Roads, buildings and special artwork have additional boundary constraints.
 An explicit `cliff_top` exit on the higher hex selects the cliff profile even for a
 one- or two-level drop. Natural cliffs expose rock; constructed cliffs remain concrete.
 Only the marked directions change;
 the real rim and foot elevations stay fixed. The captured exit mask participates
 in terrain, support and picking cache invalidation, including neighbouring shores.
-Hex padding uses the same step-room machinery; it does not enlarge the lattice.
 When altering these controls, follow `BoardRelief.stepRoom`, corner/edge sampling,
 surface construction and bounds together.
+
+### The Realistic hill outline
+
+`Hill outlines: Realistic` (`BoardRelief.StepOutline.REALISTIC`) lets natural ground leave its hexes. `BoardLandform` is
+one height field over the whole board, in metres. Every level has its own contour, where a kernel over the hexes at or
+above that level falls to one half. The contours are bent as far as each ground's wind and water would bend them (`Form`,
+one row per surface). Contours that keep apart make banks and hillsides, contours that run together a cliff over its
+scree, with benches where whole series of beds have worn back. A cliff needs a run of steep edges and dies out over the
+last of them; one steep edge by itself stays a bank unless it is very high. The rock stands out by the same `profile` as
+the other outlines' cliffs, over larger masses of its own (`BoardLandform.masses`). Slopes carry furrows, sand its dunes
+and airless ground its impacts. Blocks lie below the cliffs and on their benches (`BoardRelief.fallen`).
+
+Only the look changes. Every centre keeps the hex's level and a calm patch for the unit on it, and picking, supports,
+plants and hex lines follow the finished faces as before. A hex is free when nothing is fitted to its ground: water,
+paving, structures, bridges, portals, pits and fortified positions keep their usual ground and edges, and the free ground
+comes down to those edges (`BoardRelief.free`). Where a fitted slope ends at a corner beside free ground, the free ground starts with
+that corner's own profile and lets go of it within eight metres (`BoardLandform.End`). Roads on natural ground run
+through free hexes. Slopes keep 12 metres clear of a road's middle and cross a climbing road where it has their height, so
+the road's banks only trim the ground (`BoardRoadBank`). A cliff keeps clear of the eight metres that carry the carriageway
+and its shoulder, with its rim above a road as with its foot beside one, however far below the ground on its other side
+lies (`carried` and `cleared` in `BoardLandform.at`); a road that climbs out of fitted ground gets the same under its end.
+Where that leaves a cliff less room than it needs, it stands steeper and loses its benches. A road that ramps down to
+fitted ground is crossed by the slopes that lead there at its own height as well, so its ramp stands on ground up to the
+hex's edge. `BoardRoadCut` opens level ground over a road only, never a slope that passes under it. The swell of
+level ground ends 14 metres before anything fitted, whose ground has to stay flat.
+
+`BoardLandformMesh` cuts a hex into six triangles from its centre and halves edges until they follow the ground. Whether
+an edge is halved depends on that edge alone, so two hexes agree on their common side whatever else they hold. Sides
+at a chunk's border are sampled as at full detail on both sides. An edit reaches three hexes (`TerrainEdits.editReach`).
+A side on fitted ground moves the points inside the hex along with it, but only as far as a bank goes: beside a cliff,
+whose foot can lie many metres lower, the ground inside stays where the landform has it (`BoardLandformMesh.far`).
+The rock shifts the ground sideways, so it fades out on narrow ridges, beside fitted ground and at the board's edge, where
+two faces would run through each other. Where the mesh still folds or hangs over far, the points of those faces take the
+shift of their neighbours (`BoardLandformMesh.unfold`). A few faces per board can still cross inside a cliff.
 
 ## Authored scorched ground
 
@@ -447,6 +544,14 @@ three meshes as captured bushes. Each switches by its own projected diameter at 
 and fades out around 2.5 pixels, with 10% hysteresis. When the ground changes detail beneath
 unchanged placements, the stand keeps its current meshes and any dissolves in progress.
 
+Cosmetic cover gathers in patches a few hexes across with open ground between them (`BoardScatter.patch`, averaging 1
+over a board), plants and loose stones in places of their own. Within a hex it is one loose group: the largest piece in
+the middle, smaller ones round it, all between the unit's anchor and the hex's edge. A meadow mixes a dry bush among
+every four. Stones take the ground they lie on: caps of snow on snow (`stoneWeathering`), and pale dust on the Moon, where
+a loose fragment is about twice as bright as the wall it broke from. Granite field stones weather a fifth to two thirds
+paler than a broken face (`VulkanStone`). Buildings on a snow hex, or anywhere on a board that is more than half snow,
+carry patchy snow on their flat and gently sloping faces (`settledSnow`, `mesh.frag`; `VulkanScene.prop` tags them).
+
 Cosmetic scatter clears the selected authored footprints of buildings, tanks and solid
 props on its own and adjacent hexes, including the scatter's full radius. Projected
 triangles retain courtyards and gaps; offset props use conservative vertical bounds
@@ -477,11 +582,15 @@ bytes into `megamek/data`. `GpuMaterialMaps` builds the GPU colour, height, norm
 finish layers in memory. See [board materials](gpu-board-materials.md) for channel layout.
 
 Concrete planting pits have their own one-metre wood-chip surface within a concrete kerb.
-On the Moon, `lunar-ground` supplies fine dust, `lunar-debris` adds broken stone and
-`lunar-cliff` wraps the fractured walls. `BoardLunar` builds impact bowls with concentric
-rings whose detail depends on the mesh level. The ring vertices carry the original plateau
+On the Moon, `lunar-ground` is gritty regolith, `lunar-floor` the finer dust of low plains, `lunar-debris` adds broken
+stone and `lunar-cliff` wraps the walls in broad, worn masses with few cracks. All of it is neutral grey: the shader keeps
+the brightness of the photographs and drops their colour. Boulders and loose stones wear the wall's rock too, pale with dust and most of
+all on top (`stoneWeathering`, `mesh.frag`). `BoardLunar` builds impact bowls with concentric
+rings whose detail depends on the mesh level: up to nine to a hex, most of them small, crowded in some hexes and absent
+from others. The Realistic hill outline has impacts of its own (`BoardLandform`), which cross hexes. The ring vertices carry the original plateau
 height. Only those vertices drive the ejecta tint in `board-fields.glsl`. Ordinary slopes
-and scree keep their base response. The hex perimeter, board level and unit anchor stay fixed.
+and scree keep their base response. The same dust lies on plains, slopes and bare rock, so no slope ends in a darker
+band where it meets the plain (`mesh.frag`). The hex perimeter, board level and unit anchor stay fixed.
 
 `terrain-patches.glsl` overlaps three projections on a triangular grid in world space.
 At an edge the two surviving projections agree on both sides. A noise field varies the
@@ -496,9 +605,9 @@ Terrain surface names combine the family with the role. The top uses `ground`, t
 
 `temperate-cliff` is shared by grassland, dirt, rock, concrete, snow and tropical terrain.
 Sand and desert use `arid-cliff`. The desert rim exposes pale sandstone slabs
-where the sand thins out. The face material, cap and loose boulder can have
-different sources. The arid boulder uses `arid-stone` at 2.6 m. The volcanic wall uses
-cracked columns and the rim uses pitted stone. Lunar dust, sand and rock each have
+where the sand thins out. The face material and cap can have different sources. Boulders and loose stones always wear
+the wall material of their ground (`BoardScene.Surface.wallMaterial`), since they broke from it. The volcanic wall uses
+the broad columns of a marble cliff at 20 m, tinted to basalt, and the rim uses pitted stone. Lunar dust, sand and rock each have
 separate ground maps. See [lighting and inspection](#lighting-grading-and-inspection) for the visual checks.
 
 `mesh.frag`, `board-fields.glsl` and the terrain helpers share projections and material
@@ -520,8 +629,23 @@ restarting at its edges. Window blending breaks up recognisable repetitions.
 The sculpted soil pass blends cover, mantle, exposed bedrock and debris according to
 slope, altitude and distance to the rim and foot. The same choice drives the finish
 and lighting. Cliff side projections preserve the height of the bedding around a corner.
+
+Stone fallen from a rock wall covers the whole mound against it (`fallenStone` and `talusReach` in
+`terrain-cliff.glsl`). On level ground it runs out in fans up to 10.5 m long, dense at the wall and thinning to single
+blocks. Its edge follows whole stones by the material's height map (`screeShare`), here and where two photo patches
+meet (`patchBlocks`), so no stone is half transparent. The fan's length depends on the wall's height: level ground and
+shores carry the height of their nearest step beside its distance (`VulkanScene.groundTag`, `shoreTag`). A point nearer
+the rim of the next step knows only that step, so the stone ends before it gets that far. `screePigment` takes the
+stones towards the wall's grey, because the source photograph also shows leaves and weeds that would be metres wide.
+Turf carries no painted stones (`bankScatter`), only modelled ones. Earth banks, desert, Mars, volcano and Fungus keep their own deposits. The wall darkens where it goes into its scree.
 The ground beneath worn turf opens onto soil. The fungal tint and emission depend
 on the surviving colony share. Refer to the manifest for the complete list of spans.
+
+Lichen on a cliff grows in blotches of a few decimetres to metres, mostly in recesses and near the foot
+(`weatherCliff`); following the mesh's slope it would outline the facets. Boulders on a rim rest on their broad side,
+rooted in the ground behind the lip, so that no round underside hangs over the edge (`BoardRelief.rocks`). A boulder is
+an instance of its shape (`BoardRelief.Boulder`, `VulkanBoulder`), not part of the ground's mesh: `BoardSurface.solid()`
+and `groundFaces()` add its faces to the ground's for whatever stands, walks or aims there.
 
 | Material | Base source span in metres |
 | --- | --- |
@@ -529,8 +653,11 @@ on the surviving colony share. Refer to the manifest for the complete list of sp
 | Cast concrete wall map | 12; panel joints have their own constructed dimensions |
 | Fungal ground / fungal floor / rock floor | 22 / 24 / 24 |
 | Tundra ground dry / wet / mat / crust | 48 / 48 / 24 / 28 |
-| Tree-pit mulch / mud / ground scorch / scorch detail | 1 / 64 / 64 / 1 |
+| Tree-pit mulch / mud / ground scorch / scorch detail | 1 / 16 / 64 / 1 |
+| Concrete ground | 4 |
 | Loose arid stone / colony road slabs | 2.6 / 10.8 |
+| Temperate / lunar / volcanic cliff | 12.66 / 14 / 20 |
+| Lunar ground and floor / lunar debris / temperate debris | 8 / 6 / 5 |
 | Wetland earth | 9; the shared earth map sampled at 45% of its 20 m source span |
 | Road and bridge deck maps | 6 for the ordinary repeat of one legacy detail unit |
 | Ice / solid volcanic crust / flowing lava | 24 / 12 / 24 |
@@ -548,7 +675,9 @@ its own moving coordinates, emission and coverage maps. See the [lava inputs](gp
 ## Lighting, grading and inspection
 
 `BoardAtmosphere` supplies linear light. Lit shaders decode albedo, apply the common
-sky/direct/ground-bounce model and encode display color once.
+sky/direct/ground-bounce model and encode display color once. The ground's share of the light takes the
+reflectance of the family it shades (`GROUND_REFLECTANCE`, after the mean of the installed grounds, dark ones raised to about a sixth): cliffs and loose
+stones turn warm above sand and bright above snow. Models outside the terrain path keep a grey of 20%.
 `light-model.glsl`, `surface-lighting.glsl` and `surface-shading.glsl` are shared by terrain and other lit
 surfaces; introducing a terrain-only light multiplier would make those surfaces disagree.
 
@@ -680,7 +809,7 @@ volcanic substrates. The tint follows the existing cover weights at contacts.
 `volcano-ground` uses [Rock Ground](https://polyhaven.com/a/rock_ground) for the ash and grit.
 `volcano-cap` uses [Pitted mossy rock](https://polyhaven.com/a/rock_pitted_mossy) on the rim.
 `volcano-cliff` uses [Marble Cliff 01](https://polyhaven.com/a/marble_cliff_01), tinted to basalt, and also supplies
-the loose boulders.
+the loose boulders. `cliffPigment` mutes its rust to a fifth on every bank and wall that shows it.
 These three surfaces use the existing world projection, mesh and material detail levels.
 
 Theme variations belong in the shared material/cover system, while SAND, ICE,
@@ -688,6 +817,14 @@ pavement and magma keep their gameplay precedence.
 
 `BoardAridSurfaceTest` covers volcanic/lunar SAND capture and the six-triangle flat
 mesh at every LOD. Native board captures cover Thunder Rift and Crystalline Canyon.
+
+## Crystals
+
+`tools/board-models/crystal/build_crystals.py` in mm-data builds the shards; the giants follow the clusters printed on the
+Crystalline Canyon map. `board-crystal.glsl` traces light through each closed prism. Growth lines run up a shard and healed
+cracks lie on ragged sheets inside it, each at its own depth, so both shift behind the facets as the view turns; most
+cracks sit near the foot. No light enters through the foot, which stands in the ground (`ruby-transport.glsl`). Clouded
+growth close under the skin returns some skylight (`clouded`), so a shard stays red in the shade and from straight above.
 
 ## Ultra-sublevel pits
 
@@ -744,7 +881,7 @@ leaf/body approximation. These plant responses add no sampler, geometry or pass.
 Desert, Mars and volcanic ground expose broad, connected patches of flush stone
 through their hardpan or ash. The existing region, broad and fine world fields
 control the coverage, with the existing material height blend breaking the
-contact. Foot deposits shelter loose cover; a thin film of the local ground
+contact. Foot deposits shelter loose cover, and loose ground blown against the foot of a slope thins the stone out there; a thin film of the local ground
 material softens exposed horizontal stone. Color, normal, cavity, height and
 roughness all use the same final weights. Submerged beds keep their sediment.
 
@@ -757,14 +894,23 @@ turning the cap/face transition into a sharp cutoff. All material channels use
 that distribution. Deep steep faces retain their wall texture, and submerged
 sediment still removes the dry cap. Mars uses its own mantle behavior.
 
+Martian ground gets a last coat over ground and cap alike (`marsGround`, `board-fields.glsl`): wind-laid pale dust and
+dark basalt sand in patches tens of metres across, both settling around the stones first. It also calms the scan's
+stones, which from above repeat as an even speckle. The low floor keeps its own dark gravel.
+
 The three mineral caps use their families' mantle slots: pale sandstone,
 salmon Martian plates and cool basalt. Their aligned 512-square color/height and
 normal/cavity pairs repeat at 12 metres, with estimated shading relief of 15, 15
 and 18 cm. Their six RGBA16F layers of the texture array take about 16 MiB with
 mipmaps; they need no extra sampler, draw batch or geometry subdivision.
 
-Dirt and rocky ground expose pale bedrock; lunar regolith exposes darker stone.
-Snow retains its cover with exposed scoured shoulders. Fungal lowlands keep
+Dirt and rocky ground expose pale bedrock. Lunar regolith exposes darker stone, paled by the same dust.
+Snow retains its cover with exposed scoured shoulders. Where it thins out the stone comes through in flat, angular
+blocks along its beds, each bare or covered as a whole (`snowedStone`, `terrain-cliff.glsl`), darker right beside the
+snow. The blocks are about three metres long and thin snow lies whole: smaller ones looked like torn paper, and a soft
+noise drew drips and flakes like peeling paint. Along the foot of a cliff the snow packs against the rock (`preparePalette`,
+`mesh.frag`), or the last steep triangles would stand in it as teeth of bare rock. On level ground the wind works some stretches into drifts and leaves
+others smooth, over a longer swell (`snowDrifts`). Fungal lowlands keep
 their mauve skin, weathered into violet bedrock; raised cyan crust has separate
 colony gaps. Grass and tropical ground keep continuous cover and their native
 banks. SAND remains a separate gameplay cover.
@@ -787,25 +933,27 @@ resource boundaries described here.
 
 ## Shared mud
 
-`mm-data/tools/materials/terrain/surfaces/biome-mud/biome-mud.ptex` is the shared procedural mud
-material for MUD ground hexes and BRIDGE_MUD on natural arches. Its author controls
-cover clod size, basin size and coverage, pigment, roughness, repeat size and relief.
-Stock Material Maker exports it as a Godot 4 Standard material, also with
-`tools/materials/export.py terrain/surfaces/biome-mud/biome-mud.ptex`. Its 512-square maps
-repeat every 64 metres (wider than two hexes). On the GPU they become colour with height,
-and the normal XY/roughness/AO format described above.
+`mud-ground` uses [Ground 050](https://ambientcg.com/a/Ground050), a procedural material by ambientCG, for MUD ground
+hexes and BRIDGE_MUD on natural arches. Its two metres of puddled earth span 16 on the board, so its hollows read at
+play distance. `mudSurface` (`board-fields.glsl`) decides the rest in world metres:
 
-Both surfaces sample those same maps at world coordinates. Muddy ground continuing
-onto an arch therefore keeps the same pigment, clods and shallow pools across the
-join. The bridge keeps its muddy walking surface, then fades deposits over the
-caprock and down the adjacent sides into the underlying rock. Existing world
-variation and the material's height break up that margin; the underside stays bare.
-The authored low basins use the existing wet-surface BRDF;
-there is no second transparent surface, water simulation or additional draw.
-The interior uses four texture samples: two colour/height and two packed surface
-reads, with no runtime pigment recolouring. The shifted samples reuse the ordinary
-terrain helper and the slow world-region field. If height competition rejects the
-mud, its two surface-data reads are skipped. Absent mud takes no material reads.
-Packed roughness/AO remain needed with normal maps off. This adds no
-sampler, pass or shader variant and does not alter the base terrain's role pruning.
+- **Water.** A slow field sinks parts of the ground. The hollows there fill, their waterline following the material's
+  height, and carry the wetland pools' ripples and rain rings (`poolNormal`). Drained hollows are slick clay.
+- **Moisture.** Earth darkens and shines towards the waterline and its clods slump; only the ridges dry. Mud on a bank
+  is dull, without pools. Pools join over the smaller clods, shrink where the ground starts to tilt and stop short of a
+  drop. The change from rough mud to a mirror passes through no shine at all (`sheenShare`): a half-closed film would
+  throw the sun as a thin bright outline. Silt hides the bottom within a hand's depth and darkens further in
+  (`siltyWater`).
+- **Hue.** Mud is the local soil, soaked: it takes the colour of the ground it covers, so it is red on Mars, grey on
+  volcanic ground and ochre in the desert.
+- **Edge.** Lobes some metres wide break the hex's outline, and the ground just outside darkens before mud covers it.
+- **Close up.** The stretched clods turn soft at the closest zooms. There the same maps lie over them once more, 4.3
+  times finer, in tone and relief; the crumbs are gone once a pixel covers a decimetre, where they would only be grain.
+
+Both surfaces sample the same maps at world coordinates, so muddy ground runs onto an arch without a break. The bridge
+keeps its muddy walking surface, then fades deposits over the caprock and down the adjacent sides into the underlying
+rock; the underside stays bare. Water uses the existing wet-surface BRDF: there is no second transparent surface, water
+simulation or additional draw. Where mud loses the height competition, its surface-data reads are skipped, and boards
+without mud read none of it. The frame cost of this version has not been measured. `biome-mud`, the earlier procedural
+material, remains for park ponds and trench floors.
 Marsh and quicksand retain their existing materials and vegetation.

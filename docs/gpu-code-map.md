@@ -42,6 +42,8 @@ Use the feature guides for algorithms, asset contracts and coupled changes.
 | `BoardGeometry` | Defines board/world coordinate conversion, shared geometry queries and picking bounds. |
 | `BoardSurface` | Owns a hex's finished ground, ramps, banks and beds used by rendering and support queries. |
 | `BoardRelief` | Computes canonical shared corners, cliff profiles, transition bands, shores and decorative rock placement. |
+| `BoardLandform` | The free-form ground of the Realistic hill outline: one height field over the board, through every hex centre at its level. |
+| `BoardLandformMesh` | Meshes one hex of that ground, with sides its neighbours and the other detail levels share. |
 | `BoardConcrete` | Caches the scene's fitted concrete outline (`common/board/ConcreteFit`, which the legacy conversion reads too), shared with adjoining terrain, and pins the hexes of placed objects it would cut. |
 | `BoardRoadGrade` | Reserves a carriageway's ground and gives its height: edge levels, ramp shares, Classic/Enhanced profiles. |
 | `BoardRoadCut` | Meshes reserved road ground and removes the terrain over it, with cut faces; builds containment walls. |

@@ -391,8 +391,9 @@ final class BoardFeatures {
             String tree = natural ? BoardTreeDistribution.species(layout.species, coords, position[0], position[1], random.nextLong())
                   : layout.species.get(Math.floorMod(coords.getX() * 31 + coords.getY() * 17 + index, layout.species.size()));
             float rotation = natural ? random.nextFloat() * 360 : index * 137.5f;
-            result.add(new BoardScene.Feature(tree, position[0], position[1], rotation,
-                  woodsCrown(layout, tree, index), woodsHeight(layout, tree, index), 0, BoardScene.FeatureKind.TREE));
+            float size = growth(coords, index, result.isEmpty());
+            result.add(new BoardScene.Feature(tree, position[0], position[1], rotation, size * woodsCrown(layout, tree, index),
+                  size * woodsHeight(layout, tree, index), 0, BoardScene.FeatureKind.TREE));
         }
         return result;
     }
@@ -436,6 +437,11 @@ final class BoardFeatures {
             int widths = layout.colonies() ? COLONY_WIDTHS.length : 1;
             float height = layout.fungus && trunks.isEmpty() ? layout.height : woodsHeight(layout, asset, plantIndex);
             float crown = woodsCrown(layout, asset, plantIndex);
+            // Whole plants grow larger or smaller, so none looks stretched. Cacti keep a few sizes, because each new one
+            // costs the packing a footprint of its own.
+            float size = cactus ? 1 - (index % 3) * .05f : rigid ? 1 : growth(coords, index, trunks.isEmpty());
+            height *= size;
+            crown *= size;
             for (int fit = 0; fit < sizes * widths; fit++) {
                 float slim = COLONY_WIDTHS[fit % widths];
                 var stretch = slim == 1 ? BoardDecoration.Stretch.NONE : new BoardDecoration.Stretch(slim, slim, 1);
@@ -666,7 +672,16 @@ final class BoardFeatures {
             if (layout.mars) { return layout.height * (.6f + (index % 3) * .05f); }
             return layout.height * (tree.startsWith("fungus/spore-") ? .46f + (index % 3) * .08f : .7f + (index % 3) * .1f);
         }
-        return layout.colonies() ? layout.height : layout.height * (1f + (index % 3) * .05f);
+        return layout.height;
+    }
+
+    /**
+     * No two trees of a stand grow alike: a height-two tree stands 1.8 to 2.05 levels tall. The stand's first tree
+     * always shows the full height, which tells the cover.
+     */
+    private static float growth(Coords coords, int index, boolean first) {
+        float share = new Random(coords.getX() * 73_856_093L ^ coords.getY() * 19_349_663L ^ (index + 1) * 83_492_791L).nextFloat();
+        return first ? 1 + .025f * share : .9f + .125f * share;
     }
 
 
@@ -1203,8 +1218,9 @@ final class BoardFeatures {
     static List<BoardScene.Feature> features(BoardSceneryLayouts.Layout layout, Coords coords, Hex hex) {
         List<BoardScene.Feature> result = new ArrayList<>(layout.components().stream().filter(row -> !row.decal())
               .map(row -> new BoardScene.Feature(geyserLook(onGround(row.asset(), hex), coords), row.x(), row.y(),
-                    row.rotation(), row.scale(), 1, row.z() / BoardGeometry.MODEL_LEVEL_HEIGHT,
-                    BoardScene.FeatureKind.SCENERY, 0, true, null, row.stretch(), row.colours())).toList());
+                    row.rotation() + wreckTurn(row.asset(), coords), row.scale(), 1,
+                    row.z() / BoardGeometry.MODEL_LEVEL_HEIGHT, BoardScene.FeatureKind.SCENERY, 0, true, null,
+                    row.stretch(), row.colours())).toList());
         if (layout.components().stream().anyMatch(BoardSceneryLayouts.Component::decal)) {
             // Each row's id names its hex and asset: unique on the board, as a stored object's id is.
             String prefix = TERRAIN_OWNED + coords.getX() + "_" + coords.getY() + ":";
@@ -1217,6 +1233,11 @@ final class BoardFeatures {
         return List.copyOf(result);
     }
 
+    /** A heap of rubble lies differently in each hex, as a broken building does. A cleared path keeps its direction. */
+    private static float wreckTurn(String asset, Coords coords) {
+        return asset.startsWith("scenery/rubble/") && !asset.endsWith("-path") ? 22.5f * BuildingRubble.pattern(coords) : 0;
+    }
+
     /** The fighting holes of a dug-in platoon ({@link #withTrench}). */
     static final String TRENCH = "scenery/military/trench";
     /**
@@ -1224,6 +1245,11 @@ final class BoardFeatures {
      * author chooses and pavement and roads always get ({@link HexAppearance.Fortification}, {@link #onGround}).
      */
     static final String FORTIFICATION = "scenery/military/fortification", SANDBAGS = "scenery/military/sandbags";
+
+    /** Whether a strongpoint or its sandbags stand on {@code tile}, which take all of its level ground. */
+    static boolean fortified(BoardScene.Tile tile) {
+        return tile.features().stream().anyMatch(feature -> feature.asset().equals(FORTIFICATION) || feature.asset().equals(SANDBAGS));
+    }
 
     /**
      * A geyser's look on its hex: each geyser asset, and the decal of its apron under it, has a second look,

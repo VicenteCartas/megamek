@@ -83,8 +83,8 @@ final class VulkanBreakup {
     }
 
     private List<VulkanModel> split(VulkanModel model) {
-        var points = model.vertices();
-        var order = model.indices();
+        var points = model.mesh().unpack();
+        var order = model.mesh().order().unpack();
         int vertices = points.length / STRIDE;
         var side = new int[vertices];
         var surface = new VulkanModel.Material[vertices];

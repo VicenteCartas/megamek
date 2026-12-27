@@ -3,8 +3,9 @@
 // reaches all three meshes and the distant atlas, independent of camera, wind and draw order.
 vec3 crownPigment(vec2 turn) {
     float warmth = turn.y;
-    float value = .15 * turn.x * turn.y;
-    return vec3(1.0 + value) + vec3(.19, .06, -.12) * warmth;
+    // Three times the angle: as good as independent of the warmth.
+    float value = .17 * turn.y * (3.0 - 4.0 * turn.y * turn.y);
+    return vec3(1.0 + value) + vec3(.26, .09, -.13) * warmth;
 }
 
 // Ease the bend in above the roots. The distant baked frame follows this curve at the crown centre.

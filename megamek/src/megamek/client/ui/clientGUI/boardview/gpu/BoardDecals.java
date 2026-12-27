@@ -301,7 +301,9 @@ final class BoardDecals {
           java.util.function.Consumer<List<BoardSurface.Face>> structures) {
         if (receiver.equals("ground") || receiver.equals("ice")) {
             boolean ice = receiver.equals("ice");
-            return ground.stream().filter(f -> (f.finish() == BoardSurface.Finish.ICE) == ice && upward(f)).toList();
+            // Paint lies on the ground about a rock, never over it.
+            return ground.stream().filter(f -> (f.finish() == BoardSurface.Finish.ICE) == ice
+                  && f.finish() != BoardSurface.Finish.OUTCROP && upward(f)).toList();
         }
         var faces = new ArrayList<BoardSurface.Face>();
         if (receiver.equals("bridge") && bridge != null) {

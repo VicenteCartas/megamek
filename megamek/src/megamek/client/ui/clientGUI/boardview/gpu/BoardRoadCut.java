@@ -658,7 +658,7 @@ final class BoardRoadCut {
                     continue;
                 }
             }
-            boolean top = surfaced && !shore, pouredTop = !natural && top;
+            boolean top = surfaced && !shore && !relief.slope(face), pouredTop = !natural && top;
             // Natural slopes are cut just under the road's surface, which covers their cut edge; at the surface itself
             // the board's cut, which has no ground beyond it, and an upright face, which never lies along the road, as a
             // cast step's face standing on the edge under a road's mouth. Poured ground keeps a band beneath the road.
@@ -672,8 +672,15 @@ final class BoardRoadCut {
                 }
                 Vector3 corner = i == 0 ? a : i == 1 ? b : c;
                 float x = corner.x + ox, y = corner.y + oy;
-                float bed = nudge > 0 ? bed(x, y, road, bank) : beds.computeIfAbsent(corner, v -> bed(v.x, v.y, road, bank));
-                if (!reserving.isEmpty() && !region.contains(x, y)) { bed = surface(reserving, x, y, bed); }
+                boolean past = !reserving.isEmpty() && !region.contains(x, y);
+                if (past) {
+                    // A hair along the face: at the hex's very corner a return turn's two ramps mix.
+                    x += .01f * (mx - x);
+                    y += .01f * (my - y);
+                }
+                float bed = nudge > 0 || past ? bed(x, y, road, bank)
+                      : beds.computeIfAbsent(corner, v -> bed(v.x, v.y, road, bank));
+                if (past) { bed = surface(reserving, x, y, bed); }
                 under[i] = corner.z - bed + band * level;
                 over[i] = !natural ? -Float.MAX_VALUE
                       : corner.z - (bed + headroom);
@@ -1014,6 +1021,10 @@ final class BoardRoadCut {
         // Twice the face's area in plan; an upright face has none (see #clip).
         float plan = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         boolean upright = upright(a, b, c);
+        // How far under a road's edge its fill reaches. A hair past a fill's depth: ground a whole level under the road is
+        // common, and float noise would toggle it. No road only passes over free-form ground: where a cliff cuts in under
+        // the shoulder, its face goes on up to the road's edge.
+        float deep = relief.freeForm() ? Float.MAX_VALUE : (BoardRoadGrade.FILL + .1f) * BoardGeometry.level();
         Sweep sweep = sweep(segments, e, classifier, (p, q, r, source) -> {
             if (source != KEPT) { return; }
             // The sweep emits counter-clockwise in (s, t); keep the face's own winding in space.
@@ -1064,7 +1075,7 @@ final class BoardRoadCut {
                     if (overhang || under) {
                         float gs = left == KEPT ? rs : ls, gt = left == KEPT ? rt : lt;
                         curtain(p, q, new Vector3(a).mulAdd(new Vector3(b).sub(a), gs).mulAdd(new Vector3(c).sub(a), gt),
-                              region, wall, concrete, road, !overhang, natural);
+                              region, wall, concrete, road, !overhang, natural, deep);
                     }
                 }
                 continue;
@@ -1076,7 +1087,7 @@ final class BoardRoadCut {
                 continue;
             }
             curtain(vertex.apply(new Point(s.ax(), s.ay())), vertex.apply(new Point(s.bx(), s.by())), null, region, wall,
-                  concrete, road, left == right, natural);
+                  concrete, road, left == right, natural, deep);
         }
     }
 
@@ -1098,12 +1109,12 @@ final class BoardRoadCut {
     /**
      * The vertical face between a cut terrain edge and the road beside it, on the road's side ({@code toward}, or the
      * reserved side of the boundary), split where the two cross; with
-     * {@code fill}, only where the ground lies under the road; below it, at most {@link BoardRoadGrade#FILL} deep where
-     * the ground and the road beside it are both natural.
+     * {@code fill}, only where the ground lies under the road; below it, at most {@code deep} where the ground and the
+     * road beside it are both natural.
      * Beside a road built in concrete it is {@code concrete}'s; beside a bridge's ramp only where it lies under the road.
      */
     private void curtain(Vector3 p, Vector3 q, Vector3 toward, Path2D region, WallBuilder wall, WallBuilder concrete,
-          List<BoardSurface.Face> road, boolean fill, boolean natural) {
+          List<BoardSurface.Face> road, boolean fill, boolean natural, float deep) {
         float dx = q.x - p.x, dy = q.y - p.y, length = (float) Math.hypot(dx, dy);
         if (length < epsilon) { return; }
         // The road's side of this stretch: towards the given point, else the reserved side of the boundary.
@@ -1162,9 +1173,9 @@ final class BoardRoadCut {
                 float u = da / (da - db);
                 Vector3 m = new Vector3(a).lerp(b, u);
                 float rm = ra + (rb - ra) * u;
-                curtain(a, ra, m, rm, nx, ny, wall, fillWall, fill, shallow);
-                curtain(m, rm, b, rb, nx, ny, wall, fillWall, fill, shallow);
-            } else { curtain(a, ra, b, rb, nx, ny, wall, fillWall, fill, shallow); }
+                curtain(a, ra, m, rm, nx, ny, wall, fillWall, fill, shallow, deep);
+                curtain(m, rm, b, rb, nx, ny, wall, fillWall, fill, shallow, deep);
+            } else { curtain(a, ra, b, rb, nx, ny, wall, fillWall, fill, shallow, deep); }
         }
     }
 
@@ -1176,13 +1187,12 @@ final class BoardRoadCut {
 
     /** A cut goes to {@code wall}, ground under the road to {@code fillWall}. */
     private void curtain(Vector3 p, float rp, Vector3 q, float rq, float nx, float ny, WallBuilder wall,
-          WallBuilder fillWall, boolean fill, boolean shallow) {
+          WallBuilder fillWall, boolean fill, boolean shallow, float deep) {
         float tolerance = .001f * BoardGeometry.hexScale();
         if (Math.abs(p.z - rp) < tolerance && Math.abs(q.z - rq) < tolerance) { return; }
         boolean cut = p.z + q.z > rp + rq;
         float depth = Math.max(rp - p.z, rq - q.z);
-        // A hair past a fill's depth too: ground a whole level under the road is common, and float noise would toggle it.
-        if (fill && cut || shallow && !cut && depth > (BoardRoadGrade.FILL + .1f) * BoardGeometry.level()) { return; }
+        if (fill && cut || shallow && !cut && depth > deep) { return; }
         if (!cut) { wall = fillWall; }
         // A cut faces the road; terrain below a raised road faces away from it.
         wall.wall(new Vector3(p.x, p.y, Math.max(p.z, rp)), new Vector3(p.x, p.y, Math.min(p.z, rp)),
@@ -1190,18 +1200,14 @@ final class BoardRoadCut {
               cut ? nx : -nx, cut ? ny : -ny);
     }
 
-    /**
-     * The least step, in metres, a containment wall covers, and the shortest stretch it runs along: every step the
-     * bank retains at the road's edge (BoardRoadBank) is covered, so no bare seam shows.
-     */
-    private static final float WALL_CUT = .05f, WALL_RUN = 1;
+    /** How far, in metres, the ground beside a containment wall may lie below the road, and the wall's shortest stretch. */
+    private static final float WALL_FALL = .05f, WALL_RUN = .25f;
     /** Width, in metres, of a containment wall's precast panel. */
     static final float PANEL = 2.5f;
 
     /**
-     * Precast containment walls where this hex's natural {@code ground} still stands over a road's edge along the walled
-     * runs of the slopes beside it (BoardRelief#walled), and a panel on past either end, over the slope's fall to the road
-     * there: straight panels just inside the edge, each from below the road to a capped top in half-metre steps, a metre
+     * Precast containment walls where this hex's natural {@code ground} meets a road's edge along the walled runs of the
+     * slopes beside it (BoardRelief#walled), which every hex sees alike, so its wall goes on in the next hex: straight panels just inside the edge, each from below the road to a capped top in half-metre steps, a metre
      * at least and just over the cut it retains, never more than BoardRoadBank#WALL. A road built in concrete
      * (BoardRoadGrade#poured) has its own cut faces instead.
      */
@@ -1219,7 +1225,7 @@ final class BoardRoadCut {
             if (type == PathIterator.SEG_CLOSE && loop.size() > 2) {
                 loop.add(loop.getFirst());
                 // Samples round the outline, each segment from its start: position, normal into the road, the road's
-                // height (NaN off a road's edge) and the cut a wall retains over it (NaN where none does).
+                // height and the cut a wall retains over it (NaN where no wall stands).
                 List<float[]> samples = new ArrayList<>();
                 for (int i = 1; i < loop.size(); i++) {
                     float[] a = loop.get(i - 1), b = loop.get(i);
@@ -1244,10 +1250,11 @@ final class BoardRoadCut {
                               || grade(x - nx * probe, y - ny * probe) != null
                               ? Float.NaN : roadHeight(road, x + nx * probe, y + ny * probe,
                                     grade.height(x + nx * probe, y + ny * probe));
+                        // Beside another hex's ground that hex builds the wall.
                         float cut = Float.isNaN(bed) || relief.walled(x, y) < .5f ? Float.NaN
-                              : Math.min(BoardSurface.sampleHeight(ground, x - nx * probe, y - ny * probe, Float.NaN) - bed,
-                                    BoardRoadBank.WALL * BoardGeometry.level());
-                        samples.add(new float[] { x, y, nx, ny, bed, cut >= WALL_CUT * m ? cut : Float.NaN });
+                              : BoardSurface.sampleHeight(ground, x - nx * probe, y - ny * probe, Float.NaN) - bed;
+                        samples.add(new float[] { x, y, nx, ny, bed, cut >= -WALL_FALL * m
+                              ? Math.clamp(cut, 0, BoardRoadBank.WALL * BoardGeometry.level()) : Float.NaN });
                     }
                 }
                 walls(samples, into);
@@ -1256,56 +1263,47 @@ final class BoardRoadCut {
         }
     }
 
-    /**
-     * Containment walls along a closed outline's samples {x, y, nx, ny, road, cut}: over each run of retained samples,
-     * and a panel on past either end along the same road's edge while it keeps its heading.
-     */
+    /** Containment walls along the walled runs of a closed outline's samples {x, y, nx, ny, road, cut}. */
     private static void walls(List<float[]> samples, List<BoardSurface.Face> into) {
         int n = samples.size();
-        float reach = PANEL * BoardRelief.metres(1);
-        boolean[] retained = new boolean[n], wall = new boolean[n];
-        for (int i = 0; i < n; i++) { retained[i] = wall[i] = !Float.isNaN(samples.get(i)[5]); }
-        for (int i = 0; i < n; i++) {
-            for (int step = -1; retained[i] && step <= 1; step += 2) {
-                float[] end = samples.get(i), last = end;
-                float length = 0;
-                for (int j = Math.floorMod(i + step, n); !retained[j] && length < reach; j = Math.floorMod(j + step, n)) {
-                    float[] next = samples.get(j);
-                    if (Float.isNaN(next[4]) || next[2] * end[2] + next[3] * end[3] < .7f) { break; }
-                    length += (float) Math.hypot(next[0] - last[0], next[1] - last[1]);
-                    wall[j] = true;
-                    last = next;
-                }
-            }
-        }
         // Round the loop from a sample without a wall, so no run is split at the loop's start.
         int start = 0;
-        while (start < n && wall[start]) { start++; }
+        while (start < n && !Float.isNaN(samples.get(start)[5])) { start++; }
         List<float[]> run = new ArrayList<>();
-        for (int k = 0; k < n; k++) {
-            int i = (start + k) % n;
-            float[] sample = samples.get(i);
-            if (wall[i]) {
-                run.add(retained[i] ? sample : new float[] { sample[0], sample[1], sample[2], sample[3], sample[4], 0 });
+        for (int k = 1; k <= n; k++) {
+            float[] sample = samples.get((start + k) % n);
+            if (!Float.isNaN(sample[5])) {
+                run.add(sample);
             } else {
-                panels(run, into);
+                panels(run, sample, into);
                 run.clear();
             }
         }
-        panels(run, into);
     }
 
-    /** Panels along a run of outline samples {x, y, nx, ny, road, cut}; see {@link #containmentWalls}. */
-    private static void panels(List<float[]> run, List<BoardSurface.Face> into) {
+    /** A panel's front, from a to b in plan, facing (fx, fy), and its foot and top without the cap. */
+    private record Panel(Vector3 a, Vector3 b, float fx, float fy, float low, float top) { }
+
+    /**
+     * Panels along a run of outline samples {x, y, nx, ny, road, cut}, on to the sample {@code after} it, where the next
+     * hex's own wall may go on; see {@link #containmentWalls}.
+     */
+    private static void panels(List<float[]> run, float[] after, List<BoardSurface.Face> into) {
+        if (run.isEmpty()) { return; }
         float m = BoardRelief.metres(1), width = PANEL * m, joint = .05f * m, thick = .2f * m, step = .5f * m;
         float cap = .25f * m, lip = .08f * m, footing = .3f * m, gap = .05f * m;
+        float[] last = run.getLast();
+        if (Math.hypot(after[0] - last[0], after[1] - last[1]) < 1.01f * m) {
+            run.add(new float[] { after[0], after[1], last[2], last[3], last[4], last[5] });
+        }
         float[] along = new float[run.size()];
         for (int i = 1; i < run.size(); i++) {
             along[i] = along[i - 1] + (float) Math.hypot(run.get(i)[0] - run.get(i - 1)[0], run.get(i)[1] - run.get(i - 1)[1]);
         }
-        float length = run.isEmpty() ? 0 : along[along.length - 1];
+        float length = along[along.length - 1];
         if (length < WALL_RUN * m) { return; }
         int count = Math.max(1, Math.round(length / width));
+        List<Panel> panels = new ArrayList<>();
         for (int k = 0; k < count; k++) {
             float from = k * length / count + (k == 0 ? 0 : joint / 2);
             float to = (k + 1) * length / count - (k + 1 == count ? 0 : joint / 2);
@@ -1338,14 +1336,27 @@ final class BoardRoadCut {
                 float[] sample = run.get(i);
                 if (along[i] >= from && along[i] <= to) { bow = Math.max(bow, (sample[0] - a[0]) * fx + (sample[1] - a[1]) * fy); }
             }
-            bow += gap;
-            Vector3 backA = new Vector3(a[0] + fx * bow, a[1] + fy * bow, 0), backB = new Vector3(b[0] + fx * bow, b[1] + fy * bow, 0);
-            Vector3 frontA = new Vector3(backA).add(fx * thick, fy * thick, 0);
-            Vector3 frontB = new Vector3(backB).add(fx * thick, fy * thick, 0);
-            box(into, frontA, frontB, backA, backB, low - footing, top, fx, fy);
+            bow += gap + thick;
+            panels.add(new Panel(new Vector3(a[0] + fx * bow, a[1] + fy * bow, 0),
+                  new Vector3(b[0] + fx * bow, b[1] + fy * bow, 0), fx, fy, low - footing, top));
+        }
+        for (int k = 0; k < panels.size(); k++) {
+            Panel panel = panels.get(k);
+            float fx = panel.fx, fy = panel.fy;
+            // Round a bend the fronts part: each panel reaches half way to the next, so only the joint stays open.
+            Vector3 heading = new Vector3(panel.b).sub(panel.a).nor(), frontA = new Vector3(panel.a), frontB = new Vector3(panel.b);
+            if (k > 0) {
+                frontA.mulAdd(heading, -Math.max(0, (new Vector3(panel.a).sub(panels.get(k - 1).b).dot(heading) - joint) / 2));
+            }
+            if (k + 1 < panels.size()) {
+                frontB.mulAdd(heading, Math.max(0, (new Vector3(panels.get(k + 1).a).sub(panel.b).dot(heading) - joint) / 2));
+            }
+            Vector3 backA = new Vector3(frontA).add(-fx * thick, -fy * thick, 0);
+            Vector3 backB = new Vector3(frontB).add(-fx * thick, -fy * thick, 0);
+            box(into, frontA, frontB, backA, backB, panel.low, panel.top, fx, fy);
             // The cap overhangs the panel's face a little.
             box(into, new Vector3(frontA).add(fx * lip, fy * lip, 0), new Vector3(frontB).add(fx * lip, fy * lip, 0),
-                  backA, backB, top, top + cap, fx, fy);
+                  backA, backB, panel.top, panel.top + cap, fx, fy);
         }
     }
 

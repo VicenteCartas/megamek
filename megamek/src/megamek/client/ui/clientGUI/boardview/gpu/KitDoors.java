@@ -138,6 +138,12 @@ final class KitDoors {
         return new Layout(doors, blocks, null);
     }
 
+    /** The ground a wall's bays are judged on: always at one detail, so none opens or closes as the view zooms. */
+    private static BoardSurface probed(BoardScene scene, BoardScene.Tile tile, Map<Coords, BoardSurface> surfaces) {
+        var surface = surfaces.get(tile.coords());
+        return surface != null && surface.lod() == TerrainLod.MEDIUM ? surface : new BoardSurface(scene, tile, TerrainLod.MEDIUM);
+    }
+
     /** Probe the finished slope across the entrance apron, including ground owned by the hex uphill. */
     private static List<Block> blocks(BoardScene scene, BoardScene.Tile tile, BoardScene.Feature feature,
           Map<Coords, BoardSurface> surfaces) {
@@ -156,15 +162,14 @@ final class KitDoors {
         float x = BoardGeometry.centerX(tile.coords()) + feature.x() * scale;
         float y = BoardGeometry.centerY(tile.coords()) + feature.y() * scale;
         Matrix4 world = new Matrix4();
-        BoardPropPlacement.placeProp(world, feature, x, y, own.height(x, y), 0, 0, 0, true);
+        BoardPropPlacement.placeProp(world, feature, x, y, probed(scene, tile, surfaces).height(x, y), 0, 0, 0, true);
         // Ignore curb-height changes. Keep just the terrain that could rise into the building.
         float base = world.val[Matrix4.M23] + .07f * BoardGeometry.level();
         List<BoardSurface.Face> high = new ArrayList<>();
         for (Coords at : tile.coords().allAtDistanceOrLess(1)) {
             var other = scene.tile(at);
             if (other == null) { continue; }
-            var surface = surfaces.get(at);
-            if (surface == null) { surface = new BoardSurface(scene, other, own.lod()); }
+            var surface = probed(scene, other, surfaces);
             // Building the walls can split the top's boundary. Take its live face list afterwards.
             for (var faces : List.of(surface.finishedWalls(), surface.groundFaces())) {
                 for (var face : faces) {

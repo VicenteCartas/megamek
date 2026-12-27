@@ -15,6 +15,11 @@ final class TerrainShore {
     private TerrainShore() { }
 
     static final String BEACH_MATERIAL = "beach-ground";
+    /**
+     * What a shore record is for, in its last component (terrain-beach.glsl): an edge of a beach holds its slope alone
+     * (-1, 0 or 1), one of the sandy floor's border adds this to it, and FLOOR marks the floor itself.
+     */
+    private static final int FLOOR = 2, FLOOR_EDGE = 4;
 
     /** The tile itself when it holds open water that can cover a face; frozen, molten and dry tiles do not. */
     static BoardScene.Tile openWater(BoardScene.Tile tile) {
@@ -29,11 +34,9 @@ final class TerrainShore {
     /**
      * Whether a hex holds still water: open clear water whose surface current (WaterField#surfaceCurrents, in hex
      * widths a second) is slower than .05, where the surface's own measure of running water (water-pool.glsl's flowing)
-     * crosses one half. Where it is open water too ({@link #openWaters}), its shore is a beach, sand down to a shelf
-     * under the water; running water, a pond and a small lake keep the soil bank's earth and
-     * gravel.
+     * crosses one half.
      */
-    static boolean stillWater(BoardScene.Tile tile, Map<Coords, BoardFlow.Current> currents) {
+    private static boolean stillWater(BoardScene.Tile tile, Map<Coords, BoardFlow.Current> currents) {
         if (!clearWater(tile)) { return false; }
         BoardFlow.Current current = currents.getOrDefault(tile.coords(), BoardFlow.Current.STILL);
         // A river's tail passes through exactly .05 (surfaceCurrents' fade): that hex runs, whatever the rounding.
@@ -88,43 +91,67 @@ final class TerrainShore {
         return open;
     }
 
+    /**
+     * The sea: the hexes of open water ({@link #openWaters}) that hold still. Its shore is a beach, its floor sand and
+     * its water blue. Running water, a pond and a small lake keep the soil bank's earth and gravel under clear, greener
+     * water.
+     */
+    static BitSet sea(BoardScene scene, Map<Coords, BoardFlow.Current> currents) {
+        BitSet sea = openWaters(scene);
+        for (var tile : scene.tiles()) {
+            if (!stillWater(tile, currents)) { sea.clear(scene.index(tile.coords())); }
+        }
+        return sea;
+    }
+
     /** Only the first ring can contribute a sandy shore to this tile. */
-    static boolean nearBeach(BoardScene scene, BoardScene.Tile tile, Map<Coords, BoardFlow.Current> currents,
-          BitSet open) {
+    static boolean nearBeach(BoardScene scene, BoardScene.Tile tile, BitSet sea) {
         for (int direction = -1; direction < 6; direction++) {
             var next = direction < 0 ? tile : scene.neighbor(tile, direction);
-            if (next != null && open.get(scene.index(next.coords())) && stillWater(next, currents)) { return true; }
+            if (next != null && sea.get(scene.index(next.coords()))) { return true; }
         }
         return false;
     }
 
     /** Append the same centre and first ring as Coords.allAtDistanceOrLess(1), starting northwest. */
-    static void appendBeach(BoardScene scene, BoardScene.Tile tile, Map<Coords, BoardFlow.Current> currents,
-          BitSet open, FloatArray edges) {
-        appendBank(scene, tile, currents, open, edges);
+    static void appendBeach(BoardScene scene, BoardScene.Tile tile, BitSet sea, FloatArray edges) {
+        appendBank(scene, tile, sea, edges);
         for (int side = 0; side < 6; side++) {
-            appendBank(scene, scene.neighbor(tile, (side + 5) % 6), currents, open, edges);
+            appendBank(scene, scene.neighbor(tile, (side + 5) % 6), sea, edges);
         }
     }
 
-    /** Store the midpoint in metres, water level and edge slope. */
-    static void appendBank(BoardScene scene, BoardScene.Tile land, Map<Coords, BoardFlow.Current> currents,
-          BitSet open, FloatArray edges) {
+    static void appendBank(BoardScene scene, BoardScene.Tile land, BitSet sea, FloatArray edges) {
         if (!BoardSurfaceBlend.natural(land)
               || (land.surface() != BoardScene.Surface.GRASS && land.surface() != BoardScene.Surface.DIRT
               && land.surface() != BoardScene.Surface.TROPICAL && land.surface() != BoardScene.Surface.DESERT
               && land.groundCover().sand() == 0)) { return; }
-        float metre = BoardRelief.metres(1);
         for (int edge = 0; edge < 6; edge++) {
             BoardScene.Tile water = scene.neighbor(land, BoardGeometry.edgeDirection(edge));
-            if (water == null || !clearWater(water) || land.elevation() < water.elevation()
+            if (water == null || !sea.get(scene.index(water.coords())) || land.elevation() < water.elevation()
                   || land.elevation() > water.elevation() + 1) { continue; }
-            if (!open.get(scene.index(water.coords())) || !stillWater(water, currents)) { continue; }
-            Vector3 a = BoardGeometry.corner(land.coords(), 0, edge);
-            Vector3 b = BoardGeometry.corner(land.coords(), 0, edge + 1);
-            edges.add((a.x + b.x) / (2 * metre), (a.y + b.y) / (2 * metre), water.elevation(),
-                  Math.signum((b.x - a.x) * (b.y - a.y)));
+            appendEdge(land, edge, water.elevation(), 0, edges);
         }
+    }
+
+    /** A record of the sea's sandy floor under this tile, then its edges against water whose bed is not sand. */
+    static void appendFloor(BoardScene scene, BoardScene.Tile tile, BitSet sea, FloatArray edges) {
+        if (!sea.get(scene.index(tile.coords()))) { return; }
+        edges.add(0, 0, tile.elevation(), FLOOR);
+        for (int edge = 0; edge < 6; edge++) {
+            BoardScene.Tile next = scene.neighbor(tile, BoardGeometry.edgeDirection(edge));
+            if (next == null || !next.liquid().present() || sea.get(scene.index(next.coords()))) { continue; }
+            appendEdge(tile, edge, tile.elevation(), FLOOR_EDGE, edges);
+        }
+    }
+
+    /** Store the midpoint in metres, water level and edge slope, with what the record is for added to the slope. */
+    private static void appendEdge(BoardScene.Tile tile, int edge, float level, float kind, FloatArray edges) {
+        float metre = BoardRelief.metres(1);
+        Vector3 a = BoardGeometry.corner(tile.coords(), 0, edge);
+        Vector3 b = BoardGeometry.corner(tile.coords(), 0, edge + 1);
+        edges.add((a.x + b.x) / (2 * metre), (a.y + b.y) / (2 * metre), level,
+              kind + Math.signum((b.x - a.x) * (b.y - a.y)));
     }
 
     /** Depth-zero ownership in the sign of an otherwise nonnegative shore distance; no extra vertex channel. */

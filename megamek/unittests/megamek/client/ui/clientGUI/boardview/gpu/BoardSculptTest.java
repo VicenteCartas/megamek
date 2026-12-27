@@ -112,10 +112,9 @@ class BoardSculptTest {
                 if (!plinth) { open++; }
             }
             assertTrue(triangles > 10000, "Sculpted terrain must be tessellated");
-            if (family == BoardScene.Surface.CONCRETE || BoardGeometry.tuning().padding() > 0) {
-                // A two-triangle cast panel can meet several collinear rock segments, and padded tops leave
-                // zero-area triangles along a straight edge. Check their entire coverage rather than requiring
-                // the other side to inherit every subdivision.
+            if (family == BoardScene.Surface.CONCRETE) {
+                // A two-triangle cast panel can meet several collinear rock segments. Check their entire coverage
+                // rather than requiring the other side to inherit every subdivision.
                 BoardScenes.assertClosed(complete, floor, family.toString());
             } else {
                 assertEquals(0, open, family + ": every sculpted edge must be shared by two triangles");
@@ -253,9 +252,9 @@ class BoardSculptTest {
     private static void wallsStayBetweenTheirLevelsAndFaceOutwardChecks() {
         BoardScene scene = scene(DRY, BoardScene.Surface.ROCK);
         float floor = BoardGeometry.floor(scene);
-        // A transition or padding bends a wall toward the corner of a middle hex where three levels meet, so it may
+        // A transition bends a wall toward the corner of a middle hex where three levels meet, so it may
         // turn further from its owner's centre there.
-        float limit = BoardGeometry.tuning().stepsBetweenTops() ? -.65f : -.35f;
+        float limit = BoardGeometry.tuning().transitions() ? -.65f : -.35f;
         for (BoardScene.Tile tile : scene.tiles()) {
             BoardSurface surface = new BoardSurface(scene, tile);
             Vector3 center = BoardGeometry.center(tile.coords(), tile.elevation());
@@ -307,23 +306,15 @@ class BoardSculptTest {
     }
 
     @Test
-    void paddedTilesStayWatertightLevelBoundedAndPickable() {
-        BoardScenes.withPadding(BoardGeometry.MAX_PADDING, () -> {
-            sculptedTerrainIsWatertightAcrossHexesCornersAndJunctionsChecks();
-            topsKeepGameLevelsAtAnchorsAndStayWithinBoundsChecks();
-            wallsStayBetweenTheirLevelsAndFaceOutwardChecks();
-            rayPickingResolvesLogicalHexesOnTopsAndCliffsChecks();
-        });
-    }
-
-    @Test
     void topsKeepTheirFootprintAndExactLevel() {
         for (var family : BoardScene.Surface.values()) {
             for (int level : new int[] { 0, 2, 6 }) {
                 var scene = BoardScenes.meshScene(family, level);
-                var surface = new BoardSurface(scene, scene.tile(BoardScenes.MESH_AT));
+                // On the level lunar map this hex has impact basins. Use an unbroken one there.
+                var at = level == 0 && family == BoardScene.Surface.LUNAR ? new Coords(5, 4) : BoardScenes.MESH_AT;
+                var surface = new BoardSurface(scene, scene.tile(at));
                 var top = surface.faces.stream().filter(f -> f.finish() == BoardSurface.Finish.TOP).toList();
-                Vector3 center = BoardGeometry.center(BoardScenes.MESH_AT, level);
+                Vector3 center = BoardGeometry.center(at, level);
                 assertEquals(center.z, surface.height(center.x, center.y), .001f);
                 float error = 0;
                 double area = 0;
@@ -358,9 +349,9 @@ class BoardSculptTest {
     void flatTopsUseSixTrianglesAtEveryDetailIncludingBoardEdges() {
         for (var family : BoardScene.Surface.values()) {
             var scene = BoardScenes.meshScene(family, 0);
-            // On the lunar map (0, 0) and (6, 3) have impact basins. Use an unbroken corner and edge instead.
+            // Most hexes of the lunar map have impact basins. Use unbroken ones instead, one of them at the edge.
             var sites = family == BoardScene.Surface.LUNAR
-                  ? List.of(BoardScenes.MESH_AT, new Coords(0, 6), new Coords(6, 2))
+                  ? List.of(new Coords(5, 4), new Coords(4, 1), new Coords(2, 0))
                   : List.of(BoardScenes.MESH_AT, new Coords(0, 0), new Coords(6, 3));
             for (var detail : TerrainLod.values()) {
                 for (var at : sites) {

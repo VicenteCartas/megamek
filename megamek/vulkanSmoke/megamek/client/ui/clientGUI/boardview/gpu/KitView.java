@@ -25,7 +25,7 @@ final class KitView {
     private final int[] jobs, parts, commands;
 
     KitView(VulkanModel frame, VulkanTextures textures, float[] reference, boolean forest, int width, int height) {
-        indices = frame.indices();
+        indices = frame.mesh().order().unpack();
         vertices = frame.pack(textures);
         columns = forest ? 8 : 2;
         int rows = forest ? 8 : 1;

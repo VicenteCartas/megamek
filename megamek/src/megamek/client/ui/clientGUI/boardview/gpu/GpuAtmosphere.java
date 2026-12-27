@@ -14,7 +14,7 @@ import org.megamek.render.math.Vector3;
 /** Lighting controls, weather motion and projection math for the Vulkan board. */
 final class GpuAtmosphere {
     /** Balance between the ambient light and the spotlight (sun/moon) */
-    static final float AMBIENT_LIGHT_BALANCE = 0.20f;
+    static final float AMBIENT_LIGHT_BALANCE = 0.28f;
     /** Maximum local deviation from the shared ground-layer height, in terrain levels. */
     static final float FOG_HEIGHT_VARIATION = 1.25f;
     static final float FOG_PER_LEVEL = .7f;

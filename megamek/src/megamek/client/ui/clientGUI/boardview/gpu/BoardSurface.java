@@ -133,9 +133,13 @@ final class BoardSurface {
           RailRoute.Corridor corridor, RailRoute.Corridor deckCorridor, BoardBackdrop backdrop, int pavementSides,
           boolean singleLane, int laneInbound, Long laneExitFrom, int roadCuts) { }
 
-    /** What of a hex further out can reach a hex's shape: through the water's shore, its level, liquid and ground. */
+    /**
+     * What of a hex further out can reach a hex's shape: through the water's shore, its level, liquid and ground; through
+     * the road between them, whether a structure keeps its ground level ({@link BoardRoadGrade#plot}).
+     */
     record Shape(int elevation, int waterDepth, boolean frozen, BoardLiquid liquid, BoardScene.Surface surface,
-          int roadExits, BoardRoad.Kind road, int cliffTopExits, boolean ultraSublevel, BoardBackdrop backdrop) { }
+          int roadExits, BoardRoad.Kind road, int cliffTopExits, boolean ultraSublevel, BoardBackdrop backdrop,
+          boolean plot) { }
 
     /** A hex's own geometry and its six neighbours', and the shapes of the hexes out to {@link #SHORE_RINGS}. */
     record Key(List<Geometry> near, List<Shape> far) { }
@@ -192,7 +196,8 @@ final class BoardSurface {
     /** The hex's shape as a hex further out reads it, with the given water depth. */
     static Shape shape(BoardScene.Tile tile, int waterDepth) {
         return new Shape(tile.elevation(), waterDepth, tile.frozen(), tile.liquid(), tile.surface(),
-              tile.wayExits(), tile.road(), tile.cliffTopExits(), tile.ultraSublevel(), tile.backdrop());
+              tile.wayExits(), tile.road(), tile.cliffTopExits(), tile.ultraSublevel(), tile.backdrop(),
+              BoardRoadGrade.plot(tile));
     }
 
     private static Geometry geometry(BoardScene scene, BoardScene.Tile tile) {
@@ -255,6 +260,8 @@ final class BoardSurface {
     private static final float FALL_LIP_DROP = .5f;
     /** Share of each ray from the waterline to the hex centre over which a bed descends; the rest is its plateau. */
     static final float PLATEAU = .75f;
+    /** Contours of a bed with bars: about two metres apart, for swells of twelve (#meander). */
+    private static final int SHOAL_RINGS = 6;
     /**
      * Water depth over a fall's lip, in hex-scale units: the bed rises to a ledge the water pours over, so the wall
      * beneath the fall closes up to just under the sheet. No pool is shallower, so both sides of a corner agree.
@@ -397,6 +404,8 @@ final class BoardSurface {
     final List<Face> faces = new ArrayList<>();
     /** Rough cover is part of the drawn mesh; ordinary units may clip it, infantry can seek footing on it. */
     final List<Face> rough = new ArrayList<>();
+    /** How many of the hex's boulders are its ground's; the rest are Rough's. */
+    private int groundBoulders;
     /**
      * A frozen lake as drawn: its slab; the broken pieces round it (cut edges, the ragged margin over open water,
      * floes and shore rubble); and the open leads along ice-free shores. Support and picking use the ICE faces.
@@ -707,6 +716,7 @@ final class BoardSurface {
             relief.field(faces);
             closeTJunctions(List.of(faces), joints(), acrossRoad());
             int roughStart = faces.size();
+            groundBoulders = relief.boulders().size();
             relief.boulders(faces);
             roughModels = BoardRough.place(this);
             rough.addAll(faces.subList(roughStart, faces.size()));
@@ -1090,7 +1100,8 @@ final class BoardSurface {
         Map<Side, List<Face>> result = new LinkedHashMap<>();
         if (lod != TerrainLod.DISTANT || columns || tile.backdrop().present()) { return result; }
         boolean kept = keepsDistant(scene, tile);
-        float reach = BoardRelief.metres(1);
+        // Free-form rock stands out from the edge or back from it.
+        float reach = BoardRelief.metres(relief.freeForm() ? 3 : 1);
         Map<Outline, Integer> uses = new HashMap<>();
         for (Face face : faces) {
             if (!SKIRTED.contains(face.finish())) { continue; }
@@ -1566,7 +1577,7 @@ final class BoardSurface {
             }
         }
         int m = base.size();
-        float[] recess = shoreBreak(onShore, scale);
+        float[] recess = shoreBreak(base, onShore, scale);
         Vector3[] drawn = new Vector3[m];
         boolean[] opened = new boolean[m];
         for (int k = 0; k < m; k++) {
@@ -1701,14 +1712,19 @@ final class BoardSurface {
     }
 
     /**
-     * How far the slab breaks off short of each drawn point on an ice-free shore: straight runs between irregular
-     * breaks, easing onto the waterline over three points wherever the shore meets another kind of edge.
+     * How far the slab breaks off short of each drawn point on an ice-free shore. It is frozen fast to most of the
+     * bank. Leads some hexes long open between, their edge in straight runs between irregular breaks. They ease onto
+     * the waterline over three points wherever the shore meets another kind of edge.
      */
-    private float[] shoreBreak(List<Boolean> onShore, float scale) {
+    private float[] shoreBreak(List<Vector3> shore, List<Boolean> onShore, float scale) {
         int m = onShore.size();
         Random random = new Random(tile.coords().getX() * 0xC2B2AE3D27D4EB4FL ^ tile.coords().getY() * 0x165667B19E3779F9L);
         float[] knots = new float[m], recess = new float[m];
-        for (int k = 0; k < m; k++) { knots[k] = ICE_LEAD * scale * (.1f + .9f * random.nextFloat()); }
+        for (int k = 0; k < m; k++) {
+            Vector3 at = shore.get(k);
+            float open = smooth((BoardRelief.noise(at.x / (90 * scale), at.y / (90 * scale)) - .52f) / .2f);
+            knots[k] = ICE_LEAD * scale * open * (.45f + .55f * random.nextFloat());
+        }
         // Points along the ring to the nearest point off the shore, both ways round.
         int[] away = new int[m];
         Arrays.fill(away, m);
@@ -2473,13 +2489,24 @@ final class BoardSurface {
             }
         }
         Vector3[] ring = new Vector3[count];
-        boolean shallow = form.waterDepth() == 0 && followsGrade(form) && !form.liquid().molten();
-        float[] bank = new float[count];
+        boolean shallow = shoal(form);
+        // Bars cross a bank or a mouth between shallow hexes, which shape them alike, and sink towards deeper water.
+        // In a stream one hex wide a bar across the mouth would be a dam: nothing crosses it, or its way to the centre.
+        float[] bank = new float[count], channel = new float[count];
+        boolean[] open = new boolean[6], stream = new boolean[6];
+        for (int edge = 0; shallow && edge < 6; edge++) {
+            stream[edge] = levelShoal(scene, edge) && !levelShoal(scene, edge + 1) && !levelShoal(scene, edge + 5);
+            open[edge] = shore[edge] > 0 ? !relief.wetCliff(edge)
+                  : neighbor(scene, edge) == null || levelShoal(scene, edge) && !stream[edge];
+        }
         for (int i = 0; i < count; i++) {
             int edge = i / SHORE_SEGMENTS;
             float t = i % SHORE_SEGMENTS / (float) SHORE_SEGMENTS;
-            bank[i] = shore[edge] == 0 || relief.wetCliff(edge) ? 0 : Math.min(shore[(edge + 5) % 6] > 0 ? 1 : BoardRelief.smooth(2 * t),
-                  shore[(edge + 1) % 6] > 0 ? 1 : BoardRelief.smooth(2 * (1 - t)));
+            if (stream[edge]) { channel[i] = BoardRelief.smooth(Math.min(1, 3 * Math.min(t, 1 - t))); }
+            if (open[edge]) {
+                bank[i] = Math.min(shoalCorner(scene, edge, open) ? 1 : BoardRelief.smooth(2 * t),
+                      shoalCorner(scene, (edge + 1) % 6, open) ? 1 : BoardRelief.smooth(2 * (1 - t)));
+            }
             float bed = shallow ? shallowBed(rim[i], outer[i].x, outer[i].y, bank[i]) : rim[i];
             ring[i] = new Vector3(outer[i].x, outer[i].y, outer[i].z - bed);
         }
@@ -2513,7 +2540,7 @@ final class BoardSurface {
             return;
         }
         // The optical-depth field samples this bed across chunk boundaries, independently of their render LoDs.
-        int rings = steppedWater() ? 10 : 2;
+        int rings = steppedWater() ? 10 : shallow ? SHOAL_RINGS : 2;
         // Preserve exposed bars and the varying water-height attribute beneath descending streams.
         boolean simplify = !shallow && !gradedWater && !form.frozen() && !form.liquid().molten() && lod != TerrainLod.FULL;
         Vector3[][] bedRings = new Vector3[rings + 1][];
@@ -2534,9 +2561,9 @@ final class BoardSurface {
                 float bed = (rim[i] + (full - rim[i]) * d)
                       * (1 + (.25f * meander(px, py, 5.1f) + .45f * alongBanks(scour, i)) * 4 * x * (1 - x));
                 if (shallow) {
-                    // Bars can merge into a bank instead of dipping at the old waterline. Open mouths and the
-                    // centre plateau keep their shared bed depth; neither acquires a step or a raised unit anchor.
-                    bed = shallowBed(bed, px, py, BoardRelief.lerp(4 * x * (1 - x), 1 - x, bank[i]));
+                    // Bars run on across a bank or a shallow mouth instead of dipping at the hex edge. Deeper mouths
+                    // and the centre plateau keep their bed depth; neither acquires a step or a raised unit anchor.
+                    bed = shallowBed(bed, px, py, (1 - channel[i]) * BoardRelief.lerp(4 * x * (1 - x), 1 - x * x, bank[i]));
                 }
                 float level = gradedWater ? waterGrade(px, py, outer[i], x) : surface;
                 inner[i] = new Vector3(px, py, level - bed);
@@ -2840,8 +2867,25 @@ final class BoardSurface {
         return steep >= 0 ? 1 - (float) Math.pow(1 - x, 1 + 2 * steep) : (float) Math.pow(x, 1 - 1.5f * steep);
     }
 
+    /** Flowing or still water without game depth: a hex whose bed rises into bars. */
+    private static boolean shoal(BoardScene.Tile tile) {
+        return tile.waterDepth() == 0 && tile.liquid().present() && followsGrade(tile) && !tile.liquid().molten();
+    }
+
+    /** Whether the neighbour across edge {@code index} is a shoal at this hex's level. */
+    private boolean levelShoal(BoardScene scene, int index) {
+        BoardScene.Tile other = neighbor(scene, index % 6);
+        return other != null && shoal(other) && other.elevation() == form.elevation();
+    }
+
+    /** Whether bars cross the corner where edge {@code index} starts, as every shallow hex around it must agree. */
+    private boolean shoalCorner(BoardScene scene, int index, boolean[] open) {
+        return open[index] && open[(index + 5) % 6] && corner(scene, index, BoardScene.Tile::joins).stream()
+              .allMatch(other -> shoal(other) && other.elevation() == form.elevation());
+    }
+
     static float shallowBed(float bed, float x, float y, float weight) {
-        float bar = BoardRelief.smooth((meander(x, y, 9.7f) + .15f) / .5f);
+        float bar = BoardRelief.smooth((meander(x, y, 9.7f) + .02f) / .42f);
         return Math.max(bed - 2.5f * BoardGeometry.hexScale() * bar * weight, -.6f * BoardGeometry.hexScale());
     }
 
@@ -3804,12 +3848,9 @@ final class BoardSurface {
         for (int d = 0; d < 6; d++) {
             var next = scene.neighbor(tile, d);
             // Only arms along an edge that ends at one of this hex's corners can reach past it into this hex. Otherwise
-            // any carriageway beside this hex counts, and a roadless apron where a step between them reaches into it, or
-            // where this hex's road runs on into it: this hex's ground can reach under the apron's lane at their edge.
-            if (next == null) { continue; }
-            int arms = corners ? 1 << (d + 2) % 6 | 1 << (d + 4) % 6 : 63;
-            if ((next.wayExits() & arms) == 0 && (corners
-                  || next.floor() == tile.floor() && !BoardRoadGrade.apron(tile, next, d))) { continue; }
+            // any carriageway beside this hex counts, a roadless apron's lane too: this hex's ground can reach under it
+            // at their edge, or where the paving, fitted to its building, left this hex the corner beside the lane.
+            if (next == null || corners && (next.wayExits() & (1 << (d + 2) % 6 | 1 << (d + 4) % 6)) == 0) { continue; }
             // A ground portal cuts its own arch in this hex. Its approach must not also cut a vertical
             // slot through the overhanging rock or split the faces along the road's outline.
             int toward = (d + 3) % 6;
@@ -3862,6 +3903,7 @@ final class BoardSurface {
             List<Face> eased = new ArrayList<>(bank.conform(faces, Float.NEGATIVE_INFINITY));
             faces.clear();
             faces.addAll(eased);
+            relief.boulders().replaceAll(rock -> rock.eased(bank));
         }
         boolean wet = form.liquid().present();
         if (wet) { bank = null; }
@@ -4211,12 +4253,25 @@ final class BoardSurface {
     }
 
     float height(float x, float y) {
-        return height(faces, x, y);
+        return height(solid(), x, y);
     }
+
+    /** All a unit can stand on or a ray meet: the ground, its rough cover and its rocks. */
+    List<Face> solid() { return BoardRelief.withBoulders(faces, relief.boulders()); }
 
     /** The finished terrain before Rough cover, sharing the rendered vertices rather than a second height field. */
     List<Face> groundFaces() {
-        return faces.subList(0, faces.size() - rough.size());
+        return BoardRelief.withBoulders(faces.subList(0, faces.size() - rough.size()), groundBoulders());
+    }
+
+    /** The rocks that belong to the ground: those of its rims and cliff feet. */
+    List<BoardRelief.Boulder> groundBoulders() { return relief.boulders().subList(0, groundBoulders); }
+
+    boolean hasRough() { return !rough.isEmpty() || relief.boulders().size() > groundBoulders; }
+
+    /** The Rough cover alone, with its rocks. */
+    List<Face> roughFaces() {
+        return BoardRelief.withBoulders(rough, relief.boulders().subList(groundBoulders, relief.boulders().size()));
     }
 
     /** Use the walls already built for this surface, or finish a standalone surface outside the current chunk. */
@@ -4227,14 +4282,15 @@ final class BoardSurface {
     /** Coatings also reach the walkable upper rim, which is emitted with the wall mesh. */
     List<Face> coatingFaces() {
         List<Face> result = new ArrayList<>();
+        // A road spilling past the plateau keeps its rounded rim, without coating a lower slope or talus.
+        float rim = BoardGeometry.groundZ(tile) - .1f * BoardGeometry.level();
         for (var face : groundFaces()) {
-            if (face.finish() == Finish.TOP || face.finish() == Finish.BED || face.finish() == Finish.SHORE) {
+            if (face.finish() == Finish.TOP && !(relief.slope(face) && Math.min(face.a().z, Math.min(face.b().z, face.c().z)) < rim)
+                  || face.finish() == Finish.BED || face.finish() == Finish.SHORE) {
                 result.add(face);
             }
         }
         if (!columns && !tile.liquid().present()) {
-            // A road spilling past the plateau keeps its rounded rim, without coating a lower slope or talus.
-            float rim = BoardGeometry.groundZ(tile) - .1f * BoardGeometry.level();
             for (var face : BoardTacticalGeometry.lying(finishedWalls())) {
                 if ((face.finish() == Finish.WALL || face.finish() == Finish.CAP)
                       && Math.min(face.a().z, Math.min(face.b().z, face.c().z)) >= rim) { result.add(face); }
@@ -4600,6 +4656,12 @@ final class BoardSurface {
     /** A position to a thousandth of a unit: copies of one point compare alike. */
     private record Spot(int x, int y, int z) {
         Spot(Vector3 p) { this(Math.round(p.x * 1000), Math.round(p.y * 1000), Math.round(p.z * 1000)); }
+
+        // A record's own hash and comparison stay slow until compiled, and a board load hashes millions of spots before that.
+        @Override public int hashCode() { return 31 * (31 * x + y) + z; }
+        @Override public boolean equals(Object other) {
+            return other instanceof Spot spot && x == spot.x && y == spot.y && z == spot.z;
+        }
     }
 
     /**

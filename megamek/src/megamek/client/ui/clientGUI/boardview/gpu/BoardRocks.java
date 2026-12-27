@@ -56,6 +56,16 @@ final class BoardRocks {
         return ROCKS.get().get(WORN_NAMES[Math.floorMod(variant, BOULDERS)]).getFirst();
     }
 
+    /** The kit's name for a rock, whichever of its levels this is. */
+    static String name(BoardShape rock) {
+        for (var entry : ROCKS.get().entrySet()) {
+            for (var level : entry.getValue()) { if (level == rock) { return entry.getKey(); } }
+        }
+        throw new IllegalArgumentException("Not a rock of the kit");
+    }
+
+    static List<BoardShape> levels(String name) { return ROCKS.get().get(name); }
+
     static String name(boolean block, int variant) {
         return block ? BLOCK_NAMES[Math.floorMod(variant, BLOCKS)] : BOULDER_NAMES[Math.floorMod(variant, BOULDERS)];
     }

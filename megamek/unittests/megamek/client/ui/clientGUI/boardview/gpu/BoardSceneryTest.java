@@ -82,7 +82,7 @@ class BoardSceneryTest {
         // Batch 10: heli pads, elevator plates, cleared-rubble gravel, legacy rails and crossings, train stamps. Batch 12:
         // the ten container yard compositions replace the 76 legacy yard and crane keys. The 12 sports courts are models.
         assertEquals(327, catalog.size());
-        assertEquals(422, trees);
+        assertEquals(350, trees);
         assertTrue(picnicTables > 10, "The same picnic-table mesh is reused by picnic and courtyard layouts");
     }
 

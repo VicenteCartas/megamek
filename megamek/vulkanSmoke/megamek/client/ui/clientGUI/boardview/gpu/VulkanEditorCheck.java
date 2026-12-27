@@ -136,9 +136,9 @@ final class VulkanEditorCheck {
             }
             var order = new IntArray();
             order.add(0, 32768, count - 1);
-            var mesh = VulkanGround.Mesh.copy(input, order, true);
+            var mesh = new VulkanPackedMesh(input.items, input.size, 16, order.items, order.size);
             var output = new FloatArray(mesh.floats());
-            var indices = new IntArray(mesh.count());
+            var indices = new IntArray(mesh.order().size());
             mesh.append(output, indices);
             if (mesh.bytes() >= input.size * 4L || output.size != input.size || !equalBits(input.items, output.items)
                   || !Arrays.equals(order.toArray(), indices.toArray())) {
@@ -343,9 +343,8 @@ final class VulkanEditorCheck {
               || !cached.picking().bridges().get(span).facets().equals(fresh.picking().bridges().get(span).facets())
               || cached.picking().floor() >= before.floor()
               || cached.picking().buildings().stream().noneMatch(p -> p.owner().equals(remote)
-                    && p != frame && p.shell().indices() == frame.shell().indices()
-                    && p.shell().stride() == RigidGlb.STRIDE && p.shell().xyz() == frame.shell().xyz())
-              || fresh.picking().buildings().stream().anyMatch(p -> p.owner().equals(remote) && p.shell().stride() != 3)
+                    && p != frame && p.shell().corners() == frame.shell().corners()
+                    && p.shell().xyz() == frame.shell().xyz())
               || cached.picking().buildings().stream().anyMatch(p -> p.owner().equals(falling))
               || cached.masks() == null || cached.firstRoad() == cached.afterRoad()) {
             throw new AssertionError("City crater reused " + cache.reused() + " sections, with "

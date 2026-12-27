@@ -61,7 +61,7 @@ void iceOptics(vec3 normal, vec3 geometric, float roughness, vec3 f0, out vec3 l
     vec3 reflected = reflect(-view, normal);
     reflection = albedo * (roughness > .5 ? open : shelteredSky(world, reflected, ground,
           environmentRadiance(reflected, roughness, ground, u_illumination[1].rgb)));
-    sheen = sun * float(incidence > 0.0) * surfaceReflectance(normal, L, view, roughness, f0);
+    sheen = sun * float(incidence > 0.0) * surfaceReflectance(normal, L, view, sunSpread(roughness), f0);
 }
 
 ICE_SURFACE_MODEL
@@ -87,6 +87,8 @@ void main() {
     }
 #endif
     float opacity = fragColor.a;
+    // What shows through a thin glaze carries its own hex lines.
+    if (u_iceMode < 5.5) { radiance *= mix(1.0, terrainGrid(world.xy / u_boardScale.x), opacity); }
     if (opacity < .001 || (!blendIce && opacity < .35)) discard;
     outColor = vec4(toDisplay(exposed(radiance / opacity)), blendIce ? opacity : 1.0);
     outID = objectID;

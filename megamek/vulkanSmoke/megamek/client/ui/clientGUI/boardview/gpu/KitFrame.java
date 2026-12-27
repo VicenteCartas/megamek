@@ -174,7 +174,7 @@ final class KitFrame {
                   expected[0] += BoardFeatures.canopyCard(id) ? indices.length / 2 : indices.length);
         }
         var model = VulkanModel.from(source);
-        if (model.indices().length != expected[0]) {
+        if (model.corners() != expected[0]) {
             throw new AssertionError("Unexpected two-sided triangle count for " + species);
         }
         if (species.equals("pine-tall-snow")) {
@@ -199,7 +199,8 @@ final class KitFrame {
     }
 
     private static void verifyPlacement(VulkanModel reference, VulkanModel indexed) {
-        if (!Arrays.equals(indexed.vertices(), reference.vertices()) || !Arrays.equals(indexed.indices(), reference.indices())
+        if (!Arrays.equals(indexed.mesh().unpack(), reference.mesh().unpack())
+              || !Arrays.equals(indexed.mesh().order().unpack(), reference.mesh().order().unpack())
               || !Arrays.equals(indexed.bounds(), reference.bounds()) || indexed.ranges().size() != reference.ranges().size()) {
             throw new AssertionError("Indexed placement differs from generated triangles");
         }

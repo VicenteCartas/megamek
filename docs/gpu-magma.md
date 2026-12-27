@@ -24,6 +24,11 @@ surface as water for one/two-level descents, and falling sheets from three level
 Volcanic banks and crust join ordinary ground through the shared
 [terrain contact field](gpu-terrain-contacts.md). Marsh plants stop at volcanic ground.
 
+Flowing lava burns the ground within 0.4 hex (12 m) of its bank (`mesh.frag`, from the shore distance in the lava field,
+which reaches no further): green ground dries out first, then all of it chars toward the bank, in ragged tongues. The
+ground keeps its own grain. Placed plants, such as a jungle hex beside lava, stay green. The lava itself, its cooled
+rind and boards without flowing lava are unchanged.
+
 `GpuMagmaShader` selects `terrain-magma-solid.frag` for crust/banks and
 `terrain-magma-flow.frag` for pools/falls in the existing terrain pass. Edit solid
 relief and fissures in `magma-solid.glsl`, and advection, convection and molten heat
@@ -89,6 +94,9 @@ sample. A coarse mip of the molten relief travels downstream with the crust
 and breaks the transition into smaller pieces. Its timing offset stays within
 the interval where both ends resolve to the same material. The shader skips
 the second trace outside the 34% overlap.
+
+The hex lines cross crust and molten lava too. On molten lava they are the ordinary line's shade to the fourth power
+(`magma.frag`), because the ordinary shade drowns in the glare.
 
 Within each sample, a broad view of the molten relief collects pieces of
 basalt into rafts. The difference in relief, cooling near the bank and the

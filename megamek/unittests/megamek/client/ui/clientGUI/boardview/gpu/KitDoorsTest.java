@@ -3,6 +3,7 @@ package megamek.client.ui.clientGUI.boardview.gpu;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -88,7 +89,8 @@ class KitDoorsTest {
         var side = scene.tile(new Coords(9, 14));
         assertEquals(KitDoors.Layout.NONE, KitDoors.layout(scene, side, KitDoors.building(side),
               Map.of(side.coords(), new BoardSurface(scene, side))), "The slope beside the long wall leaves its openings clear");
-        for (var at : List.of(new Coords(8, 14), new Coords(11, 14))) {
+        scene = BoardScenes.capturedScene("unofficial/Jayof9s/16x17 City Hills Residential 1 - Buildings.board");
+        for (var at : List.of(new Coords(9, 1), new Coords(9, 2))) {
             var tile = scene.tile(at);
             var feature = KitDoors.building(tile);
             var layout = KitDoors.layout(scene, tile, feature, Map.of(at, new BoardSurface(scene, tile, TerrainLod.FULL)));
@@ -120,6 +122,27 @@ class KitDoorsTest {
                 var node = ConnectedKit.node(fitted, "fitted-storey" + level);
                 assertEquals(level < 2, Arrays.stream(node.parts).anyMatch(part -> part.materialId.equals(GeneratedMesh.BUILDING_BODY)),
                       "The blank panel must have no window texture at LOD " + lod + " on storey " + level);
+            }
+        }
+    }
+
+    @Test
+    void noWindowLooksIntoTheBankWhereItCoversTheWholeGroundFloor() {
+        List<KitDoors.Block> bank = new ArrayList<>();
+        for (double at = -A; at <= A; at++) {
+            for (double wall : new double[] { -A, A }) {
+                bank.add(new KitDoors.Block((float) at, (float) wall, 1));
+                bank.add(new KitDoors.Block((float) wall, (float) at, 1));
+            }
+        }
+        var layout = new KitDoors.Layout(List.of(), bank, null);
+        for (var weight : List.of("medium", "heavy", "hard", "castle-brian")) {
+            var kit = GpuBuilding.kit(TilesetScenery.footprint("buildings/standard/building-" + weight, HexAppearance.Footprint.SQUARE));
+            for (int lod = 0; lod < kit.lods().size(); lod++) {
+                for (long seed = 0; seed < 4; seed++) {
+                    var placements = ConnectedKit.placements(kit, lod, 2, new int[6], 0, seed);
+                    assertEquals(0, glass(KitDoors.model(kit, lod, placements, layout, "buried")), weight + " at LOD " + lod);
+                }
             }
         }
     }

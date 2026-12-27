@@ -181,7 +181,7 @@ record VulkanModelUnitCheck(VulkanBoardSession view, VulkanBuffer readback, Boar
         try (var ignored = TerrainSettings.use(installed)) {
             var before = view.units().posed(mover.id()).world();
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale(), g.unitScale() * .8f, g.unitHeightScale(),
-                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions(), g.padding()));
+                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions()));
             resized(mover, before, .8f, .8f);
             view.display(UnitDisplayMode.ALL_MEEPLES);
             draw();
@@ -191,7 +191,7 @@ record VulkanModelUnitCheck(VulkanBoardSession view, VulkanBuffer readback, Boar
             view.display(UnitDisplayMode.MODELS);
             draw();
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale(), g.unitScale(), g.unitHeightScale() * .75f,
-                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions(), g.padding()));
+                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions()));
             resized(mover, before, 1, .75f);
             BoardGeometry.tune(g);
             family.tune(original * .9f);
@@ -201,7 +201,7 @@ record VulkanModelUnitCheck(VulkanBoardSession view, VulkanBuffer readback, Boar
             draw();
             var occupied = view.units().posed(wide.id()).world();
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale(), g.unitScale(), g.unitHeightScale(),
-                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale() * .8f, g.transitions(), g.padding()));
+                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale() * .8f, g.transitions()));
             resized(wide, occupied, .8f, .8f);
             if (!installed.geometryCurrent(false)) { throw new AssertionError("Unit sizing rebuilt the board"); }
         } finally {

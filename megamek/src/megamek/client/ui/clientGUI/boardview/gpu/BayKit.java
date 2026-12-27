@@ -24,7 +24,7 @@ import org.megamek.render.math.Vector3;
  * footprint piece ({@link Run}), goes on past an end where the wall goes on (the next piece's cut, the wall's mitre or a
  * rounded corner's bisector trims it), and lays its floor or roof slab and the ground storey's sidewalk on the board's
  * axes, so they run on across corner pieces and hexes. Convex corners may be rounded, a short piece laid along each facet
- * of the arc; roofs may carry fittings from the pieces GLB, laid out about the hex's middle as the habitat's are.
+ * of the arc; roofs may carry fittings from the pieces GLB, laid out about the hex's middle ({@link GeneratedKit.Equipment}).
  */
 final class BayKit {
     private BayKit() { }
@@ -35,10 +35,9 @@ final class BayKit {
      * band end; the roof slab and the storeys' floors ({@link Slab}); the ground storey's sidewalk ({@code null}: none);
      * and by role (base, floor and roof modules, in the order the runtime picks from) the module's runs, one per level of
      * detail (the last for any further). Facade thickness belongs to the authored panels, including their recesses.
-     * Convex corners round to {@code cornerRadius} in {@code cornerSegments} facets (0: square). With {@code fittings}
-     * every roof module comes once per layout of the footprint's fittings, and the kit is not turned (its pieces stand
-     * in all six corners, as the fittings stand in the hex's middle). With {@code varyBays} a wall may hold a bay fewer
-     * or more than the nearest count, by its place ({@link #scale}). {@code largeDoor}: its large doors' look
+     * Convex corners round to {@code cornerRadius} in {@code cornerSegments} facets (0: square). A kit with
+     * {@code fittings} on its roofs is not turned: its pieces stand in all six corners, each side with bays of its own.
+     * With {@code varyBays} a wall may hold a bay fewer or more than the nearest count, by its place ({@link #scale}). {@code largeDoor}: its large doors' look
      * ({@link KitDoors.Style}; a plain steel door without). With {@code hull}, its far levels are closed outer hulls
      * (tools/buildings/far_levels.py): past the near level it lays no roof body, which nothing shows there.
      */
@@ -52,8 +51,10 @@ final class BayKit {
      * level of detail (the last for any further), kept {@code inset} off the walls; with {@code underlay} (a glass roof),
      * a planted bed just under it, so the glass shows a greenhouse rather than the ground down a seam; with
      * {@code aviationLights} (a roof), aviation obstruction lights on its convex corners ({@link GeneratedKit#lights}).
+     * {@code tint}: a flat roof's linear tint (none: the material as it is).
      */
-    record Slab(String material, double repeat, double inset, double[] heights, boolean underlay, boolean aviationLights, Vault vault) {
+    record Slab(String material, double repeat, double inset, double[] heights, boolean underlay, boolean aviationLights, Vault vault,
+          float[] tint) {
         double height(int lod) { return heights[Math.min(lod, heights.length - 1)]; }
     }
 
@@ -162,7 +163,7 @@ final class BayKit {
                 if (block.levels() > placement.level()) { local.add(new Vector3(block.x(), block.y(), 0).mul(inverse)); }
             }
             return module(spec, frame.modelled(), placement.role(), piece, closed, lod, frame.square(), frame.scale(),
-                  null, 0, false, local);
+                  false, local);
         }
     }
 
@@ -207,27 +208,13 @@ final class BayKit {
         // A flat roof's deck along the building: each part carries its way, which the vertex stage maps (module).
         boardUVs.put(board(deck(spec.roof())), -(float) spec.roof().repeat());
         if (spec.sidewalk() != null) { boardUVs.put(board(spec.sidewalk().material()), (float) spec.sidewalk().repeat()); }
-        // With fittings, each roof module comes once per layout: roof roles numbered on, each naming its module and layout.
-        Map<String, String> modules = new LinkedHashMap<>();
-        Map<String, Map<String, List<double[]>>> layouts = new HashMap<>();
-        int roofs = 0;
-        for (String role : spec.modules().keySet()) {
-            if (!role.startsWith("roof") || spec.fittings() == null) {
-                modules.put(role, role);
-                continue;
-            }
-            for (var layout : spec.fittings().of(square)) {
-                String numbered = "roof" + roofs++;
-                modules.put(numbered, role);
-                layouts.put(numbered, layout);
-            }
-        }
         List<KitOutline.Piece> pieces = KitOutline.footprint(square, spec.bandEnd(), turned(spec), footprintScale).stream()
               .map(piece -> KitOutline.rounded(piece, spec.cornerRadius(), Math.max(1, spec.cornerSegments()))).toList();
         double halfLength = spec.lone() == null ? H : spec.lone().stream().mapToDouble(p -> Math.abs(p[1])).max().orElse(H);
-        return GeneratedKit.lods(name, square, modelled, List.copyOf(modules.keySet()), pieces, boardUVs,
-              (role, piece, lod, node) -> twins(spec, modelled, modules.get(role), piece, lod, square, footprintScale,
-                    layouts.get(role), halfLength, node, storeys), spec.roof().aviationLights() ? spec.roof()::height : null);
+        return GeneratedKit.lods(name, square, modelled, List.copyOf(spec.modules().keySet()), pieces, boardUVs,
+              (role, piece, lod, node) -> twins(spec, modelled, role, piece, lod, square, footprintScale, node, storeys),
+              spec.roof().aviationLights() ? spec.roof()::height : null,
+              GeneratedKit.Equipment.of(spec.fittings(), square, spec.roof()::height, footprintScale, halfLength));
     }
 
     /**
@@ -237,8 +224,7 @@ final class BayKit {
      * edges.
      */
     private static Map<String, GeneratedMesh> twins(Spec spec, List<ModelData> modelled, String role, KitOutline.Piece piece,
-          int lod, boolean square, float footprintScale, Map<String, List<double[]>> layout, double halfLength,
-          String node, Map<String, Storey> storeys) {
+          int lod, boolean square, float footprintScale, String node, Map<String, Storey> storeys) {
         boolean seamed = role.startsWith("roof") && spec.modules().get(role).stream().anyMatch(run -> run.seam() != null);
         boolean closing = seamed || role.startsWith("roof") && spec.roof().aviationLights()
               || !square && (!role.startsWith("roof") || spec.cornerRadius() > 0);
@@ -246,7 +232,7 @@ final class BayKit {
         Map<String, GeneratedMesh> result = new LinkedHashMap<>();
         boolean storey = !role.startsWith("roof");
         if (storey) { storeys.put(node, new Storey(spec, piece, 0)); }
-        result.put("", module(spec, modelled, role, piece, 0, lod, square, footprintScale, layout, halfLength));
+        result.put("", module(spec, modelled, role, piece, 0, lod, square, footprintScale));
         // A roof's aviation lights, beside each of its twins (GeneratedKit#lights).
         boolean lit = role.startsWith("roof") && spec.roof().aviationLights();
         double facet = spec.cornerRadius() * Math.PI / Math.max(1, spec.cornerSegments()), deck = spec.roof().height(lod);
@@ -267,7 +253,7 @@ final class BayKit {
                   Math.max(1, spec.cornerSegments()));
             if (storey) { storeys.put(node + "-closed-" + closed, new Storey(spec, closedPiece, closed)); }
             result.put("-closed-" + closed, module(spec, modelled, role, closedPiece, closed, lod,
-                  square, footprintScale, layout, halfLength));
+                  square, footprintScale));
             if (lit) { GeneratedKit.lights(result, "-closed-" + closed, closedPiece, facet, deck, lod); }
             if (fills) { putFill(result, "-closed-" + closed + "-fill", fill(spec, modelled, role, closedPiece, closed, lod, square)); }
             // A closed twin's own: over the corners its remaining links would still turn.
@@ -275,9 +261,9 @@ final class BayKit {
             if (closedSill != null && !closedSill.parts.isEmpty()) { result.put("-closed-" + closed + "-sill", closedSill); }
             if (turns && Integer.bitCount(closed) == 1) {
                 result.put("-closed-" + closed + "-valley", module(spec, modelled, role, KitOutline.inward(closedPiece, true), closed,
-                      lod, square, footprintScale, layout, halfLength));
+                      lod, square, footprintScale));
                 result.put("-closed-" + closed + "-wall", module(spec, modelled, role, KitOutline.inward(closedPiece, false), closed,
-                      lod, square, footprintScale, layout, halfLength));
+                      lod, square, footprintScale));
             }
         }
         // At a notch its walls ending open turn the corner with the next hex's ({@link KitOutline#notched}): a twin for
@@ -286,8 +272,7 @@ final class BayKit {
         for (int notch = open; notch > 0; notch = (notch - 1) & open) {
             var notched = KitOutline.notched(piece, notch);
             if (storey) { storeys.put(node + "-notch-" + notch, new Storey(spec, notched, 0)); }
-            result.put("-notch-" + notch, module(spec, modelled, role, notched, 0, lod, square, footprintScale, layout,
-                  halfLength));
+            result.put("-notch-" + notch, module(spec, modelled, role, notched, 0, lod, square, footprintScale));
             if (lit) { GeneratedKit.lights(result, "-notch-" + notch, notched, facet, deck, lod); }
         }
         // A roof's corner linked both ways, where the hexes round it are one building (ConnectedKit#CROWN): a vault's lies
@@ -295,7 +280,7 @@ final class BayKit {
         if (role.startsWith("roof") && !square && (spec.roof().vault() != null || !seamed)
               && piece.direction() != null && piece.walls().isEmpty() && Integer.bitCount(KitOutline.links(piece)) == 2) {
             result.put("-crown", spec.roof().vault() != null ? crown(spec.roof(), piece, lod, spec.roof().height(lod) - .02)
-                  : module(spec, modelled, role, piece, 0, lod, square, footprintScale, layout, halfLength, true, List.of()));
+                  : module(spec, modelled, role, piece, 0, lod, square, footprintScale, true, List.of()));
         }
         // A storey's other junctions at the corner, held by its corner piece linked both ways (ConnectedKit places them).
         List<Run> runs = spec.modules().get(role);
@@ -332,18 +317,16 @@ final class BayKit {
     }
 
     private static GeneratedMesh module(Spec spec, List<ModelData> modelled, String role, KitOutline.Piece piece, int closed,
-          int lod, boolean square, float footprintScale, Map<String, List<double[]>> layout, double halfLength) {
-        return module(spec, modelled, role, piece, closed, lod, square, footprintScale, layout, halfLength, false, List.of());
+          int lod, boolean square, float footprintScale) {
+        return module(spec, modelled, role, piece, closed, lod, square, footprintScale, false, List.of());
     }
 
     /**
-     * One piece of a module: its walls' runs (and sidewalk), a roof's seams, its floor or roof slab and a roof's fittings
-     * of {@code layout} ({@code null}: none), cut to its corner; {@code closed}, the links a roof closes. A flat roof's
-     * deck runs along the building ({@link #barrels}), or on the board's axes in a {@code crown}.
+     * One piece of a module: its walls' runs (and sidewalk), a roof's seams and its floor or roof slab, cut to its
+     * corner; {@code closed}, the links a roof closes. A flat roof's deck runs along the building ({@link #barrels}), or on the board's axes in a {@code crown}.
      */
     private static GeneratedMesh module(Spec spec, List<ModelData> modelled, String role, KitOutline.Piece piece, int closed,
-          int lod, boolean square, float footprintScale, Map<String, List<double[]>> layout, double halfLength, boolean crown,
-          List<Vector3> blocked) {
+          int lod, boolean square, float footprintScale, boolean crown, List<Vector3> blocked) {
         boolean ground = ConnectedKit.ground(role), top = role.startsWith("roof"), cap = piece.tags().endsWith("-cap");
         List<Run> runs = spec.modules().get(role);
         Run run = runs.get(Math.min(lod, runs.size() - 1));
@@ -403,14 +386,14 @@ final class BayKit {
                     continue;
                 }
                 if (along != null) {
-                    flat(result, top ? deck(slab) : slab.material(), part, height, slab.repeat(), along);
+                    flat(result, top ? deck(slab) : slab.material(), part, height, slab.repeat(), along, false, slab.tint());
                 } else if (courses != null) {
                     for (Barrel barrel : courses) {
                         var own = barrel.within().isEmpty() ? part : KitOutline.clipped(part, barrel.within());
-                        if (!own.isEmpty()) { flat(result, board(deck(slab)), own, height, slab.repeat(), barrel.axis(), true); }
+                        if (!own.isEmpty()) { flat(result, board(deck(slab)), own, height, slab.repeat(), barrel.axis(), true, slab.tint()); }
                     }
                 } else if (top) {
-                    flat(result, board(deck(slab)), part, height, slab.repeat(), NO_WAY, true);
+                    flat(result, board(deck(slab)), part, height, slab.repeat(), NO_WAY, true, slab.tint());
                 } else {
                     flat(result, board(slab.material()) + GeneratedMesh.BUILDING_FLOOR, part, height, slab.repeat(), null);
                 }
@@ -421,9 +404,6 @@ final class BayKit {
         }
         if (top && slab.vault() != null) {
             for (var wall : piece.walls()) { gable(result, slab.vault(), wall, slab.height(lod) - .02, barrels(square, piece), lod); }
-        }
-        if (top && layout != null) {
-            HabitatKit.fittings(result, modelled, lod, layout, piece, spec.roof().height(lod), halfLength, footprintScale);
         }
         return piece.direction() != null
               ? result.moveClipped(KitOutline.sector(piece.direction(), KitOutline.SEAM_OVERLAP)) : result;
@@ -1072,8 +1052,8 @@ final class BayKit {
     }
 
     /**
-     * Whether the kit's Angled corner pieces are built once and turned by the runtime: not where they hold something that
-     * lies one way in the hex, roof fittings or a vault along its column.
+     * Whether the kit's Angled corner pieces are built once and turned by the runtime: not where a vault lies along its
+     * hex's column, nor where a roof carries fittings, whose kits give each side of a hex bays of its own.
      */
     private static boolean turned(Spec spec) { return spec.fittings() == null && spec.roof().vault() == null; }
 
@@ -1361,7 +1341,7 @@ final class BayKit {
 
     private static void flat(GeneratedMesh result, String material, List<double[]> polygon, double z, double repeat,
           double[] along) {
-        flat(result, material, polygon, z, repeat, along, false);
+        flat(result, material, polygon, z, repeat, along, false, null);
     }
 
     /**
@@ -1372,7 +1352,8 @@ final class BayKit {
      * {@link RigidGlb.Data#boardUVs}).
      */
     private static void flat(GeneratedMesh result, String material, List<double[]> polygon, double z, double repeat,
-          double[] along, boolean carried) {
+          double[] along, boolean carried, float[] tint) {
+        float[] colour = tint == null ? new float[] { 1, 1, 1 } : tint;
         double area = 0;
         for (int i = 0; i < polygon.size(); i++) {
             double[] a = polygon.get(i), b = polygon.get((i + 1) % polygon.size());
@@ -1385,7 +1366,7 @@ final class BayKit {
             double u = along == null ? point[0] * across / (1.5 * R)
                   : carried ? along[0] : (point[0] * along[0] + point[1] * along[1]) / repeat;
             double v = along == null ? -point[1] * up / H : carried ? along[1] : -(point[1] * along[0] - point[0] * along[1]) / repeat;
-            vertices.add(new float[] { (float) point[0], (float) point[1], (float) z, 0, 0, 1, 1, 1, 1, 1, (float) u, (float) v });
+            vertices.add(new float[] { (float) point[0], (float) point[1], (float) z, 0, 0, 1, colour[0], colour[1], colour[2], 1, (float) u, (float) v });
         }
         result.polygon(material, vertices);
     }

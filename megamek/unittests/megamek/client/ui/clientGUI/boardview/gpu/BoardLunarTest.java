@@ -337,18 +337,24 @@ class BoardLunarTest {
 
     @Test
     void vacuumFreezesToTheBankWhileOrdinaryIceHasOpenLeads() {
-        var board = Board.createEmptyBoard(3, 3);
-        var center = new Coords(1, 1);
-        board.setHex(center, new Hex(0, "water:2;ice:1", "lunar"));
+        // Ordinary ice is frozen fast to most of its banks and opens leads along some: a field of ponds holds both.
+        var board = Board.createEmptyBoard(13, 13);
+        var ponds = new ArrayList<Coords>();
+        for (int x = 1; x < 13; x += 3) {
+            for (int y = 1; y < 13; y += 3) { ponds.add(new Coords(x, y)); }
+        }
+        ponds.forEach(pond -> board.setHex(pond, new Hex(0, "water:2;ice:1", "lunar")));
         var original = GpuEditorTerrainPreviews.scene(board);
         var vacuum = BoardScene.Landscape.of(original, AtmospherePreset.LUNAR.settings(.5), null).shown();
         var cache = new BoardSurface.Cache();
-        assertFalse(cache.get(original, original.tile(center)).iceLeads.isEmpty());
-        var frozen = cache.get(vacuum, vacuum.tile(center));
-        assertFalse(frozen.iceSlab.isEmpty());
-        assertTrue(frozen.iceLeads.isEmpty());
-        assertTrue(frozen.waterFaces.isEmpty());
-        assertFalse(cache.get(original, original.tile(center)).iceLeads.isEmpty());
+        assertTrue(ponds.stream().anyMatch(pond -> !cache.get(original, original.tile(pond)).iceLeads.isEmpty()));
+        for (var pond : ponds) {
+            var frozen = cache.get(vacuum, vacuum.tile(pond));
+            assertFalse(frozen.iceSlab.isEmpty());
+            assertTrue(frozen.iceLeads.isEmpty());
+            assertTrue(frozen.waterFaces.isEmpty());
+        }
+        assertTrue(ponds.stream().anyMatch(pond -> !cache.get(original, original.tile(pond)).iceLeads.isEmpty()));
     }
 
     @Test

@@ -20,7 +20,7 @@ The source register in `mm-data/tools/materials/originals.json` records the maps
 
 | Surface | Role | Span |
 | --- | --- | ---: |
-| `fungus-ground` | Open violet mineral crust | 22 m |
+| `fungus-ground` | Open violet mineral crust | 40 m |
 | `fungus-floor` | Moss on sunken ground | 24 m |
 | `fungus-debris` | Scales along the rim | 12 m |
 | `fungus-bank` | Fibrous mantle | 12 m |
@@ -38,6 +38,11 @@ Grading happens after the surface roles combine, so the cyan crust receives the 
 elevation treatment as the underlying skin, slopes and cliffs. The curve follows
 continuous world height and eases at extreme elevations rather than bleaching to
 white. Captured contact weights blend the treatment at theme boundaries.
+
+The lichen scan has patches of nearly black moss that read as holes from above. `naturalGround` (`board-fields.glsl`)
+grows them as plum felt instead, rosier in some stretches than others; the supplier's file is unchanged.
+At full contrast the scan's patches read as printed cloth on a whole board. The ground shader evens them out and lets
+broad stands thin and thicken instead (`mesh.frag`).
 
 ## Bioluminescence and mist
 
@@ -80,8 +85,9 @@ the old clouds. Both native camera projections use those same emitters and clock
 The existing `GpuEffectBatch` draws the billboards back to front. In
 `fungus-spores.frag` a negative phase selects low haze, a phase from zero
 to one selects a spore, and higher phases encode the seed and age of a wisp.
-Layers of moving noise break up the edges. The mist respects scene depth
-without writing depth or casting shadows. Visibility and projected size
+Layers of moving noise break up the edges. The mist fades out over the depth
+in front of the scene, so no card shows as a cut line across a stem or the ground;
+it writes no depth and casts no shadows. Visibility and projected size
 filter emitters. The 4096-quad batch reserves space for clouds and plumes
 before spending the remainder on individual spores. The nearest colonies
 take priority when the batch fills.

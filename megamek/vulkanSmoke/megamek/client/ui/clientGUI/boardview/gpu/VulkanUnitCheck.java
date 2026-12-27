@@ -1086,7 +1086,7 @@ record VulkanUnitCheck(VulkanBoardRenderer board, VulkanTarget target, VulkanCom
               List.of(new BoardMarker(BoardMarker.Kind.COLLAPSE_WARNING, hex, s.tile(hex).elevation()),
                     new BoardMarker(objective, open, s.tile(open).elevation(), objective.rgb(), "Lance Hold")),
               s.tactical(), s.rangeLabels(), s.fieldOfView(), s.electronicWarfare(), s.designations(), s.starShells(),
-              s.ground(), s.workGhosts());
+              s.ground(), s.workGhosts(), s.tint());
         var plain = copyFrame();
         var roof = BoardGeometry.center(hex, 0);
         roof.z = view.units().posed(unit.id()).world().max.z;

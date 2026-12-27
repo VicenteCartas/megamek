@@ -136,7 +136,8 @@ record VulkanNormalsCheck(VulkanBoardSession view, VulkanBuffer readback) {
         var tile = scene.tile(at);
         if (tile == null) { throw new IllegalArgumentException("No relief target at " + at); }
         var check = new VulkanNormalsCheck(view, readback);
-        boolean normals = board.normalMaps(), parallax = board.parallax(), eid = board.eid();
+        boolean normals = board.normalMaps(), eid = board.eid();
+        var switches = board.switches();
         boolean perspective = camera.perspective();
         // A whole-board view can put even the deepest authored displacement below the half-pixel cutoff.
         camera.look(BoardGeometry.center(at, tile.groundLevel()), BoardGeometry.width() / 900f);
@@ -144,27 +145,27 @@ record VulkanNormalsCheck(VulkanBoardSession view, VulkanBuffer readback) {
             camera.setPerspective(false);
             if (!camera.isIsometric()) { camera.setIsometric(true); }
             board.eid(false);
-            board.parallax(true);
+            board.switches(switches.with(BoardSwitch.ROCK_RELIEF, true));
             var first = check.frame(true);
             var raised = ByteBuffer.allocate(first.remaining()).order(first.order()).put(first.duplicate()).flip();
             save(raised, path.resolve(name + "-relief-on.png"));
-            board.parallax(false);
+            board.switches(switches.with(BoardSwitch.ROCK_RELIEF, false));
             var flat = check.frame(true);
             save(flat, path.resolve(name + "-relief-off.png"));
             compare(raised, flat, view.target().width() * view.target().height(), VulkanScene.id(scene, at),
                   "parallax at " + at.getBoardNum(), covered -> 1);
-            board.parallax(true);
+            board.switches(switches.with(BoardSwitch.ROCK_RELIEF, true));
             if (!raised.equals(check.frame(true))) {
                 throw new AssertionError("Parallax changed the replay at " + at);
             }
             raised.put(0, check.frame(false), 0, raised.capacity());
-            board.parallax(false);
+            board.switches(switches.with(BoardSwitch.ROCK_RELIEF, false));
             if (!raised.equals(check.frame(false))) {
                 throw new AssertionError("Parallax still affects the scene with normal maps disabled");
             }
         } finally {
             board.normalMaps(normals);
-            board.parallax(parallax);
+            board.switches(switches);
             board.eid(eid);
             camera.setPerspective(perspective);
             camera.endLook(scene);

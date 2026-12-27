@@ -138,7 +138,7 @@ class DomeConnectionTest {
                 for (var dome : layout.domes()) {
                     List<BoardMultiHexBuilding.Point> points = new ArrayList<>();
                     for (int side = 0; side < 12; side++) {
-                        double angle = side * Math.PI / 6;
+                        double angle = (side + .5) * Math.PI / 6;
                         points.add(new BoardMultiHexBuilding.Point(dome.x() + dome.podium() * (float) Math.cos(angle),
                               dome.y() + dome.podium() * (float) Math.sin(angle)));
                     }

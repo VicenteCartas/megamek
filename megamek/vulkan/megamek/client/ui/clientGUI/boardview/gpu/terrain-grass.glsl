@@ -70,6 +70,10 @@ bool groundCover(int part, out CoverRoot root) {
         vec2 drift = vec2(coverNoise(home / u_metre / 12.0 + vec2(31.0, -17.0)),
               coverNoise(home / u_metre / 12.0 + vec2(-53.0, 71.0))) - .5;
         vec2 centre = home + drift * 10.0 * u_metre;
+        // They keep to the damp hollows of the ground and leave stretches of open sward between.
+        float damp = .62 * coverNoise(centre / u_metre / 21.0 + vec2(7.0, 43.0))
+              + .38 * coverNoise(centre / u_metre / 6.5 + vec2(-29.0, 3.0));
+        if (grassRandom(tuft + 5u) > smoothstep(.40, .62, damp)) { return false; }
         vec2 uv = (centre - u_groundMap.xy) * u_groundMap.z;
         if (textureLod(u_groundCover, uv, 0.0).b <= .5) { return false; }
         uint own = tuft ^ (uint(blade) * 0x165667B1u + 0x9E3779B9u);
@@ -147,7 +151,6 @@ bool groundCover(int part, out CoverRoot root) {
     vec2 uv = (world - u_groundMap.xy) * u_groundMap.z;
     vec2 grows = textureLod(u_groundCover, uv, 0.0).rg;
     root.sward = grows.r <= chance && grows.g > 1.0 - chance;
-    if (root.sward && index >= int(GRASS_TILE_BLADES)) { return false; }
     if (!root.sward) {
         const int row = int(GRASS_TILE_METRES), tufts = row * row;
         int group = (index * 29 + int(start % uint(tufts))) % tufts;
@@ -165,7 +168,7 @@ bool groundCover(int part, out CoverRoot root) {
         root.tuft = heart.z;
         int ring = (index % int(GRASS_TILE_BLADES)) / tufts;
         root.reach = (float(ring) + grassRandom(blade + 2u)) / (GRASS_TILE_BLADES / float(tufts));
-        float angle = heart.z * 41.3 + float(index / tufts) * 2.4 + grassRandom(blade);
+        float angle = heart.x * 41.3 + float(index / tufts) * 2.4 + grassRandom(blade);
         root.heading = vec2(cos(angle), sin(angle));
         world = (centre + root.heading * root.reach * mix(.025, .11, grassRandom(blade))) * u_metre;
         uv = (world - u_groundMap.xy) * u_groundMap.z;
@@ -217,7 +220,7 @@ bool grassBlade(vec4 samplePoint, out vec3 position, out vec3 normal, out vec4 c
     float widening = crop ? kept * sqrt(u_coverShare.y) : tussock ? share : sqrt(share);
     float density = (crop ? share * cropPlants(pixels) : tussock ? share * smoothstep(GRASS_TUFT_START, GRASS_TUFT_STAND, pixels)
           : share * smoothstep(GRASS_START_PIXELS, GRASS_FULL_PIXELS, pixels)) * float(GRASS_ROOTS_PER_HEX);
-    if (meadowBlade) {
+    if (grass) {
         density += share * GRASS_SHORT_PASSES * smoothstep(GRASS_FULL_PIXELS, GRASS_SHORT_PIXELS, pixels)
               * float(GRASS_ROOTS_PER_HEX);
     }
@@ -305,20 +308,22 @@ bool grassBlade(vec4 samplePoint, out vec3 position, out vec3 normal, out vec4 c
               * mix(.75, 1.25, grassRandom(seed + 37u));
     } else if (sward) {
         // Long blades that lie over: `height` is their length. The straw grows longest, the russet sedge shortest. A
-        // blade is a leaf, narrow at its root and widest below its middle, never narrower than two and a half pixels:
-        // from above the sward is its blades' upper halves, and hairlines would shimmer. Each blade belongs to one
-        // stand or the other, by its own chance.
+        // blade is a leaf, narrow at its root and widest below its middle, never narrower than a pixel and a half:
+        // hairlines would shimmer. A blade widened so takes only its own share of its colour, the rest its thatch's.
+        // Each blade belongs to one stand or the other, by its own chance.
         stands = tundraSwardStands(root.xy / u_worldMetre);
         stands.xy = smoothstep(-.3, .3, stands.xy - grassRandom(seed + 61u));
         height = u_coverHexWidth * GRASS_MAX_HEIGHT * mix(.65, 1.25, variation) * mix(mix(1.0, .6, stands.x), .8, stands.y * (1.0 - stands.x));
-        width = max(u_coverHexWidth * mix(.0034, .0054, grassRandom(seed + 37u)), 1.25 * u_coverHexWidth / pixels)
-              * (.35 + .65 * smoothstep(0.0, .45, t)) * (1.0 - t * t * t);
+        float leaf = mix(.0011, .0022, grassRandom(seed + 37u)), minimum = .79 / pixels;
+        coverage = min(1.0, leaf / minimum);
+        width = max(leaf, minimum) * u_coverHexWidth * (.35 + .65 * smoothstep(0.0, .45, t)) * (1.0 - t * t * t);
     } else if (tussock) {
         // A tuft of the sward's grass in its stand's tones, paler: finer blades, standing taller than the sward's are long.
         stands = tundraSwardStands(root.xy / u_worldMetre) * vec3(.5, .5, 1.0);
         height = u_coverHexWidth * GRASS_MAX_HEIGHT * mix(.95, 1.5, place.tuft) * mix(.75, 1.0, variation);
-        width = max(u_coverHexWidth * mix(.0022, .0036, grassRandom(seed + 37u)), .75 * u_coverHexWidth / pixels)
-              * (.4 + .6 * smoothstep(0.0, .25, t)) * (1.0 - t);
+        float leaf = mix(.0022, .0036, grassRandom(seed + 37u)), minimum = .75 / pixels;
+        coverage = min(1.0, leaf / minimum);
+        width = max(leaf, minimum) * u_coverHexWidth * (.4 + .6 * smoothstep(0.0, .25, t)) * (1.0 - t);
     } else {
         float leaf = mix(.000185, .000485, grassRandom(seed + 37u)) * mix(.78, 1.0, vigour);
         float blade = stem ? mix(.00013, .00053, smoothstep(.80, .91, t))
@@ -345,11 +350,14 @@ bool grassBlade(vec4 samplePoint, out vec3 position, out vec3 normal, out vec4 c
         float lean = wheat ? mix(.08, .34, grassRandom(seed + 51u))
               : stem ? mix(.12, .43, variation) : mix(.31, 2.50, place.reach);
         vec3 rest = vec3(direction * lean, 1.0);
-        // The sward lies over, combed one way by the prevailing wind, its tips a little above the ground.
+        // The sward lies over, its tips a little above the ground. The prevailing wind combs it, each few metres
+        // their own way round it, and the blades spread evenly about that: most along it, few across.
         if (sward) {
-            direction = normalize(direction * .75 + vec2(.84, -.54));
+            float lie = -.57 + 3.4 * (coverNoise(root.xy / u_worldMetre / 2.6) - .5)
+                  + 1.5 * (grassRandom(seed) + grassRandom(seed + 5u) - 1.0);
+            direction = vec2(cos(lie), sin(lie));
             side = vec3(-direction.y, direction.x, 0.0);
-            rest = vec3(direction, mix(.2, .75, grassRandom(seed + 51u)));
+            rest = vec3(direction, mix(.25, 1.3, grassRandom(seed + 51u)));
         }
         if (!wheat) {
             // A blade leaning over ground its cover clears (a road, its verge) does not grow: the ground under its tip
@@ -419,9 +427,10 @@ bool grassBlade(vec4 samplePoint, out vec3 position, out vec3 normal, out vec4 c
           : sward ? tundraSwardColor(stands, mix(.55, .4 + .6 * smoothstep(0.0, .6, t),
                 smoothstep(GRASS_START_PIXELS, GRASS_FULL_PIXELS, pixels)), tone)
           // A tuft is dark at its heart and pale at its tips.
-          : tussock ? tundraSwardColor(stands, .2 + .8 * smoothstep(0.0, .7, t), tone) * mix(.6, 1.0, smoothstep(0.0, .35, t))
+          : tussock ? tundraSwardColor(stands, .2 + .58 * smoothstep(0.0, .8, t), tone) * mix(.6, 1.0, smoothstep(0.0, .35, t))
           : mix(toLinear(vec3(.268, .422, .19)), toLinear(vec3(.72, .644, .404)),
                 smoothstep(.27, .87, .64 * meadow.x + .14 * vigour + .22 * tone) * mix(1.0, .6, place.lean)), 1.0);
+    if (sward || tussock) { color.rgb = mix(tundraSwardColor(stands, .5, .5), color.rgb, sqrt(coverage)); }
     if (meadowBlade) {
         // Dark, sheltered roots and translucent tips. Round the blade only once its width is visible.
         vec3 sheen = mix(vec3(.32, .40, .25), vec3(1.86, 1.84, 1.69), smoothstep(.06, .91, t));

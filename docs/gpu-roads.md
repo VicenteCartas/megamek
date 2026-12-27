@@ -114,11 +114,10 @@ lane edge to find the small island it skipped. Gantries and single poles may mov
 up to two pixels upstream and 1.5 pixels outward there, with the same road clearance
 and ground support checks. Existing valid placements are kept.
 
-The Blender-authored assets are `scenery/road/traffic-signal.glb` and
-`scenery/road/stop-sign.glb` in mm-data. Each contains the existing `-lod0` and
-`-lod1` groups: detailed nearby models (416/96 triangles) and simple distant
-models (36/40 triangles), selected by the normal prop LOD system. Both signal
-levels flash yellow in out-of-service mode, with red and green off. This
+The assets are `scenery/road/traffic-signal.glb` and `scenery/road/stop-sign.glb` in mm-data, built by
+`tools/board-models/transport/road.py`. Each holds three levels, `-lod0` to `-lod2` (1,138/78/26 and
+456/48/20 triangles), selected by the normal prop LOD system. Every signal
+level flashes yellow in out-of-service mode, with red and green off. This
 animation is cosmetic and does not change movement rules.
 
 `GpuTrafficSignal` selects the amber materials; `GpuModelLight` supplies reusable
@@ -130,11 +129,11 @@ it contains no traffic-specific timing or colours. Ordinary materials retain the
 authored emission. These controls affect the visible material, not illumination of
 neighbouring surfaces.
 
-The overhead option adds `scenery/road/traffic-signal-gantry.glb`, also with native
-`-lod0`/`-lod1` groups (1,800/212 triangles) and the same animated `Amber` material. It is a single-footing
+The overhead option adds `scenery/road/traffic-signal-gantry.glb`, also with three
+levels (3,628/296/88 triangles) and the same animated `Amber` material. It is a single-footing
 cantilever: the origin is the supported roadside base, +Y faces waiting traffic,
 and +X reaches over the incoming lane. The near model includes the curved steel
-tube, base fixings, brackets and lamp visors; the far model keeps the arch and
+tube, base fixings, brackets and lamp visors; the far models keep the arch and
 all three signal heads. The existing prop system owns placement, LOD and blinking.
 Placement keeps the authored proportions wherever both overhead heads fit the
 incoming lane. Limited horizontal fitting preserves the vertical vehicle clearance;
@@ -221,7 +220,7 @@ world-anchored fields:
 - Cracks: an intermittent joint crack between the lanes, transverse thermal cracks, block cracking on old stretches
   (sealed into black bands where the road is maintained), and fatigue cells in decayed wheel paths.
 - Bleeding: black binder in hot wheel paths.
-- Repairs: sealed cracks, rectangular patches and trenches with sealed saw cuts.
+- Repairs: sealed cracks, rectangular patches and trenches with sealed saw cuts, all filled with darker asphalt.
 - Damage: potholes down to the aggregate, skid marks and oil stains.
 
 Ruts, cracks and potholes fill first in rain. Markings flake and dull on weathered stretches. Across a junction's hub
@@ -318,8 +317,8 @@ running on the left there.
   turn and keep-right signs, and a control moved out along its arm, keep four pixels clear of the junction's other
   poles and of props placed in the hex; at its stop plane a control checks only road clearance and dry, level ground.
 
-The signs are derived from `stop-sign.glb` by mm-data's `tools/build_road_signs.py`, without Blender: each keeps the
-STOP sign's post, base plate and collar unchanged in both levels, and its plate is built as the STOP plate is
+The signs come from the same script as `stop-sign.glb` (mm-data's `tools/board-models/transport/road.py`): each has the
+STOP sign's post, base plate and bracket at every level, and its plate is built as the STOP plate is
 (thickness, height, rim material, a textured face mapped the same way) with its own outline, sized from the octagon.
 Their face artwork is flat colour in the STOP face's red and resolution, with the same light rim
 (`tools/board-models/road-*-face.png`).
@@ -420,7 +419,8 @@ At fitted concrete edges, level approaches extend to the actual boundary across 
 full width; the existing ground triangles trim the paint into the diagonal join. Road
 masks cover their complete footprint instead of cropping to the original hex box, so
 shifted terrain boundaries cannot leave strips of bare ground between connected roads.
-Roads entering a roadless concrete apron end flush at its fitted edge. Through-roads
+Roads entering a roadless concrete apron end flush at its fitted edge. Where the paving, fitted to its building, leaves
+a third hex the corner beside the road, that hex carries its part of the lane too. Through-roads
 and roundabouts retain their full width when their sides cross a neighbouring concrete
 edge, and explicitly authored roads on concrete keep their paint. Road clearance
 preserves the fitted boundary shared by both surfaces.

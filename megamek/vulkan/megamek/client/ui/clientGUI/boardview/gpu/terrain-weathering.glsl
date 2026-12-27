@@ -122,7 +122,7 @@ vec3 materialWeathering(float familyId, vec4 wear, vec3 fields, float cavity) {
         float pores = smoothstep(.005, .08, 1.0 - cavity);
         return -vec3(.15, .135, .115) * grime * (.4 + .6 * pores);
     } else if (abs(familyId - 5.0) < .5) { // Snow: irregular grey-blue refrozen crust, without drawn wave motifs.
-        recess = vec3(.16, .12, .075); crest = vec3(.025, .03, .035); grain = vec2(.30, .65);
+        recess = vec3(.085, .065, .042); crest = vec3(.025, .03, .035); grain = vec2(.30, .65);
     } else if (abs(familyId - LUNAR_FAMILY) < .5) { // Lunar: neutral dust pockets and pitted mineral rims.
         recess = vec3(.15); crest = vec3(.10); grain = vec2(.15, .20);
     } else if (abs(familyId - FUNGUS_FAMILY) < .5) {
@@ -132,9 +132,13 @@ vec3 materialWeathering(float familyId, vec4 wear, vec3 fields, float cavity) {
     } else if (abs(familyId - MARS_FAMILY) < .5) { // Mars: rusty dust hollows and lighter mineral ridges.
         recess = vec3(.14, .17, .18); crest = vec3(.095, .075, .06); grain = vec2(.25, .35);
     } else if (abs(familyId - VOLCANO_FAMILY) < .5) { // Cold basalt: ash in pores, cooler exposed edges.
-        recess = vec3(.17, .17, .16); crest = vec3(.11, .115, .12); grain = vec2(0.0, .05);
-    } else if (abs(familyId - TROPICAL_FAMILY) < .5) { // Tropical: organic hollows and restrained dry litter.
-        recess = vec3(.12, .23, .18); crest = vec3(.22, .12, .035); grain = vec2(.30, .65);
+        // Pale ash lies over all of it, or a map of dark rock loses its hexes in the shade.
+        return vec3(.64, .62, .585) + vec3(.11, .115, .12) * mix(wear.z, wear.w, .05) - vec3(.17, .17, .16) * wear.x;
+    } else if (abs(familyId - TROPICAL_FAMILY) < .5) {
+        // Tropical: moss and seedlings carpet the damp stretches, dry litter the open ones between.
+        float moss = smoothstep(.36, .64, fields.x * .45 + fields.z * .35 + fields.y * .20);
+        return mix(vec3(.05, .16, -.04), vec3(-.12, .28, -.12), moss)
+              + vec3(.11, .06, .02) * mix(wear.z, wear.w, .65) - vec3(.14, .18, .18) * mix(wear.x, wear.y, .30);
     } else {
         return vec3(0.0); // Active magma and cooling crust have their own surface treatment.
     }

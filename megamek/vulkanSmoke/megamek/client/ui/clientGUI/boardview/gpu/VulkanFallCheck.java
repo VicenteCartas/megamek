@@ -204,8 +204,8 @@ final class VulkanFallCheck {
         var b = fallen(reverse);
         if (a.size() != b.size() || a.size() < 2) { throw new AssertionError("Missing falling tree models"); }
         for (int i = 0; i < a.size(); i++) {
-            if (!Arrays.equals(a.get(i).vertices(), b.get(i).vertices())
-                  || !Arrays.equals(a.get(i).indices(), b.get(i).indices())) {
+            if (!Arrays.equals(a.get(i).mesh().unpack(), b.get(i).mesh().unpack())
+                  || !Arrays.equals(a.get(i).mesh().order().unpack(), b.get(i).mesh().order().unpack())) {
                 throw new AssertionError("Foliage draw order depends on capture map iteration");
             }
         }

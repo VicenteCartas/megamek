@@ -244,9 +244,9 @@ class BoardObstaclesTest {
         var small = new BoardScene.Feature(TANK, 18, 0, 0, 1, 2, 0, BoardScene.FeatureKind.FUEL_TANK);
         var clear = new BoardScene.Feature(TANK, 300, 0, 0, 1, 2, 0, BoardScene.FeatureKind.FUEL_TANK);
         BoardScene original = scene(CENTER, clear, 3), occupied = scene(CENTER, small, 3);
-        var baseline = new BoardSurface(original, original.tile(CENTER)).faces.stream()
+        var baseline = new BoardSurface(original, original.tile(CENTER)).solid().stream()
               .filter(face -> face.finish() == BoardSurface.Finish.OUTCROP).toList();
-        var actual = new BoardSurface(occupied, occupied.tile(CENTER)).faces.stream()
+        var actual = new BoardSurface(occupied, occupied.tile(CENTER)).solid().stream()
               .filter(face -> face.finish() == BoardSurface.Finish.OUTCROP).toList();
         var obstacle = new BoardObstacles(occupied, occupied.tile(CENTER));
         assertTrue(baseline.size() > 0);
@@ -327,7 +327,7 @@ class BoardObstaclesTest {
     /** A three-level assembly's clearance triangles, as BoardObstacles takes them from a custom kit. */
     private static List<Vector3> clearance(ConnectedKit.Kit kit) {
         List<Vector3> result = new ArrayList<>();
-        for (var piece : ConnectedKit.placements(kit, 0, 3, new int[6], 0, 7)) {
+        for (var piece : ConnectedKit.placements(kit, 0, GpuBuilding.select(kit.roles(), 3, 7), new int[6], 0, false)) {
             result.addAll(ConnectedKit.triangles(kit, 0, piece));
         }
         return result;

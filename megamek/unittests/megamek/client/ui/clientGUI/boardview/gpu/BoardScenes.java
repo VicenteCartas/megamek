@@ -9,6 +9,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,6 +66,22 @@ final class BoardScenes {
     /** The triangles of a hex's own ground, without the loose stones that may lie on it. */
     static long ground(BoardSurface surface) {
         return surface.faces.stream().filter(face -> face.finish() != BoardSurface.Finish.OUTCROP).count();
+    }
+
+    /** Each rock on a hex by its faces, whether it stands apart from the ground's mesh or is part of it. */
+    static List<List<BoardSurface.Face>> rocks(BoardSurface surface) {
+        List<List<BoardSurface.Face>> result = new ArrayList<>();
+        for (var boulder : surface.relief.boulders()) {
+            result.add(BoardRelief.withBoulders(List.of(), List.of(boulder)));
+        }
+        var baked = new LinkedHashMap<Float, List<BoardSurface.Face>>();
+        for (var face : surface.faces) {
+            if (face.finish() != BoardSurface.Finish.OUTCROP) { continue; }
+            var shade = surface.relief.shade(face.a());
+            if (shade.kind() == BoardRelief.Kind.ROCK) { baked.computeIfAbsent(shade.tint(), key -> new ArrayList<>()).add(face); }
+        }
+        result.addAll(baked.values());
+        return result;
     }
 
     static BoardScene.Tile tile(Coords coords, BoardScene.Surface family, int level, int depth, int road) {
@@ -308,18 +325,6 @@ final class BoardScenes {
         }
     }
 
-    /** Runs a check with the tiles padded this many metres apart, restoring the tuning afterwards. */
-    static void withPadding(float padding, Runnable check) {
-        BoardGeometry.Tuning previous = BoardGeometry.tuning();
-        BoardGeometry.tune(new BoardGeometry.Tuning(previous.hexScale(), previous.unitScale(), previous.unitHeightScale(),
-              previous.levelHeight(), previous.gridShade(), previous.multiHexUnitScale(), false, padding));
-        try {
-            check.run();
-        } finally {
-            BoardGeometry.tune(previous);
-        }
-    }
-
     static void tune(boolean enabled) {
         var t = BoardRelief.tuning();
         BoardRelief.tune(new BoardRelief.Tuning(enabled, BoardRelief.DEFAULTS.containmentWalls()));
@@ -387,7 +392,7 @@ final class BoardScenes {
 
     static void tune(float grid, boolean transitions) {
         BoardGeometry.tune(new BoardGeometry.Tuning(1, .7f, 1, 18, grid, BoardGeometry.DEFAULT_MULTI_HEX_UNIT_SCALE,
-              transitions, BoardGeometry.DEFAULT_PADDING));
+              transitions));
     }
 
     /** A paved waterfront, including an inlet that must stay open and buildings whose foundations stay intact. */

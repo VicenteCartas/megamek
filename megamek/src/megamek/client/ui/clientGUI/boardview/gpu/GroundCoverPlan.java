@@ -16,7 +16,8 @@ final class GroundCoverPlan {
     /** The ranks a hex's worth of candidates span: a blade stands while its rank is below its density times these. */
     static final int RANKS_PER_HEX = 4096;
     /**
-     * An eight-metre square holds seven tall blades or wheat stalks per square metre, plus shorter grass up close.
+     * An eight-metre square holds seven tall blades or wheat stalks per square metre, plus shorter grass or finer
+     * tundra blades up close.
      * Tundra fills {@link #TUFTS} tufts of {@link #TUFT_BLADES} blades. Each maize cell holds up to two plants.
      */
     static final float TILE_METRES = 8;

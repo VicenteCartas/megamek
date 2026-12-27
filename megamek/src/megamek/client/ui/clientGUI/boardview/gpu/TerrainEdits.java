@@ -182,7 +182,8 @@ final class TerrainEdits {
               || before.road() != tile.road() || before.roadCuts() != tile.roadCuts()
               || BoardRoad.singleLane(before) != BoardRoad.singleLane(tile)
               || before.cliffTopExits() != tile.cliffTopExits() || before.ultraSublevel() != tile.ultraSublevel()
-              || before.surface() != tile.surface() || before.backdrop() != tile.backdrop();
+              || before.surface() != tile.surface() || before.backdrop() != tile.backdrop()
+              || BoardFeatures.fortified(before) != BoardFeatures.fortified(tile);
     }
 
     /** Ground and object dependencies of one edit. A builder that retains ground separately also collects its changes. */
@@ -211,10 +212,12 @@ final class TerrainEdits {
     }
 
     static int editReach(BoardScene before, BoardScene after, Coords at) {
-        // Smooth steps move their corners on a field like the shore's, read from the levels round them.
-        if (BoardRelief.tuning().stepOutline() == BoardRelief.StepOutline.SMOOTH
+        // Smooth steps move their corners on a field like the shore's, read from the levels round them. So do the
+        // fitted hexes among realistic ones, whose own ground hears two rings of hexes and what stands beside those.
+        var outline = BoardRelief.tuning().stepOutline();
+        if (outline != BoardRelief.StepOutline.HEX
               && before.tile(at).groundLevel() != after.tile(at).groundLevel()) { return BoardSurface.SHORE_RINGS; }
-        if (!shoreNearby(before, after, at)) { return 2; }
+        if (!shoreNearby(before, after, at)) { return outline == BoardRelief.StepOutline.REALISTIC ? 3 : 2; }
         BoardScene.Tile was = before.tile(at), is = after.tile(at);
         if ((was.liquid().present() || is.liquid().present()) && !deepened(was, is)) { return BoardSurface.SHORE_RINGS; }
         // A height edit can change a neighbouring road approach, which in turn pins its shore field.

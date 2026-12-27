@@ -47,14 +47,19 @@ preserve and verify them.
 
 A frozen lake is a slab whose top is the level units stand on, one pixel above
 open water. It runs on into frozen neighbours and up banks below frozen land. It
-breaks raggedly out over open water, shedding floes, and breaks off short of
-ice-free shores, leaving a lead with rubble. All of that is drawn only; support
+breaks raggedly out over open water, shedding floes. Along an ice-free shore it is
+frozen fast to most of the bank and breaks off short of it in stretches some hexes long
+(`BoardSurface.shoreBreak`), leaving a lead of grey slush with rubble; clear dark water there looked like a
+hole in the ground. Snow on the bank lies on down to
+the waterline; only the earth and gravel it leaves bare turn dark. All of that is drawn only; support
 and picking keep the hex's waterline. Ice changes no bed: frozen and open water
 at one level share the depths of their mouths and corners
 (`BoardSurface.cornerDepth`), so no slit opens between their beds.
 
 All ice shares world-anchored floes: snow drifts, bare grey ice and refrozen
-joints, so lake and land ice continue across each other. Land ice meets dry
+joints, so lake and land ice continue across each other. The wind lays the snow in drifts of three sizes that run
+across the plates; a plate holds only a little more or less than its neighbour, and a drift thins out through a
+dusting. Snow buries most of a joint. The hex lines run on across the ice (`terrainGrid`). Land ice meets dry
 ground at its level along a shattered border straddling their hex edge: the dry
 tile draws its side (`GpuIceShader` modes 4 and 5). Toward water or another
 level it breaks off short. Ice never coats ground under water. Land ice coats its

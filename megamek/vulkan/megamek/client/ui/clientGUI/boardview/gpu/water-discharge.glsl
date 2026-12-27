@@ -12,12 +12,16 @@ float waterDischarge(float across, float time, float thickness) {
 
 // Track the parcel back to the lip, including the outward travel through the receiving pool.
 float waterImpactTime(float delay, float distanceInRadii) {
-    return delay - u_fallTime + .36 * distanceInRadii;
+    return delay - u_fallTime + .60 * distanceInRadii;
 }
 
 // A pool keeps some entrained air between surges.
 float waterBoil(float across, float delay, float rate, float distanceInRadii) {
     float arrival = waterImpactTime(delay, distanceInRadii);
     float volume = waterDischarge(across, arrival, .5 + .5 * rate);
-    return mix(.45, 1.0, volume) * (.65 + .35 * rate);
+    // Below a free fall the streams have merged before they are a radius out, or a hollow in the cliff would show
+    // them as rays. Falling water also churns the pool harder than a jump at the foot of a rapid.
+    float falls = step(.01, delay);
+    volume = mix(volume, .6, falls * smoothstep(.1, 1.2, distanceInRadii));
+    return mix(.45, 1.0, volume) * mix(.65 + .35 * rate, .82 + .18 * rate, falls);
 }

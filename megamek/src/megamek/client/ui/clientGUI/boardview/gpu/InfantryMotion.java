@@ -418,7 +418,7 @@ final class InfantryMotion {
         BoardScene.Tile tile = scene.tile(unit.location().coords());
         if (tile == null || tile.liquid().present() || unit.location().elevation() != tile.elevation()) { return false; }
         BoardSurface surface = surfaces.get(scene, tile);
-        if (surface.rough.isEmpty()) { return false; }
+        if (!surface.hasRough()) { return false; }
         // Watching headings cannot shuffle troopers: their outlines enclose every heading. Terrain edits, scale,
         // placement, parking or membership changes do invalidate the derived layout.
         float[] layout = Arrays.copyOf(instance.transform.val, 22 + members.size() * 4);
@@ -436,7 +436,7 @@ final class InfantryMotion {
             roughOffsets.clear();
             Vector3 center = BoardGeometry.center(tile.coords(), tile.elevation());
             List<Polygon> rocks = new ArrayList<>();
-            for (var face : surface.rough) {
+            for (var face : surface.roughFaces()) {
                 if (Math.max(face.a().z, Math.max(face.b().z, face.c().z)) <= center.z) { continue; }
                 Polygon polygon = new Polygon(new float[] { face.a().x - center.x, face.a().y - center.y,
                       face.b().x - center.x, face.b().y - center.y, face.c().x - center.x, face.c().y - center.y });

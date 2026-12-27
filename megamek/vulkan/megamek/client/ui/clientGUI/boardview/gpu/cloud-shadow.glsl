@@ -6,14 +6,18 @@ layout(binding=10) uniform sampler2D u_cloudShadow;
 #endif
 #define u_cloudEnabled u_cloudProjection[3][3]
 
-float cloudTransmission(vec3 position) {
-    if (u_cloudEnabled < 0.5) return 1.0;
+// X is the sunlight that comes through the clouds, Y the share of it that is still a beam. The rest is diffuse.
+vec2 cloudLight(vec3 position) {
+    if (u_cloudEnabled < 0.5) return vec2(1.0);
     vec3 uv = (u_cloudProjection * vec4(position, 1.0)).xyz;
-    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || uv.z >= 1.0) return 1.0;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || uv.z >= 1.0) return vec2(1.0);
     // The atlas integrates the layer from its base. Surfaces within/above it receive only the remaining column.
-    float transmission = max(textureLod(u_cloudShadow, uv.xy, 0.0).r, 0.003);
-    return uv.z <= 0.0 ? transmission : pow(transmission, 1.0 - uv.z);
+    vec2 field = textureLod(u_cloudShadow, uv.xy, 0.0).rg;
+    vec2 light = max(vec2(field.r, 1.0 - field.g), vec2(0.003));
+    return uv.z <= 0.0 ? light : pow(light, vec2(1.0 - uv.z));
 }
+
+float cloudTransmission(vec3 position) { return cloudLight(position).x; }
 
 // Apply the same projected footprint to the reflected layer on pools and vertical sheets.
 float reflectedClouds(vec3 position, vec3 reflected, float roughness, vec3 dx, vec3 dy) {

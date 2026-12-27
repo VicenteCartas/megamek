@@ -58,7 +58,7 @@ class BoardRocksTest {
                 var bedrock = roughRidge(family, 4, false, BoardRocks.OUTCROP);
                 var actual = new BoardSurface(rough, rough.tile(centre), detail);
                 var expected = new BoardSurface(bedrock, bedrock.tile(centre), detail);
-                assertEquals(expected.faces, actual.faces, "Rough reuses the closed outcrop kit: " + family + detail);
+                assertEquals(expected.solid(), actual.solid(), "Rough reuses the closed outcrop kit: " + family + detail);
                 Vector3 anchor = BoardGeometry.center(centre, 4);
                 float height = actual.height(anchor.x, anchor.y) - anchor.z;
                 if (detail == TerrainLod.FAR) {
@@ -75,8 +75,8 @@ class BoardRocksTest {
                 int level = family == BoardScene.Surface.GRASS && !wet ? 0 : 4;
                 var ordinary = roughRidge(family, level, wet, "rough-boulder");
                 var bedrock = roughRidge(family, level, wet, BoardRocks.OUTCROP);
-                assertNotEquals(new BoardSurface(ordinary, ordinary.tile(centre)).faces,
-                      new BoardSurface(bedrock, bedrock.tile(centre)).faces,
+                assertNotEquals(new BoardSurface(ordinary, ordinary.tile(centre)).solid(),
+                      new BoardSurface(bedrock, bedrock.tile(centre)).solid(),
                       "Flat, submerged and concrete rough retain loose boulders");
             }
         }
@@ -235,23 +235,21 @@ class BoardRocksTest {
             }
             ground.removeIf(f -> f.finish() == BoardSurface.Finish.OUTCROP
                   || f.finish() == BoardSurface.Finish.DRESSING);
-            var contacts = new HashMap<Float, HashSet<Vector3>>();
-            for (var face : surface.faces) {
-                if (face.finish() != BoardSurface.Finish.OUTCROP || face.landEdge() < 0) { continue; }
-                var shade = surface.relief.shade(face.a());
-                if (shade.kind() != BoardRelief.Kind.ROCK) { continue; }
+            var formations = BoardScenes.rocks(surface).stream().filter(rock -> rock.getFirst().landEdge() >= 0).toList();
+            assertFalse(formations.isEmpty(), "Expected a cliff formation at " + at);
+            for (var rock : formations) {
                 // A flattened shard lies on the road plane but has no buried corners.
-                var buried = contacts.computeIfAbsent(shade.tint(), key -> new HashSet<>());
-                if (buried.size() >= 2) { continue; }
-                for (var p : List.of(face.a(), face.b(), face.c())) {
-                    if (BoardSurface.sampleHeight(ground, p.x, p.y, Float.NaN) > p.z + BoardRelief.metres(.005f)) {
-                        buried.add(p);
+                var buried = new HashSet<Vector3>();
+                for (var face : rock) {
+                    for (var p : List.of(face.a(), face.b(), face.c())) {
+                        if (buried.size() < 2
+                              && BoardSurface.sampleHeight(ground, p.x, p.y, Float.NaN) > p.z + BoardRelief.metres(.005f)) {
+                            buried.add(p);
+                        }
                     }
                 }
+                assertEquals(2, buried.size(), "Unsupported or flattened debris at " + at + " " + detail);
             }
-            assertFalse(contacts.isEmpty(), "Expected a cliff formation at " + at);
-            assertTrue(contacts.values().stream().allMatch(points -> points.size() >= 2),
-                  "Unsupported or flattened debris at " + at + " " + detail);
         }
     }
 
@@ -266,9 +264,7 @@ class BoardRocksTest {
     }
 
     private static List<BoardSurface.Face> rocks(BoardScene scene, Coords coords) {
-        var surface = new BoardSurface(scene, scene.tile(coords));
-        return surface.faces.stream().filter(face -> face.finish() == BoardSurface.Finish.OUTCROP
-              && surface.relief.shade(face.a()).kind() == BoardRelief.Kind.ROCK).toList();
+        return BoardScenes.rocks(new BoardSurface(scene, scene.tile(coords))).stream().flatMap(List::stream).toList();
     }
 
     @ParameterizedTest
@@ -387,7 +383,7 @@ class BoardRocksTest {
                 Vector3 center = BoardGeometry.center(tile.coords(), tile.elevation());
                 assertEquals(center.z, surface.height(center.x, center.y), .001f, "Rocks never lift a unit's anchor");
                 BoardSurface.Face highest = null;
-                for (BoardSurface.Face face : surface.faces) {
+                for (BoardSurface.Face face : surface.solid()) {
                     if (face.finish() != BoardSurface.Finish.OUTCROP) { continue; }
                     rocks++;
                     for (Vector3 p : List.of(face.a(), face.b(), face.c())) {
@@ -502,6 +498,25 @@ class BoardRocksTest {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /** The ground of these hexes rises towards a road or building pad two or three hexes away. */
+    @Test
+    void rocksRideTheGroundThatADistantRoadEases() throws Exception {
+        for (var entry : Map.of("unofficial/SimonLandmine/32x34/32x34 FrozenValley2.board", new Coords(18, 16),
+              "unofficial/Derv_Maps/40x40 Volcanic Industrial Bravo.board", new Coords(8, 6)).entrySet()) {
+            var scene = BoardScenes.installedScene(entry.getKey());
+            var surface = new BoardSurface(scene, scene.tile(entry.getValue()), TerrainLod.FULL);
+            var ground = new ArrayList<>(surface.faces);
+            ground.addAll(surface.walls(scene, BoardGeometry.floor(scene)));
+            ground.removeIf(face -> face.finish() == BoardSurface.Finish.OUTCROP);
+            assertFalse(surface.relief.boulders().isEmpty(), entry.getKey());
+            for (var rock : BoardScenes.rocks(surface)) {
+                assertTrue(rock.stream().anyMatch(face -> centroid(face).z
+                            > BoardSurface.sampleHeight(ground, centroid(face).x, centroid(face).y, Float.NEGATIVE_INFINITY)),
+                      "A rock must not stay buried under the eased ground: " + entry.getKey());
             }
         }
     }

@@ -6,6 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Area;
+import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -14,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.imageio.ImageIO;
 
+import megamek.common.board.BoardDecoration;
 import megamek.common.board.Coords;
 import megamek.common.board.HexTile;
 import org.junit.jupiter.api.Test;
@@ -27,7 +31,7 @@ class BoardMultiHexBuildingTest {
     private static final String DOME = BoardMultiHexBuilding.Design.DOME.asset;
 
     @Test
-    void vulkanPlantsGardensOnIntactBiodomeDecksOnly() {
+    void vulkanPlantsTheLawnsOfIntactDomesOnly() {
         String asset = BoardMultiHexBuilding.Design.BIODOME.asset;
         var heights = flower(5, 3);
         var intact = scene(heights, asset, Map.of(), Set.of());
@@ -58,8 +62,12 @@ class BoardMultiHexBuildingTest {
                 return null;
             }).when(sink).tree(any(), any(), any(), any(), any());
             var props = new VulkanProps(sink, null);
-            props.collect(board, terrain, List.of(CENTRE), new VulkanProps.Planting(board, planting), new GpuAssets(), null);
-            assertEquals(board == intact ? expected.size() : 0, trees.size(), () -> props.missing().toString());
+            props.collect(board, terrain, new VulkanProps.Fabric(), List.of(CENTRE), new VulkanProps.Planting(board, planting), new GpuAssets(), null);
+            // A glass dome's colony may have a lawn too.
+            var standing = board.tile(CENTRE).features();
+            int lawns = standing.isEmpty() || standing.getFirst() == damaged ? 0
+                  : BoardMultiHexBuilding.gardenTrees(CENTRE, layout(board, CENTRE)).size();
+            assertEquals(lawns, trees.size(), () -> props.missing().toString());
             if (board != intact) { continue; }
             float base = terrain.surfaces().get(CENTRE).height(BoardGeometry.centerX(CENTRE), BoardGeometry.centerY(CENTRE));
             float unit = BoardGeometry.level() / GpuBuilding.LEVEL_HEIGHT;
@@ -203,8 +211,8 @@ class BoardMultiHexBuildingTest {
         assertEquals(HexTile.centerX(CENTRE, HexTile.MODEL_WIDTH), fit.x(), 1e-3f);
         assertEquals(HexTile.centerY(CENTRE, HexTile.HEIGHT), fit.y(), 1e-3f);
         // A flower's outline comes nearest its centre at the six notches between its petals, two corners out: the
-        // podium's corners lie there, the dome inside its ring.
-        assertEquals(HexTile.MODEL_WIDTH - BoardMultiHexBuilding.DOME_MARGIN, fit.podium(), .01f);
+        // podium's flat sides face them, the dome inside its ring.
+        assertEquals(HexTile.MODEL_WIDTH - BoardMultiHexBuilding.DOME_MARGIN, fit.podium() * Math.cos(Math.PI / 12), .5);
         assertTrue(fit.radius() < fit.podium() * Math.cos(Math.PI / 12) - 8);
         assertEquals(0, fit.frequency() % 2, "An even frequency puts the dome's foot on a vertex ring");
     }
@@ -228,7 +236,7 @@ class BoardMultiHexBuildingTest {
     @Test
     void anAnnexIsAWingOfItsDomesRingBuilding() {
         // A flower with a two-level hex beyond its northern petal: outside the podium, an annex at its own height.
-        Map<Coords, Integer> heights = flower(3, 2);
+        Map<Coords, Integer> heights = flower(5, 3);
         Coords petal = CENTRE.translated(0), annex = petal.translated(0);
         heights.put(annex, 2);
         BoardScene scene = scene(heights, DOME, Map.of(), Set.of());
@@ -236,24 +244,27 @@ class BoardMultiHexBuildingTest {
         assertTrue(block.annex());
         var under = layout(scene, petal);
         assertEquals(under.top(), block.reach().get(3), 1e-3f, "Towards the petal the annex's plinth joins the petal's");
-        var modules = under.domes().getFirst().modules();
-        assertEquals(4, modules.size(), "One module, the annex's");
+        var wings = under.domes().getFirst().wings();
+        assertEquals(1, wings.size(), "One tower, the annex's");
+        assertNotNull(wings.getFirst().facing());
         float top = 2 * GpuBuilding.LEVEL_HEIGHT;
-        assertEquals(top, under.top() + modules.get(3), 1e-3f, "The module stands at the annex's own height");
+        assertEquals(top, under.top() + wings.getFirst().top(), 1e-3f, "The tower stands at the annex's own height");
         // Its roof at that height covers the annex's centre, where units stand (the annex's own frame).
         var roof = vertices(BoardMultiHexBuilding.model(block, 0), BoardMultiHexBuilding.ROOF).stream()
               .filter(vertex -> Math.abs(vertex[2] - top) < .01f).toList();
         assertTrue(roof.stream().anyMatch(vertex -> vertex[0] < 0) && roof.stream().anyMatch(vertex -> vertex[0] > 0)
               && roof.stream().anyMatch(vertex -> vertex[1] < 0) && roof.stream().anyMatch(vertex -> vertex[1] > 0));
-        // It is a wing of the ring building: over the petal, the petal's share draws it on the annex's axis from inside
-        // the podium out towards the annex.
+        // It is a wing of the ring building: over the petal, the petal's share draws it on from the podium's wall.
         var parts = world(petal, BoardMultiHexBuilding.model(under, 0));
         float x = HexTile.centerX(annex, HexTile.MODEL_WIDTH), centreY = HexTile.centerY(CENTRE, HexTile.HEIGHT);
         float podium = under.domes().getFirst().podium();
-        assertTrue(parts.stream().anyMatch(vertex -> Math.abs(vertex.x - x) < 8 && vertex.z > under.top() + 1
-              && Math.abs(vertex.y - centreY) < podium - 5), "It starts inside the podium");
-        assertTrue(parts.stream().anyMatch(vertex -> Math.abs(vertex.x - x) < 8 && vertex.z > under.top() + 1
+        assertTrue(parts.stream().anyMatch(vertex -> Math.abs(vertex.x - x) < 30 && Math.abs(vertex.z - top) < 2
               && Math.abs(vertex.y - centreY) > podium + 5), "It runs on out towards the annex");
+        // One higher than the podium would cut through the glass: it stays a hall beside the dome.
+        heights.put(annex, 4);
+        var tall = layout(scene(heights, DOME, Map.of(), Set.of()), annex);
+        assertFalse(tall.tunnels().isEmpty());
+        assertTrue(tall.domes().stream().allMatch(dome -> dome.wings().isEmpty()));
     }
 
     @Test
@@ -282,7 +293,7 @@ class BoardMultiHexBuildingTest {
             var scene = scene(heights, DOME, Map.of(), Set.of());
             var middle = layout(scene, corridor.get(1));
             assertEquals(1, middle.tunnels().size());
-            assertTrue(middle.domes().stream().allMatch(dome -> dome.modules().isEmpty()), "No repeated radial wings along the corridor");
+            assertTrue(middle.domes().stream().allMatch(dome -> dome.wings().isEmpty()), "No repeated radial wings along the corridor");
             assertEquals(2, middle.tunnels().getFirst().openings().stream().filter(top -> top > 0).count());
             for (int lod = 0; lod < BoardMultiHexBuilding.LODS; lod++) {
                 var roof = vertices(BoardMultiHexBuilding.model(middle, lod), BoardMultiHexBuilding.ROOF);
@@ -421,10 +432,8 @@ class BoardMultiHexBuildingTest {
               "Connecting a cluster uphill must not lift the lower dome's equipment and entrances");
         var terminal = layout(scene, annex);
         assertTrue(terminal.annex());
-        assertTrue(terminal.tunnels().isEmpty());
-        var dome = terminal.domes().stream().filter(candidate -> !candidate.modules().isEmpty()).findFirst().orElseThrow();
-        assertEquals(2 * GpuBuilding.LEVEL_HEIGHT, dome.foot() + dome.modules().get(3), .001f,
-              "The terminal wing keeps its own roof height, relative to the dome it actually joins");
+        assertEquals(1, terminal.tunnels().size());
+        assertEquals(2 * GpuBuilding.LEVEL_HEIGHT, terminal.tunnels().getFirst().top(), .001f, "The terminal hall keeps its own roof height");
     }
 
     @Test
@@ -516,7 +525,7 @@ class BoardMultiHexBuildingTest {
                 double angle = Math.atan2((a[1] + b[1] + c[1]) / 3 - dome.y(),
                       (a[0] + b[0] + c[0]) / 3 - dome.x());
                 double side = Math.PI / 6;
-                angle = rib ? Math.round(angle / side) * side : (Math.floor(angle / side) + .5) * side + Math.PI / 2;
+                angle = rib ? (Math.floor(angle / side) + .5) * side : Math.round(angle / side) * side + Math.PI / 2;
                 var along = new Vector3((float) Math.cos(angle), (float) Math.sin(angle), 0);
                 // The steel texture's ribs run in V: rotation or clipping must not turn them across the strip.
                 assertEquals(1, Math.abs(axes[1].cpy().nor().dot(along)), .002f);
@@ -777,20 +786,111 @@ class BoardMultiHexBuildingTest {
         method.setAccessible(true);
         // The nearest bolt centres fall outside this narrow overhang, but their washers leave no useful gap.
         var outline = List.of(new float[] { 8.7f, 0 }, new float[] { 9.3f, 0 }, new float[] { 9.3f, 3.8f }, new float[] { 8.7f, 3.8f });
-        List<List<float[]>> washers = new ArrayList<>();
+        List<List<GeneratedMesh.Bolt>> bolts = new ArrayList<>();
         for (var caps : List.of(List.of(), List.of(constructor.newInstance(outline, 19f, 22f)),
               List.of(constructor.newInstance(outline, 30f, 32f)))) {
             var mesh = new GeneratedMesh();
             method.invoke(null, mesh, wideHex(), new float[] { 0, 0 }, new float[] { 36, 0 },
                   new float[] { 0, 3.8f }, new float[] { 36, 3.8f }, 20f, 0f, caps);
-            washers.add(vertices(mesh.data("rail-clearance", false), BoardMultiHexBuilding.HARDWARE).stream()
-                  .filter(v -> Math.abs(v[2] - 20.295f) < .001f && v[5] > .999f && v[6] < .2f).toList());
+            bolts.add(mesh.bolts.stream().filter(bolt -> bolt.head().up()).toList());
         }
-        assertTrue(washers.get(1).size() < washers.getFirst().size(), "Remove the bolt pair crowded against the cap overhang");
-        assertEquals(washers.getFirst().size(), washers.get(2).size(), "A cap on another roof level must not suppress these fasteners");
-        assertTrue(washers.get(1).stream().allMatch(v -> v[0] < 8.5f || v[0] > 9.5f), "Keep whole washers clear of the cap edge");
-        assertEquals(washers.getFirst().stream().filter(v -> v[0] > 12).count(),
-              washers.get(1).stream().filter(v -> v[0] > 12).count(), "Retain the accepted pattern away from columns");
+        assertTrue(bolts.get(1).size() < bolts.getFirst().size(), "Remove the bolt pair crowded against the cap overhang");
+        assertEquals(bolts.getFirst().size(), bolts.get(2).size(), "A cap on another roof level must not suppress these fasteners");
+        float washer = .18f * 1.45f;
+        assertTrue(bolts.get(1).stream().allMatch(bolt -> bolt.at().x + washer < 8.7f || bolt.at().x - washer > 9.3f),
+              "Keep whole washers clear of the cap edge");
+        assertEquals(bolts.getFirst().stream().filter(bolt -> bolt.at().x > 12).count(),
+              bolts.get(1).stream().filter(bolt -> bolt.at().x > 12).count(), "Retain the accepted pattern away from columns");
+    }
+
+    /** Pieces cross hexsides, so each belongs to the one share its middle lies over, whole and clear of the glass. */
+    @Test
+    void aDomesFittingsStandOnceEachClearOfItsGlassAndOneAnother() {
+        for (var design : BoardMultiHexBuilding.Design.values()) {
+            var heights = flower(5, 3);
+            for (Coords inner : flower(5, 3).keySet()) {
+                for (int direction = 0; direction < 6; direction++) { heights.putIfAbsent(inner.translated(direction), 3); }
+            }
+            var scene = scene(heights, design.asset, Map.of(), Set.of());
+            var kit = BoardMultiHexBuilding.equipment();
+            Map<List<Integer>, Coords> places = new HashMap<>();
+            List<Area> floor = new ArrayList<>();
+            for (Coords at : heights.keySet()) {
+                var layout = layout(scene, at);
+                var dome = layout.domes().getFirst();
+                for (var gear : layout.gear()) {
+                    float x = HexTile.centerX(at, HexTile.MODEL_WIDTH) + gear.x(), y = HexTile.centerY(at, HexTile.HEIGHT) + gear.y();
+                    assertEquals(null, places.put(List.of(Math.round(x * 10), Math.round(y * 10), Math.round(gear.z() * 10)), at),
+                          gear + " stands in two shares");
+                    if (gear.z() >= dome.ring()) { continue; }
+                    var node = ConnectedKit.node(kit.lods().getFirst(), gear.piece() + "-lod0");
+                    for (var point : ConnectedKit.triangles(kit.lods().getFirst(), node, BoardMultiHexBuilding.frame(gear))) {
+                        float from = (float) Math.hypot(point.x - dome.x(), point.y - dome.y());
+                        assertTrue(from < dome.radius() && point.z < dome.glass(from), () -> gear + " breaks the glass");
+                    }
+                    if (gear.piece().equals("lamp") || floor.isEmpty() && gear.piece().equals("basin")) { continue; }
+                    var bounds = kit.bounds().get(gear.piece());
+                    var shape = new AffineTransform();
+                    shape.translate(x, y);
+                    shape.rotate(Math.toRadians(-gear.angle()));
+                    var area = new Area(shape.createTransformedShape(new Rectangle2D.Float(bounds.min.x, bounds.min.y,
+                          bounds.getWidth(), bounds.getHeight())));
+                    for (Area other : floor) {
+                        var shared = new Area(area);
+                        shared.intersect(other);
+                        assertTrue(shared.isEmpty() || shared.equals(area), () -> gear + " stands in another piece");
+                    }
+                    floor.add(area);
+                }
+            }
+            assertTrue(floor.size() > 5, design + " is furnished");
+        }
+    }
+
+    @Test
+    void anObjectPlacedByHandStandsInsteadOfTheFittingsThere() {
+        var scene = scene(flower(3, 2), DOME, Map.of(), Set.of());
+        var tile = scene.tile(CENTRE.translated(0));
+        var before = layout(scene, tile.coords()).gear();
+        var taken = before.getFirst();
+        var object = new BoardDecoration("mast", "prop", "scenery/colony/light-mast", null, 0, 0, 0, false, 1,
+              BoardDecoration.Placement.ground(), 0, false);
+        List<BoardScene.Feature> features = new ArrayList<>(tile.features());
+        features.add(new BoardScene.Feature(object.asset(), taken.x(), taken.y(), 0, 1, 1, 0,
+              BoardScene.FeatureKind.PROP, 0, false, object));
+        var after = BoardMultiHexBuilding.layout(scene, tile.withStanding(features), tile.features().getFirst()).gear();
+        assertFalse(after.contains(taken));
+        assertEquals(before.stream().filter(gear -> Math.hypot(gear.x() - taken.x(), gear.y() - taken.y()) >= 12).toList(), after);
+    }
+
+    @Test
+    void aDeadEndCorridorEndsInAFlatWall() {
+        for (int direction = 0; direction < 6; direction++) {
+            var heights = flower(1, 1);
+            Coords end = CENTRE;
+            for (int step = 0; step < 4; step++) { end = end.translated(direction); heights.put(end, 1); }
+            var roof = GpuBuildingInterior.plane(BoardMultiHexBuilding.triangles(layout(scene(heights, DOME, Map.of(), Set.of()), end)),
+                  GpuBuilding.LEVEL_HEIGHT, true);
+            double angle = Math.toRadians(90 - 60 * direction), ux = Math.cos(angle), uy = Math.sin(angle);
+            double tip = roof.stream().mapToDouble(v -> v.x * ux + v.y * uy).max().orElseThrow();
+            var across = roof.stream().filter(v -> v.x * ux + v.y * uy > tip - .05).mapToDouble(v -> v.x * uy - v.y * ux).summaryStatistics();
+            assertTrue(across.getMax() - across.getMin() > 20, "The end wall towards hexside " + direction + " has a nose");
+        }
+    }
+
+    @Test
+    void everyShareOfAComplexIsTheSameWhicheverHexIsAskedFirst() {
+        var heights = flower(3, 2);
+        Coords passage = CENTRE.translated(0).translated(0), small = passage.translated(0);
+        for (Coords at : List.of(passage, small, small.translated(0), small.translated(1))) { heights.put(at, 1); }
+        var hexes = new ArrayList<>(heights.keySet());
+        var forward = scene(heights, DOME, Map.of(), Set.of());
+        var expected = new HashMap<Coords, BoardMultiHexBuilding.Layout>();
+        for (Coords hex : hexes) { expected.put(hex, layout(forward, hex)); }
+        // A board without what an earlier one kept, its hexes asked from the other end and by many threads at once.
+        var again = scene(heights, DOME, Map.of(), Set.of());
+        Collections.reverse(hexes);
+        hexes.parallelStream().forEach(hex -> assertEquals(expected.get(hex), layout(again, hex), hex.toString()));
     }
 
     @Test

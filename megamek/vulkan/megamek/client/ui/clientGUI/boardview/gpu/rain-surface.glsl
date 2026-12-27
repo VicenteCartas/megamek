@@ -12,12 +12,13 @@ layout(binding=11) uniform sampler2DArray u_surfaceNoise;
 #define rainNoiseAt(uv) vec3(uv, 0.0)
 #define u_rainTime u_levelClock
 
-// Derivatives of position in hex widths. Fade rings on the most foreshortened axis first.
-float rainRippleDetail(vec2 dx, vec2 dy) {
-    float pixels = inversesqrt(max(1e-10, max(dot(dx, dx), dot(dy, dy))));
-    return clamp((pixels - 28.0) / 60.0, 0.0, 1.0);
+// Derivatives of position in hex widths. Fade a pattern of so many cells a hex on the most foreshortened axis first.
+float rainRippleDetail(vec2 dx, vec2 dy, float cells) {
+    float pixels = inversesqrt(max(1e-10, max(dot(dx, dx), dot(dy, dy)))) / cells;
+    return clamp((pixels - 7.0) / 15.0, 0.0, 1.0);
 }
 const int RAIN_IMPACT_LAYERS = 6;
+const float RAIN_RING_CELLS = 11.0; // Across a hex's width.
 
 // The existing response measures surface water retention: loose absorbent ground retains less film.
 float groundAbsorption(float wet, float response) {
@@ -38,12 +39,13 @@ vec3 rainHash(vec3 value) {
 }
 
 // XY is the surface slope; Z is the signed crest, used for subtle refractive contrast on open water.
-vec3 rainRippleField(vec2 position, float detail) {
+vec3 rainRippleField(vec2 position, vec2 dx, vec2 dy) {
+    float detail = rainRippleDetail(dx, dy, RAIN_RING_CELLS);
     if (detail <= 0.0 || u_wetness <= 0.0) return vec3(0.0);
     vec3 result = vec3(0.0);
-    // Six independently staggered layers retain readable ring sizes: six times the former downpour density.
+    // Six independently staggered layers. A ring spreads to some seventy centimetres before it fades.
     for (int layer = 0; layer < RAIN_IMPACT_LAYERS; layer++) {
-        vec2 point = position * 4.0 + vec2(0.7549, 0.5698) * float(layer);
+        vec2 point = position * RAIN_RING_CELLS + vec2(0.7549, 0.5698) * float(layer);
         vec2 cell = floor(point);
         vec3 seed = rainHash(vec3(cell, float(layer) + 7.0));
         float cycle = u_rainTime * mix(0.8, 1.5, u_wetness) + seed.z;
@@ -66,9 +68,17 @@ float puddleNoise(vec2 uv) {
     return textureLod(u_surfaceNoise, rainNoiseAt(uv), 0.0).r;
 }
 
+// Suspended silt of the local soil hides the bottom of a pool within a hand's depth.
+vec3 siltyWater(vec3 bed, vec3 soil, float depth) {
+    vec3 silt = mix(vec3(1.0), soil / max(dot(soil, vec3(.2126, .7152, .0722)), .02), .62) * vec3(.058, .062, .056);
+    return mix(bed * .8, silt * mix(1.12, .74, smoothstep(.12, .45, depth)), smoothstep(0.0, .22, depth));
+}
+
 float rainPuddle(vec2 position, float wet, float response) {
     // Broad basins keep a stable shape as rain enlarges their edges and joins nearby patches.
-    float field = puddleNoise(position / 72.0) * 0.75 + puddleNoise(position / 24.0 + 0.37) * 0.25;
+    // Unevenness a few metres wide frays them.
+    float field = puddleNoise(position / 72.0) * 0.75 + puddleNoise(position / 24.0 + 0.37) * 0.25
+          + (puddleNoise(position / 5.3 + 0.61) - 0.5) * 0.16;
     float threshold = mix(0.80, 0.34, wet * mix(0.35, 1.0, response));
     return smoothstep(threshold, threshold + 0.08, field) * wet;
 }

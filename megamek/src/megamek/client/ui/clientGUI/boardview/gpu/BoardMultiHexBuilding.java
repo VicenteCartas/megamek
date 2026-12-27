@@ -9,10 +9,12 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +23,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntPredicate;
 
 import megamek.common.Configuration;
 import megamek.common.board.BoardGenerator;
@@ -55,29 +59,40 @@ final class BoardMultiHexBuilding {
     static final float SETBACK = 4;
     /** A dome's plinth above the highest ground under it, and the podium's margin for its projecting supports. */
     static final float PLINTH = 6, DOME_MARGIN = SETBACK + 4;
-    /** A dome's rise as a share of its foot's radius: a flattened cap, the same whatever hexes still stand. */
-    static final float DOME_RISE = .62f;
+    /** A lone peak's glass rises this share of its foot's radius, and no dome's less than the least share. */
+    static final float DOME_RISE = .62f, LEAST_RISE = .4f;
     /**
      * The podium round a dome's foot, a ring building on a regular twelve-sided outline whose corners lie on the fit's
      * circle: its width as a share of that circle's radius, within bounds. Armored piers support all twelve corners.
      */
-    private static final float PODIUM_WIDTH = .2f;
+    private static final float PODIUM_WIDTH = .12f, PODIUM_LEAST = 6.5f, PODIUM_MOST = 12;
+    /** The turn from one flat side of the podium to the next: the first faces +x, so six of them face the hexsides' ways. */
+    private static final double BAY = Math.PI / 6;
+    /** The distance to a flat side's middle as a share of the corners' radius. */
+    private static final float CORNER = (float) Math.cos(BAY / 2);
+    /**
+     * As on the printed lunar map a building stands out over the level, empty hexes beside it ({@link Member#open}): the
+     * room its podium leaves a unit at such a hex's middle, and its gates inside the hexside; how far its wings go over.
+     */
+    private static final float UNIT_ROOM = 20, GATE_ROOM = 13, WING_OVER = 10;
     static final String FIN_MATERIAL = "structures/common/safety-yellow";
     /** The smallest dome worth drawing (a lone hex's fits); a footprint too narrow for any stands as annexes. */
     private static final float MIN_DOME = 16;
+    /** A corridor's half width, how far a dead end reaches past its hex's middle, the cut of its corners; its cap's bevel, in and up. */
+    private static final float MODULE_HALF = 15, DEAD_END = 17, MODULE_CHAMFER = 4, BEVEL = 3.8f, BEVEL_RISE = 2.2f;
     /**
-     * An annex's module ({@link #module}), a wing of the ring building ending in a gatehouse as the printed lunar map's
-     * gate modules: the wing's half width, the gatehouse's length and how much wider it stands, the cut of its corners;
-     * the root where the wing meets the ring, how much wider and how far out; its cap's bevel, in and up.
+     * A tower's half width in its run and at the run's end, its share of the podium at most, and the cut of its front's
+     * corners and of a deck's end ({@link Wing}).
      */
-    private static final float MODULE_HALF = 15, GATEHOUSE = 34, HEAD = 4, MODULE_CHAMFER = 4, ROOT = 10, ROOT_REACH = 10,
-          BEVEL = 3.8f, BEVEL_RISE = 2.2f;
+    private static final float TOWER_HALF = 25, BASTION_HALF = 32, TOWER_SHARE = .66f, TOWER_CUT = 8;
     /** Geodesic strut length the frequency aims at, and the struts' cross-section. */
-    private static final float STRUT_LENGTH = 16, STRUT_WIDTH = .75f, STRUT_OUT = .5f, STRUT_IN = .4f;
+    private static final float STRUT_LENGTH = 11, STRUT_WIDTH = .75f, STRUT_OUT = .5f, STRUT_IN = .4f;
     private static final float LEVEL = GpuBuilding.LEVEL_HEIGHT;
     private static final float WIDTH = HexTile.MODEL_WIDTH, HEIGHT = HexTile.HEIGHT;
     /** Two panel rows per texture repeat: one framed cladding bay per storey. */
     private static final float WALL_REPEAT = 2 * LEVEL;
+    /** A facade's bay, a window over a panel; what it leaves either side of them; the wall a corner's post covers. */
+    private static final float WALL_BAY = LEVEL / 2, WALL_GAP = .8f, WALL_POST = 1.7f;
     /** Two 18-unit roof panels with a finer 4.5-unit grid. Passage skins retain their separate 9-unit basis. */
     private static final float ROOF_REPEAT = 36, PASSAGE_REPEAT = 9;
     private static final float EPSILON = 1e-3f;
@@ -87,7 +102,17 @@ final class BoardMultiHexBuilding {
           PLINTH_MATERIAL = "structures/lunar/regolith-concrete", FRAME = "structures/lunar/dome-frame",
           GLASS = "structures/lunar/dome-glass", GARDEN = "structures/lunar/biodome-garden",
           PIER = "structures/common/matte-steel", HARDWARE = "structures/lunar/dome-trim", WINDOW = "structures/lunar/dome-window",
-          LIGHT = "structures/lunar/dome-light", MARKER = "structures/lunar/dome-marker";
+          LIGHT = "structures/lunar/dome-light", MARKER = "structures/lunar/dome-marker",
+          PLATE = "structures/common/painted-render", PAVING = "structures/common/white-stone",
+          DECK = "structures/frontier/plating", WATER = "structures/common/reflective-glass",
+          LAWN = "terrain/surfaces/grassland-ground";
+    /**
+     * How light these pale finishes stand, over their vertices' shade: grey armor, its darker joints and trim, and
+     * charcoal piers. Their hue is the building's own colour, stored in the board file.
+     */
+    private static final Map<String, Float> PAINT = Map.of(PLATE, .75f, WALL, .68f, HARDWARE, .52f, PIER, .335f);
+    /** The roof under its armor plates, seen in their joints, and from far, where the plates merge into it. */
+    private static final float ROOF_JOINT = .27f, ROOF_FAR = .47f;
 
     private static final MMLogger LOGGER = MMLogger.create(BoardMultiHexBuilding.class);
 
@@ -118,53 +143,77 @@ final class BoardMultiHexBuilding {
      * of the podium roof its glass rises from and of its apex over the hex's ground, its geodesic frequency (even, so
      * the base is a vertex ring), and its building's entrances, seven numbers each: x and y relative to its centre (a
      * gate's door, an airlock's back), the way it faces, its floor above the foot, 1 for a vehicle gate ({@link #gate})
-     * and 0 for an airlock, whose tube ({@link #bellows}) joins the podium, and how far an annex's gate stands from the
-     * annex's centre (0: a gate of the podium, {@link #passage}), the ring building
-     * round its foot whose twelve-sided outline has its corners {@code podium} from the centre; {@code modules}, four
-     * numbers each: an annex's module ({@link #module}), its direction from the centre, how far its outer end lies from
-     * it and its rise above the foot.
+     * and 0 for an airlock, whose tube ({@link #bellows}) joins the podium, and how far a wing's gate stands from its
+     * hex's centre (0: a gate of the podium, {@link #passage}), the ring building
+     * round its foot whose twelve-sided outline has its corners {@code podium} from the centre and its {@code wings};
+     * {@code seed} settles its plots and fittings alike for every hex.
      */
     record Dome(float x, float y, float radius, float foot, float ring, float apex, int frequency, float podium,
-          List<Float> entrances, List<Float> modules, List<Float> pierFeet) {
+          List<Float> entrances, List<Wing> wings, List<Float> pierFeet, long seed) {
         Dome {
             entrances = List.copyOf(entrances);
-            modules = List.copyOf(modules);
+            wings = List.copyOf(wings);
             pierFeet = List.copyOf(pierFeet);
+        }
+
+        /** The dome about its own centre and foot: what all its hexes share. */
+        Dome centred() {
+            return new Dome(0, 0, radius, 0, ring - foot, apex - foot, frequency, podium, entrances, wings,
+                  pierFeet.stream().map(height -> height - foot).toList(), seed);
         }
 
         /** The podium's ring's height above the foot: where the glass meets its roof. */
         float height() { return ring - foot; }
 
-        /** The cap's sphere radius and its centre's height: the glass between the ring and the apex. */
-        float sphere() {
-            float rise = apex - ring;
-            return (radius * radius + rise * rise) / (2 * rise);
-        }
-
         /** The glass's height at {@code from} the centre (inside the foot's radius). */
-        float glass(float from) {
-            float sphere = sphere();
-            return apex - sphere + (float) Math.sqrt(Math.max(0, sphere * sphere - from * from));
+        float glass(float from) { return BoardMultiHexBuilding.glass(radius, ring, apex, from); }
+
+        /** The way the glass faces at a point of it. */
+        Vector3 normal(Vector3 at) {
+            float rise = apex - ring;
+            return new Vector3((at.x - x) / (radius * radius), (at.y - y) / (radius * radius), (at.z - ring) / (rise * rise)).nor();
         }
 
     }
 
     /**
+     * A wing of the ring building over hexes beside its podium, about the dome's centre and foot, as round the printed
+     * lunar map's domes: a deck along the lowest roofs of a run of hexes ({@code facing} null), or the tower of a higher
+     * hex that stands through it and beyond it, facing outward. {@code feet}: how high each edge's wall starts, on the
+     * ground (0) or on the roof beyond it; no lower than {@code top} where a higher part joins and no wall shows.
+     * {@code middles}: the centres of the hexes at this height.
+     */
+    record Wing(List<Point> outline, List<Float> feet, float top, List<Point> middles, Point facing) {
+        Wing {
+            outline = List.copyOf(outline); feet = List.copyOf(feet); middles = List.copyOf(middles);
+        }
+
+        boolean wall(int edge) { return feet.get(edge) < top - EPSILON; }
+
+        /** The outline about a hex whose dome's centre lies at (x, y). */
+        List<float[]> about(float x, float y) {
+            return outline.stream().map(point -> new float[] { x + point.x(), y + point.y() }).toList();
+        }
+    }
+
+    /**
      * Derived from the captured board; shared by drawing, picking and clearance. {@code top}: the shell's height,
      * {@code reach}: how high it connects towards each board direction (model units, 0 where a facade closes it);
-     * {@code annex}: a domed building's hex outside every podium, whose share is the plinth and the modules over it
-     * ({@link #module}): the domes are there for their modules alone.
+     * {@code annex}: a domed building's hex outside every podium, whose share is the plinth, corridors and the domes'
+     * wings over it. {@code ground}: what this hex draws of the domes and their wings, its own ground and the nearest of
+     * the empty hexes' beside it.
      */
     record Layout(Design design, float top, List<Float> reach, List<Dome> domes, List<Gear> gear, boolean annex,
-          List<Tunnel> tunnels, List<Gate> corridorGates) {
+          List<Tunnel> tunnels, List<Gate> corridorGates, List<Point> ground) {
         Layout {
+            ground = List.copyOf(ground);
             domes = List.copyOf(domes);
             reach = List.copyOf(reach);
             gear = List.copyOf(gear);
             tunnels = List.copyOf(tunnels);
-            if (!annex && !tunnels.isEmpty() && !domes.isEmpty()) {
+            if (!tunnels.isEmpty() && !domes.isEmpty()) {
                 List<Cap> caps = new ArrayList<>(tunnels.stream().flatMap(tunnel -> tunnel.caps().stream()).distinct().toList());
-                for (Dome dome : domes) { caps.addAll(domeCaps(dome)); }
+                for (Dome dome : domes) { if (reaches(dome, hex())) { caps.addAll(domeCaps(dome)); } }
                 var nearby = List.copyOf(caps);
                 tunnels = tunnels.stream().map(tunnel -> tunnel.withCaps(nearby)).toList();
             }
@@ -226,8 +275,24 @@ final class BoardMultiHexBuilding {
         }
     }
 
-    /** Joined board-space facades at one roof height, shared by support placement and panel orientation. */
-    private record RoofTier(Area footprint, Map<Coords, Area> owners) { }
+    /** One separate contour of a roof with its size, and the direction its panels follow. */
+    record Terrace(Area area, double size, Point axis) { }
+
+    /**
+     * Joined board-space facades at one roof height: its terraces, the smallest first, and each hex's posts along its
+     * straight exterior walls.
+     */
+    record RoofTier(List<Terrace> terraces, Map<Coords, List<Corner>> posts) {
+        /** The panel direction of the smallest terrace {@code local} lies on. */
+        Point axis(Area local) {
+            for (Terrace terrace : terraces) {
+                if (!terrace.area().intersects(local.getBounds2D())) { continue; }
+                Area shared = new Area(terrace.area()); shared.intersect(local);
+                if (!shared.isEmpty()) { return terrace.axis(); }
+            }
+            return new Point(1, 0);
+        }
+    }
 
     /** A winding-aware turn of a board-space outline, before assigning its exposed height and material. */
     private record Turn(Point at, Point normal, Point side, boolean convex, float cutback) { }
@@ -256,8 +321,23 @@ final class BoardMultiHexBuilding {
     /** Temporary board-space footprint used to union corridors and solid three-way junctions before clipping. */
     private record Span(Area footprint, float top) { }
 
+    /** What corridors dock into, a podium or a wing: its outline and roof in board space. */
+    private record Bulk(List<float[]> outline, float top) {
+        boolean near(float x, float y, float by) {
+            if (area(outline).contains(x, y)) { return true; }
+            for (int side = 0; side < outline.size(); side++) {
+                float[] a = outline.get(side), b = outline.get((side + 1) % outline.size());
+                if (Line2D.ptSegDist(a[0], a[1], b[0], b[1], x, y) < by) { return true; }
+            }
+            return false;
+        }
+    }
+
     /** One connected corridor footprint and the roof actually drawn over it, before opening its shared cuts. */
     private record Corridor(List<Point> outline, float top) { }
+
+    /** A corridor on its hex: how high each edge opens, and the board-space area inside its facades. */
+    private record Share(Corridor corridor, List<Float> openings, Area facade) { }
 
     /** A support piece on the share: its node in the equipment kit, its origin, its turn clockwise in degrees, its size. */
     record Gear(String piece, float x, float y, float z, float angle, float scale) {
@@ -267,9 +347,16 @@ final class BoardMultiHexBuilding {
     /** The support pieces' kit (tools/buildings/lunar_equipment.py) and each piece's near bounds. */
     record Equipment(List<RigidGlb.Data> lods, Map<String, BoundingBox> bounds) { }
 
-    /** A hex of a building: its board position, ground and top in levels; a ghost is a collapsed hex it still names. */
-    record Member(Coords coords, int elevation, int top, boolean ghost, int exits) {
+    /**
+     * A hex of a building: its board position, ground and top in levels; a ghost is a collapsed hex it still names.
+     * {@code open}: the directions whose hexes are level with it and hold nothing, {@code roads}: those a road or a rail
+     * arrives from.
+     */
+    record Member(Coords coords, int elevation, int top, boolean ghost, int exits, int open, int roads) {
+        Member(Coords coords, int elevation, int top, boolean ghost, int exits) { this(coords, elevation, top, ghost, exits, 0, 0); }
         Member(Coords coords, int elevation, int top, boolean ghost) { this(coords, elevation, top, ghost, 63); }
+
+        boolean open(int direction) { return (open & 1 << direction) != 0; }
     }
 
     /**
@@ -287,48 +374,44 @@ final class BoardMultiHexBuilding {
         Coords lone = new Coords(0, 0);
         var fits = fits(List.of(new Member(lone, 0, height, false)));
         var none = java.util.Collections.nCopies(fits.size(), List.<Float>of());
-        return new Layout(design, PLINTH, List.of(closed), domes(fits, lone, 0, none, none, List.of(), List.of()),
-              List.of(), false, List.of(), List.of());
+        var domes = domes(fits, lone, 0, none, java.util.Collections.nCopies(fits.size(), List.<Wing>of()), pierFeet(fits, 0, List.of(), List.of()));
+        return new Layout(design, PLINTH, List.of(closed), domes,
+              share(domes.getFirst(), fittings(design, domes.getFirst()), hex()), false, List.of(), List.of(), points(hex()));
     }
 
     static Layout layout(BoardScene scene, BoardScene.Tile tile, BoardScene.Feature feature) {
         Design design = design(feature.asset());
         int levels = Math.max(1, Math.round(feature.height()));
         Float[] connected = connections(scene, tile, feature.asset(), levels);
-        var group = group(scene, tile, feature.asset());
-        var fits = fits(group);
-        Set<Coords> routed = routed(scene, group, fits, feature.asset());
-        List<Link> links = links(scene, group, fits, routed, feature.asset());
+        var building = Building.of(scene, tile, feature.asset());
+        var fits = building.fits;
+        var routed = building.routed;
         float plinth = plinth(fits, routed, tile);
-        var spans = spans(links, group, fits, routed);
-        var tunnels = tunnels(scene, tile, feature.asset(), spans, fits, group, routed,
-              Math.min(plinth, levels * LEVEL - 3));
+        var tunnels = building.tunnels(scene, tile);
         var corridorGates = routed.contains(tile.coords()) ? gates(scene, tile, connected) : List.<Gate>of();
         if (annex(fits, tile.coords())) {
-            // An annex: the plinth, joined to its neighbours', under the modules that cross it, its own among them; one
-            // without a module of its own (no higher than the plinth, or none fits) a block at its own height.
+            // An annex: part of a wing or a corridor, else a block at its own height.
             float top = levels * LEVEL, apron = Math.min(top, plinth);
-            boolean block = tunnels.isEmpty() && annexModule(scene, tile, fits, feature.asset()) == null;
+            boolean block = tunnels.isEmpty() && !building.winged.containsKey(tile.coords());
             for (int direction = 0; direction < 6; direction++) {
                 connected[direction] = Math.min(connected[direction], apron);
                 // A block opens only towards another block: the hexes under the domes and the wings draw no wall to meet.
                 var neighbor = scene.neighbor(tile, direction);
-                if (block && connected[direction] > 0 && !(annex(fits, neighbor.coords())
-                      && annexModule(scene, neighbor, fits, feature.asset()) == null)) {
+                if (block && connected[direction] > 0 && (!annex(fits, neighbor.coords())
+                      || building.winged.containsKey(neighbor.coords()))) {
                     connected[direction] = 0f;
                 }
             }
-            var domes = block ? List.<Dome>of()
-                  : domes(fits, tile.coords(), tile.elevation(), entrances(scene, group, fits, feature.asset(), routed),
-                        modules(scene, group, fits, feature.asset(), routed), spans, group);
-            return new Layout(design, top, List.of(connected), domes,
-                  support(scene, tile, design, block ? 0 : apron, connected, List.of(), true, block), true, tunnels, corridorGates);
+            var domes = block ? List.<Dome>of() : building.domes(tile);
+            var gear = airlocks(equipment(), scene, tile, block ? 0 : apron, connected, List.of(), true, block);
+            gear.addAll(clearOfObjects(tile, fittings(building, design, tile, domes, tunnels)));
+            return new Layout(design, top, List.of(connected), domes, gear, true, tunnels, corridorGates, points(building.ground(tile)));
         }
         plinth(connected, plinth);
-        var domes = domes(fits, tile.coords(), tile.elevation(), entrances(scene, group, fits, feature.asset(), routed),
-              modules(scene, group, fits, feature.asset(), routed), spans, group);
-        return new Layout(design, plinth, List.of(connected), domes,
-              support(scene, tile, design, plinth, connected, domes, false, false), false, tunnels, corridorGates);
+        var domes = building.domes(tile);
+        var gear = airlocks(equipment(), scene, tile, plinth, connected, domes, false, false);
+        gear.addAll(clearOfObjects(tile, fittings(building, design, tile, domes, tunnels)));
+        return new Layout(design, plinth, List.of(connected), domes, gear, false, tunnels, corridorGates, points(building.ground(tile)));
     }
 
     /**
@@ -375,14 +458,27 @@ final class BoardMultiHexBuilding {
 
     /** The domes of {@code fits} relative to this hex's centre and ground elevation. */
     private static List<Dome> domes(List<Fit> fits, Coords at, int ground, List<List<Float>> entrances,
-          List<List<Float>> wings, List<Span> spans, List<Member> members) {
+          List<List<Wing>> wings, List<List<Float>> pierFeet) {
         List<Dome> result = new ArrayList<>();
         for (int index = 0; index < fits.size(); index++) {
             var fit = fits.get(index);
             float shift = (fit.base() - ground) * LEVEL;
+            result.add(new Dome(fit.x() - HexTile.centerX(at, WIDTH), fit.y() - HexTile.centerY(at, HEIGHT), fit.radius(),
+                  PLINTH + shift, fit.ring() + shift, fit.apex() + shift, fit.frequency(), fit.podium(),
+                  entrances.get(index), wings.get(index), pierFeet.get(index),
+                  Math.round(fit.x()) * 73_856_093L ^ Math.round(fit.y()) * 19_349_663L));
+        }
+        return result;
+    }
+
+    /** Where each dome's twelve piers stand: on its plinth, or on the corridor roof beneath them. */
+    private static List<List<Float>> pierFeet(List<Fit> fits, int ground, List<Span> spans, List<Member> members) {
+        List<List<Float>> result = new ArrayList<>();
+        for (Fit fit : fits) {
+            float shift = (fit.base() - ground) * LEVEL;
             List<Float> pierFeet = new ArrayList<>();
             for (int pier = 0; pier < 12; pier++) {
-                double angle = Math.PI / 6 * pier;
+                double angle = BAY * (pier + .5);
                 float x = fit.x() + (fit.podium() + PIER_DEPTH + 1) * (float) Math.cos(angle);
                 float y = fit.y() + (fit.podium() + PIER_DEPTH + 1) * (float) Math.sin(angle);
                 float floor = PLINTH + shift;
@@ -399,90 +495,453 @@ final class BoardMultiHexBuilding {
                 }
                 pierFeet.add(floor);
             }
-            result.add(new Dome(fit.x() - HexTile.centerX(at, WIDTH), fit.y() - HexTile.centerY(at, HEIGHT), fit.radius(),
-                  PLINTH + shift, fit.ring() + shift, fit.apex() + shift, fit.frequency(), fit.podium(),
-                  entrances.get(index), wings.get(index), pierFeet));
+            result.add(pierFeet);
         }
         return result;
     }
 
-    /** Whether a domed building's hex lies wholly outside every one of its domes' podiums: an annex. */
+    /** Whether every one of a domed building's podiums leaves the middle of this hex its room: an annex. */
     static boolean annex(List<Fit> fits, Coords at) {
-        float x = HexTile.centerX(at, WIDTH), y = HexTile.centerY(at, HEIGHT), corner = HexTile.cornerOffsetX(0, WIDTH);
-        return fits.stream().allMatch(fit -> Math.hypot(x - fit.x(), y - fit.y()) > fit.podium() + corner);
+        Point centre = centre(at);
+        return fits.stream().allMatch(fit -> beside(fit.x(), fit.y(), fit.podium(), centre));
+    }
+
+    private static boolean beside(float x, float y, float podium, Point middle) {
+        return podium(middle.x() - x, middle.y() - y) > podium + (UNIT_ROOM - 1) / CORNER;
     }
 
     /**
-     * An annex's module ({@link #module}): on the line from the centre of the dome nearest it through its own, out of
-     * the ring over the annex's centre, where units stand, its gatehouse end drawn in as far as it must to keep inside
-     * the annex's facades and clear of the airlocks before it, with room for their tubes where it can. That dome's index
-     * and the module as {@link Dome#modules}
-     * gives it; null where the annex rises no higher than the plinth.
+     * The annexes that form their domes' wings ({@link Wing}), by the dome each belongs to, its nearest: beside a hex
+     * under that dome, no higher than its podium, and either joined to nothing else or to another such annex of the same
+     * dome. A higher annex and a chain of hexes leading away stay corridors.
      */
-    private static float[] annexModule(BoardScene scene, BoardScene.Tile annex, List<Fit> fits, String asset) {
-        int levels = Math.max(1, annex.cover().height());
-        if (fits.isEmpty()) { return null; }
-        float ax = HexTile.centerX(annex.coords(), WIDTH), ay = HexTile.centerY(annex.coords(), HEIGHT);
-        int nearest = nearest(fits, annex.coords());
-        var fit = fits.get(nearest);
-        float rise = (annex.elevation() + levels - fit.base()) * LEVEL - PLINTH;
-        if (rise <= EPSILON) { return null; }
-        float dx = ax - fit.x(), dy = ay - fit.y(), apart = (float) Math.hypot(dx, dy), ux = dx / apart, uy = dy / apart;
-        var kit = equipment();
-        List<List<float[]>> airlocks = new ArrayList<>();
-        var connected = connections(scene, annex, asset, levels);
-        for (Gear airlock : airlocks(kit, scene, annex, 0, connected, List.of(), true, false)) {
-            airlocks.add(footprint(kit, airlock));
+    private static Map<Coords, Integer> winged(List<Member> group, List<Fit> fits) {
+        Map<Coords, Member> members = new HashMap<>();
+        group.forEach(member -> members.put(member.coords(), member));
+        Map<Coords, Integer> beside = new LinkedHashMap<>();
+        for (Member member : group) {
+            if (fits.isEmpty() || member.ghost() || !annex(fits, member.coords())) { continue; }
+            int dome = nearest(fits, member.coords());
+            Fit fit = fits.get(dome);
+            if (member.top() > fit.base() && (member.top() - fit.base()) * LEVEL <= fit.ring() + EPSILON && linked(member, members).stream().anyMatch(next ->
+                  !annex(fits, next.coords()) && nearest(fits, next.coords()) == dome)) { beside.put(member.coords(), dome); }
         }
-        for (Gate gate : gates(scene, annex, connected)) {
-            airlocks.add(moduleOutline(gate.x(), gate.y(), gate.ux(), gate.uy(), -GATE_DEPTH, 0, GATE_HALF, 2));
-        }
-        List<float[]> facades = outline(63, SETBACK);
-        float inner = ringMiddle(fit.radius(), fit.podium());
-        // Room for the airlocks' tubes to bend to the door (#bellows), else only clear of them.
-        for (float room : new float[] { AIRLOCK_ROOM, 0 }) {
-            for (float outer = apart + GATEHOUSE / 2; outer > apart + MODULE_CHAMFER; outer -= .5f) {
-                var shape = moduleOutline(-dx, -dy, ux, uy, Math.max(inner, outer - GATEHOUSE), outer, MODULE_HALF + HEAD,
-                      MODULE_CHAMFER);
-                boolean clear = true;
-                // Its outer end's corners (#moduleOutline).
-                for (int corner = 1; corner <= 4 && clear; corner++) {
-                    clear = inside(facades, shape.get(corner)[0], shape.get(corner)[1]);
-                }
-                for (var airlock : airlocks) {
-                    var kept = grown(airlock, room);
-                    for (float[] corner : kept) { clear &= !inside(shape, corner[0], corner[1]); }
-                    for (float[] corner : shape) { clear &= !inside(kept, corner[0], corner[1]); }
-                }
-                if (clear) { return new float[] { nearest, ux, uy, outer, rise }; }
+        Map<Coords, Integer> result = new LinkedHashMap<>();
+        beside.forEach((at, dome) -> {
+            var linked = linked(members.get(at), members);
+            if (linked.stream().anyMatch(next -> dome.equals(beside.get(next.coords())))
+                  || linked.stream().allMatch(next -> !annex(fits, next.coords()) && nearest(fits, next.coords()) == dome)) {
+                result.put(at, dome);
             }
-        }
-        return null;
+        });
+        return result;
     }
 
-    /** Each dome's annexes' modules ({@link Dome#modules}), in a stable order. */
-    private static List<List<Float>> modules(BoardScene scene, List<Member> group, List<Fit> fits, String asset,
-          Set<Coords> routed) {
-        List<float[]> found = new ArrayList<>();
-        for (Member member : group) {
-            if (member.ghost() || routed.contains(member.coords()) || !annex(fits, member.coords())) { continue; }
-            var module = annexModule(scene, scene.tile(member.coords()), fits, asset);
-            if (module != null) { found.add(module); }
+    /**
+     * A hex's own ground and, of the open hexes beside it, what lies nearest to it: every point a building stands on or
+     * over is one hex's.
+     */
+    private static List<float[]> ground(Member member, Map<Coords, Member> members) {
+        List<float[]> result = grown(hex(), HEIGHT);
+        Point middle = centre(member.coords());
+        for (int direction = 0; direction < 6; direction++) {
+            Coords beyond = member.coords().translated(direction);
+            boolean over = member.open(direction) && !members.containsKey(beyond);
+            float[] side = side(direction);
+            result = clip(result, side[0], side[1], over ? 2 * side[2] + WING_OVER : side[2], false);
+            for (int around = 0; over && around < 6; around++) {
+                // Another hex of the building reaches over the same one: half way.
+                Member other = members.get(beyond.translated(around));
+                if (other == null || other.coords().distance(member.coords()) != 2 || !other.open((around + 3) % 6)) { continue; }
+                Point at = centre(other.coords());
+                float dx = at.x() - middle.x(), dy = at.y() - middle.y(), apart = (float) Math.hypot(dx, dy);
+                result = clip(result, dx / apart, dy / apart, apart / 2, false);
+            }
         }
-        found.sort(Comparator.<float[]>comparingDouble(module -> module[1]).thenComparingDouble(module -> module[2]));
-        List<List<Float>> result = new ArrayList<>();
-        fits.forEach(fit -> result.add(new ArrayList<>()));
-        for (float[] module : found) {
-            for (int at = 1; at < module.length; at++) { result.get((int) module[0]).add(module[at]); }
+        // A cut through a corner leaves a second one beside it.
+        for (int at = result.size() - 1; at >= 0; at--) {
+            float[] a = result.get(at), b = result.get((at + 1) % result.size());
+            if (Math.hypot(a[0] - b[0], a[1] - b[1]) < .01) { result.remove(at); }
         }
         return result;
     }
 
-    /** Adjacent annexes form a corridor network; a single annex keeps its terminal gatehouse. */
-    private static Set<Coords> routed(BoardScene scene, List<Member> group, List<Fit> fits, String asset) {
+    /** The standing hexes joined to {@code member} whose heights overlap its own. */
+    private static List<Member> linked(Member member, Map<Coords, Member> members) {
+        List<Member> result = new ArrayList<>();
+        for (int direction = 0; direction < 6; direction++) {
+            Member next = members.get(member.coords().translated(direction));
+            if (joined(member, next) && !next.ghost() && Math.min(member.top(), next.top()) > Math.max(member.elevation(), next.elevation())) {
+                result.add(next);
+            }
+        }
+        return result;
+    }
+
+    /** A wing before its podium and higher parts are cut from it, in board space. */
+    private record Part(int dome, Area area, int top, List<Point> middles, Point facing) { }
+
+    /**
+     * Each dome's {@link Wing}s: along every run of its hexes a part for each height, over the hexes that reach it, a
+     * tower where one hex alone does; each part less the podiums and the higher parts.
+     */
+    private static List<List<Wing>> wings(List<Member> group, List<Fit> fits, Map<Coords, Integer> winged) {
+        List<List<Wing>> result = new ArrayList<>();
+        fits.forEach(fit -> result.add(new ArrayList<>()));
+        if (winged.isEmpty()) { return result; }
+        Map<Coords, Member> members = new HashMap<>();
+        group.forEach(member -> members.put(member.coords(), member));
+        List<Part> parts = new ArrayList<>();
+        for (var run : runs(winged.keySet().stream().map(members::get).toList(), members, winged)) {
+            int dome = winged.get(run.getFirst().coords());
+            for (int top : new TreeSet<>(run.stream().map(Member::top).toList())) {
+                for (var tier : runs(run.stream().filter(member -> member.top() >= top).toList(), members, winged)) {
+                    var middles = tier.stream().filter(member -> member.top() == top).map(member -> centre(member.coords())).toList();
+                    if (middles.isEmpty()) { continue; }
+                    boolean tower = tier.size() == 1;
+                    Point facing = tower ? facing(tier.getFirst(), fits.get(dome), members) : null;
+                    Area area = tower ? tower(tier.getFirst(), run, fits.get(dome), members)
+                          : deck(tier, top, fits.get(dome), members);
+                    parts.add(new Part(dome, area, top, middles, facing));
+                }
+            }
+        }
+        // The highest first: each takes its ground from the ones below.
+        parts.sort(Comparator.comparingInt((Part part) -> -part.top()));
+        List<Bulk> solid = new ArrayList<>();
+        Area taken = union(fits.stream().map(fit -> area(podiumOutline(fit))).toList());
+        for (Fit fit : fits) { solid.add(new Bulk(podiumOutline(fit), fit.base() * LEVEL + fit.ring())); }
+        List<Part> placed = new ArrayList<>();
+        List<List<float[]>> outlines = new ArrayList<>();
+        for (Part part : parts) {
+            Area area = new Area(part.area());
+            area.subtract(taken);
+            taken.add(part.area());
+            Point middle = new Point(fits.get(part.dome()).x(), fits.get(part.dome()).y());
+            for (var outline : solidOutlines(area, middle)) {
+                placed.add(part);
+                outlines.add(outline);
+                solid.add(new Bulk(outline, part.top() * LEVEL));
+            }
+        }
+        for (int at = 0; at < placed.size(); at++) {
+            Part part = placed.get(at);
+            Fit fit = fits.get(part.dome());
+            float foot = fit.base() * LEVEL + PLINTH, top = part.top() * LEVEL;
+            var own = solid.get(fits.size() + at);
+            var outline = split(outlines.get(at), solid, own);
+            List<Float> feet = new ArrayList<>();
+            for (int edge = 0; edge < outline.size(); edge++) {
+                float[] a = outline.get(edge), b = outline.get((edge + 1) % outline.size());
+                float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]);
+                float x = (a[0] + b[0]) / 2 + (b[1] - a[1]) / length * .4f, y = (a[1] + b[1]) / 2 - (b[0] - a[0]) / length * .4f;
+                float beyond = foot;
+                for (Bulk other : solid) { if (other != own && area(other.outline()).contains(x, y)) { beyond = Math.max(beyond, other.top()); } }
+                feet.add(Math.min(beyond, top) - foot);
+            }
+            result.get(part.dome()).add(new Wing(outline.stream().map(p -> new Point(p[0] - fit.x(), p[1] - fit.y())).toList(), feet,
+                  top - foot, part.middles().stream().map(p -> new Point(p.x() - fit.x(), p.y() - fit.y())).toList(), part.facing()));
+        }
+        return result;
+    }
+
+    /** The joined runs of {@code hexes} that belong to one dome. */
+    private static List<List<Member>> runs(List<Member> hexes, Map<Coords, Member> members, Map<Coords, Integer> winged) {
+        Map<Coords, Member> left = new LinkedHashMap<>();
+        hexes.forEach(member -> left.put(member.coords(), member));
+        List<List<Member>> result = new ArrayList<>();
+        while (!left.isEmpty()) {
+            Member first = left.values().iterator().next();
+            List<Member> run = new ArrayList<>();
+            var open = new ArrayDeque<>(List.of(left.remove(first.coords())));
+            while (!open.isEmpty()) {
+                Member at = open.remove();
+                run.add(at);
+                for (Member next : linked(at, members)) {
+                    if (winged.get(first.coords()).equals(winged.get(next.coords())) && left.remove(next.coords()) != null) { open.add(next); }
+                }
+            }
+            result.add(run);
+        }
+        return result;
+    }
+
+    /**
+     * The way a hex's tower faces: square to the free hexside nearest the way out from the dome, where it still reaches
+     * the podium so, else straight out from the dome.
+     */
+    private static Point facing(Member member, Fit fit, Map<Coords, Member> members) {
+        Point at = centre(member.coords());
+        float dx = at.x() - fit.x(), dy = at.y() - fit.y(), apart = (float) Math.hypot(dx, dy);
+        var linked = linked(member, members);
+        Point best = new Point(dx / apart, dy / apart);
+        float most = 0;
+        for (int direction = 0; direction < 6; direction++) {
+            float[] side = side(direction);
+            float along = side[0] * dx + side[1] * dy;
+            if (linked.contains(members.get(member.coords().translated(direction))) || along <= most
+                  || Math.abs(side[0] * dy - side[1] * dx) + towerHalf(fit, BASTION_HALF) > fit.podium() * .92f) { continue; }
+            most = along;
+            best = new Point(side[0], side[1]);
+        }
+        return best;
+    }
+
+    private static float towerHalf(Fit fit, float half) { return Math.min(half, fit.podium() * TOWER_SHARE); }
+
+    /** Whether a wing may stand out over the hex towards {@code direction}: open, and no road arrives from it. */
+    private static boolean over(Member member, int direction) { return member.open(direction) && (member.roads() & 1 << direction) == 0; }
+
+    /**
+     * A tower over a hex of {@code run}, from under the dome out past the hex's edge or to it, its front corners cut: a
+     * broad bastion at the run's end.
+     */
+    private static Area tower(Member member, List<Member> run, Fit fit, Map<Coords, Member> members) {
+        Point at = centre(member.coords()), facing = facing(member, fit, members);
+        boolean bastion = linked(member, members).stream().filter(run::contains).count() == 1;
+        float ux = facing.x(), uy = facing.y(), half = towerHalf(fit, bastion ? BASTION_HALF : TOWER_HALF);
+        float back = (at.x() - fit.x()) * ux + (at.y() - fit.y()) * uy, front = HEIGHT / 2 - SETBACK;
+        for (int direction = 0; direction < 6; direction++) {
+            float[] side = side(direction);
+            if (side[0] * ux + side[1] * uy > .9f && over(member, direction)) { front = HEIGHT / 2 + WING_OVER - 2; }
+        }
+        float left = half, right = half;
+        if (bastion) {
+            // Broader away from the run, for its turret (#wingFittings).
+            if (ux * (at.y() - fit.y()) - uy * (at.x() - fit.x()) > 0) { left += WING_OVER; } else { right += WING_OVER; }
+        }
+        List<float[]> outline = new ArrayList<>(6);
+        for (float[] corner : new float[][] { { -back, -right }, { front - TOWER_CUT, -right }, { front, TOWER_CUT - right },
+              { front, left - TOWER_CUT }, { front - TOWER_CUT, left }, { -back, left } }) {
+            outline.add(new float[] { at.x() + ux * corner[0] - uy * corner[1], at.y() + uy * corner[0] + ux * corner[1] });
+        }
+        Area result = area(outline);
+        result.intersect(land(List.of(member), members));
+        return result;
+    }
+
+    /** The ground of these hexes and those joined to them, over their open hexsides and its walls' setback inside the others. */
+    private static Area land(List<Member> hexes, Map<Coords, Member> members) {
+        Map<Coords, Member> all = new LinkedHashMap<>();
+        for (Member member : hexes) {
+            all.put(member.coords(), member);
+            linked(member, members).forEach(next -> all.put(next.coords(), next));
+        }
+        List<Area> parts = new ArrayList<>();
+        for (Member member : all.values()) {
+            var linked = linked(member, members);
+            List<float[]> hex = grown(hex(), WING_OVER);
+            for (int direction = 0; direction < 6; direction++) {
+                float[] side = side(direction);
+                // A hair over the shared hexsides, so that the hexes join without a seam.
+                float out = linked.contains(members.get(member.coords().translated(direction))) || !hexes.contains(member) ? .05f
+                      : over(member, direction) ? WING_OVER : -SETBACK;
+                hex = clip(hex, side[0], side[1], side[2] + out, false);
+            }
+            Point at = centre(member.coords());
+            parts.add(area(hex.stream().map(p -> new float[] { p[0] + at.x(), p[1] + at.y() }).toList()));
+        }
+        return union(parts);
+    }
+
+    /**
+     * A deck at {@code level} over a run of hexes round a dome: straight from hexside to hexside across each and on into
+     * the towers that stand through it. It ends square past its end hexes ({@link #end}); where a tower or another part
+     * follows there, it takes a tower's shape.
+     */
+    private static Area deck(List<Member> run, int level, Fit fit, Map<Coords, Member> members) {
+        // Counter-clockwise round the dome from the widest gap.
+        Map<Member, Double> angles = new HashMap<>();
+        for (Member member : run) {
+            Point at = centre(member.coords());
+            angles.put(member, Math.atan2(at.y() - fit.y(), at.x() - fit.x()));
+        }
+        List<Member> order = new ArrayList<>(run);
+        order.sort(Comparator.comparingDouble(angles::get));
+        double widest = -1;
+        int start = 0;
+        for (int at = 0; at < order.size(); at++) {
+            double gap = angles.get(order.get(at)) - angles.get(order.get((at + order.size() - 1) % order.size()));
+            if (at == 0) { gap += 2 * Math.PI; }
+            if (gap > widest) { widest = gap; start = at; }
+        }
+        java.util.Collections.rotate(order, -start);
+        boolean closed = widest < Math.PI && linked(order.getLast(), members).contains(order.getFirst());
+        List<float[]> points = new ArrayList<>();
+        List<Integer> towers = new ArrayList<>();
+        for (int at = closed ? 0 : 1; at < order.size(); at++) {
+            Member before = order.get((at + order.size() - 1) % order.size()), member = order.get(at);
+            points.add(outer(before, member, fit));
+            if (at == order.size() - 1 && !closed) { continue; }
+            if (member.top() > level) { towers.add(points.size() - 1); continue; }
+            // A hex the run turns at reaches out to its own middle's front.
+            float[] next = outer(member, order.get((at + 1) % order.size()), fit);
+            Point middle = centre(member.coords());
+            float[] in = points.getLast();
+            if (Math.hypot(next[0] - in[0], next[1] - in[1]) > WIDTH * .93f) {
+                for (int corner = 0; corner < 6; corner++) {
+                    float x = HexTile.cornerOffsetX(corner, WIDTH) * .62f, y = HexTile.cornerOffsetY(corner, HEIGHT) * .62f;
+                    if ((next[0] - in[0]) * (middle.y() + y - in[1]) - (next[1] - in[1]) * (middle.x() + x - in[0]) < -EPSILON * WIDTH
+                          && Math.abs((next[0] - in[0]) * x + (next[1] - in[1]) * y) < WIDTH * WIDTH * .45f) {
+                        points.add(new float[] { middle.x() + x, middle.y() + y });
+                    }
+                }
+            }
+        }
+        // The lines on both sides of a tower run straight on until they meet under it.
+        for (int in : towers) {
+            int out = (in + 1) % points.size(), before = in - 1, after = in + 2;
+            if (closed) { before = Math.floorMod(before, points.size()); after %= points.size(); }
+            if (before < 0 || after >= points.size()) { continue; }
+            float[] corner = meet(shifted(points.get(before), points.get(in), 0), shifted(points.get(after), points.get(out), 0));
+            if (Math.hypot(corner[0] - points.get(in)[0], corner[1] - points.get(in)[1]) < WIDTH * .7f) { points.set(in, corner); points.set(out, corner); }
+        }
+        List<Area> parts = new ArrayList<>();
+        if (!closed) {
+            float[] first = points.getFirst(), last = points.getLast();
+            float[] back = points.size() > 1 ? points.get(1) : new float[] { first[0] - (first[1] - fit.y()), first[1] + first[0] - fit.x() };
+            float[] on = points.size() > 1 ? points.get(points.size() - 2) : new float[] { last[0] + last[1] - fit.y(), last[1] - (last[0] - fit.x()) };
+            boolean bare = bare(order.getFirst(), level, run, fit, members), bareLast = bare(order.getLast(), level, run, fit, members);
+            points.addAll(0, bare ? end(back, first, fit, order.getFirst()).reversed() : List.of(beyond(back, first, fit, order.getFirst())));
+            points.addAll(bareLast ? end(on, last, fit, order.getLast()) : List.of(beyond(on, last, fit, order.getLast())));
+            points.add(new float[] { fit.x(), fit.y() });
+            if (!bare) { parts.add(tower(order.getFirst(), run, fit, members)); }
+            if (!bareLast) { parts.add(tower(order.getLast(), run, fit, members)); }
+        }
+        parts.add(area(points));
+        Area result = union(parts);
+        result.intersect(land(run, members));
+        return result;
+    }
+
+    /** Whether a deck's end hex is its own roof and nothing but the deck and its dome joins it. */
+    private static boolean bare(Member member, int level, List<Member> run, Fit fit, Map<Coords, Member> members) {
+        return member.top() == level && linked(member, members).stream().allMatch(next -> run.contains(next) || !annex(List.of(fit), next.coords()));
+    }
+
+    /** Where the line from {@code from} through {@code to} passes an end hex's middle, seen from the dome's centre. */
+    private static float[] beyond(float[] from, float[] to, Fit fit, Member member) {
+        Point middle = centre(member.coords());
+        return meet(shifted(from, to, 0), new float[] { fit.x(), fit.y(), middle.x() - fit.x(), middle.y() - fit.y() });
+    }
+
+    /**
+     * How a deck's outer line from {@code from} through {@code to} ends at a hex nothing follows: its corner cut, then
+     * along one of the twelve ways the podium's sides lie, half-way between out and on round the dome, past the hex and in
+     * to the podium.
+     */
+    private static List<float[]> end(float[] from, float[] to, Fit fit, Member member) {
+        Point middle = centre(member.coords());
+        float mx = middle.x() - fit.x(), my = middle.y() - fit.y();
+        float turn = -Math.signum(mx * (to[1] - fit.y()) - my * (to[0] - fit.x()));
+        long way = Math.round((Math.atan2(my, mx) + turn * Math.PI / 4) / BAY);
+        float nx = (float) Math.cos(way * BAY), ny = (float) Math.sin(way * BAY), tx = turn * -ny, ty = turn * nx;
+        // Through two of the hex's corners, or along its side.
+        float out = Math.floorMod(way, 2) == 0 ? WIDTH / 4 : HEIGHT / 2;
+        float[] corner = meet(shifted(from, to, 0), new float[] { middle.x() + nx * out, middle.y() + ny * out, tx, ty });
+        float dx = to[0] - from[0], dy = to[1] - from[1], length = (float) Math.hypot(dx, dy);
+        float past = 0;
+        for (int at = 0; at < 6; at++) {
+            past = Math.max(past, (HexTile.cornerX(member.coords(), at, WIDTH) - corner[0]) * tx + (HexTile.cornerY(member.coords(), at, HEIGHT) - corner[1]) * ty);
+        }
+        for (float in = past; in < past + HEIGHT / 2; in++) {
+            if (podium(corner[0] + tx * in - fit.x(), corner[1] + ty * in - fit.y()) < fit.podium()) { past = in + 2; break; }
+        }
+        return List.of(new float[] { corner[0] - dx / length * TOWER_CUT, corner[1] - dy / length * TOWER_CUT },
+              new float[] { corner[0] + tx * TOWER_CUT, corner[1] + ty * TOWER_CUT }, new float[] { corner[0] + tx * past, corner[1] + ty * past });
+    }
+
+    /** The corner two neighbouring hexes share away from the dome, over the hex beyond it or drawn in by the walls' setback. */
+    private static float[] outer(Member first, Member second, Fit fit) {
+        float[] result = null;
+        double most = 0;
+        for (int corner = 0; corner < 6; corner++) {
+            float x = HexTile.cornerX(first.coords(), corner, WIDTH), y = HexTile.cornerY(first.coords(), corner, HEIGHT);
+            Point other = centre(second.coords());
+            double from = Math.hypot(x - fit.x(), y - fit.y());
+            if (Math.hypot(x - other.x(), y - other.y()) > WIDTH * .51f || from <= most) { continue; }
+            most = from;
+            boolean over = false;
+            for (int direction = 0; direction < 6; direction++) {
+                Coords beyond = first.coords().translated(direction);
+                Point third = centre(beyond);
+                if (beyond.distance(second.coords()) == 1 && Math.hypot(x - third.x(), y - third.y()) < WIDTH * .51f) {
+                    over = over(first, direction) && over(second, second.coords().direction(beyond));
+                }
+            }
+            float scale = 1 + (over ? WING_OVER - 1 : -SETBACK - .6f) / (float) from;
+            result = new float[] { fit.x() + (x - fit.x()) * scale, fit.y() + (y - fit.y()) * scale };
+        }
+        return result;
+    }
+
+    /** The outer contours of {@code area}, slivers left out; one with a hole, a closed ring, cut in two at {@code middle}. */
+    private static List<List<float[]>> solidOutlines(Area area, Point middle) {
+        List<List<float[]>> result = new ArrayList<>();
+        for (Area part : area.isSingular() ? List.of(area) : halves(area, middle)) {
+            for (var outline : outlines(part)) {
+                smooth(outline);
+                float size = 0;
+                for (int i = 0; i < outline.size(); i++) {
+                    float[] a = outline.get(i), b = outline.get((i + 1) % outline.size());
+                    size += (a[0] - middle.x()) * (b[1] - middle.y()) - (b[0] - middle.x()) * (a[1] - middle.y());
+                }
+                if (Math.abs(size) > 2 * 60) { result.add(counterClockwise(outline)); }
+            }
+        }
+        return result;
+    }
+
+    /** Takes out an outline's notches at hexes' corners, less than half a unit deep. */
+    private static void smooth(List<float[]> outline) {
+        for (int at = 0; at < outline.size() && outline.size() > 3; at++) {
+            float[] a = outline.get((at + outline.size() - 1) % outline.size()), p = outline.get(at), b = outline.get((at + 1) % outline.size());
+            if (Line2D.ptSegDist(a[0], a[1], b[0], b[1], p[0], p[1]) < .5) { outline.remove(at); at = -1; }
+        }
+    }
+
+    /** Separate areas as they are; one with a hole in two halves. */
+    private static List<Area> halves(Area area, Point middle) {
+        var outlines = boundaries(area);
+        boolean hole = outlines.stream().anyMatch(outline -> counterClockwise(outline) != outline);
+        if (!hole) { return List.of(area); }
+        List<Area> result = new ArrayList<>();
+        for (int side = 0; side < 2; side++) {
+            Area half = new Area(new java.awt.geom.Rectangle2D.Double(middle.x() - (side == 0 ? 1e4 : 0), middle.y() - 1e4, 1e4, 2e4));
+            half.intersect(area);
+            result.add(half);
+        }
+        return result;
+    }
+
+    /** An outline with a corner wherever another part's meets it, so each edge has one height beyond it. */
+    private static List<float[]> split(List<float[]> outline, List<Bulk> solid, Bulk own) {
+        List<float[]> result = new ArrayList<>();
+        for (int edge = 0; edge < outline.size(); edge++) {
+            float[] a = outline.get(edge), b = outline.get((edge + 1) % outline.size());
+            float dx = b[0] - a[0], dy = b[1] - a[1], length = (float) Math.hypot(dx, dy);
+            TreeSet<Float> cuts = new TreeSet<>();
+            for (Bulk other : solid) {
+                if (other == own) { continue; }
+                for (float[] p : other.outline()) {
+                    float along = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length;
+                    if (along > .5f && along < length - .5f && Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / length < .05f) { cuts.add(along); }
+                }
+            }
+            result.add(a);
+            float last = 0;
+            for (float along : cuts) {
+                if (along - last > .5f) { result.add(new float[] { a[0] + dx * along / length, a[1] + dy * along / length }); last = along; }
+            }
+        }
+        return result;
+    }
+
+    /** The annexes joined to anything that are no wings ({@link #winged}) form a corridor network. */
+    private static Set<Coords> routed(BoardScene scene, List<Member> group, List<Fit> fits, Set<Coords> winged, String asset) {
         Set<Coords> result = new java.util.HashSet<>();
         for (Member member : group) {
-            if (member.ghost() || !annex(fits, member.coords())) { continue; }
+            if (member.ghost() || !annex(fits, member.coords()) || winged.contains(member.coords())) { continue; }
             var tile = scene.tile(member.coords());
             var reach = connections(scene, tile, asset, Math.max(1, tile.cover().height()));
             int count = 0;
@@ -490,17 +949,18 @@ final class BoardMultiHexBuilding {
                 if (reach[direction] > 0) { count++; }
                 var next = scene.neighbor(tile, direction);
                 if (reach[direction] > 0 && annex(fits, next.coords())) {
-                    result.add(member.coords()); result.add(next.coords());
+                    result.add(member.coords());
+                    if (!winged.contains(next.coords())) { result.add(next.coords()); }
                 }
             }
-            if (count > 1) { result.add(member.coords()); }
+            if (count > 0) { result.add(member.coords()); }
         }
         return result;
     }
 
-    /** The closest dome whose podium reaches this hex, or -1 for a corridor hex outside all podiums. */
-    private static int domeAt(List<Fit> fits, Coords at) {
-        return annex(fits, at) ? -1 : nearest(fits, at);
+    /** The closest dome whose podium or wing reaches this hex, or -1 for a corridor hex outside them all. */
+    private static int domeAt(List<Fit> fits, Map<Coords, Integer> winged, Coords at) {
+        return winged.containsKey(at) ? winged.get(at) : annex(fits, at) ? -1 : nearest(fits, at);
     }
 
     private static int nearest(List<Fit> fits, Coords at) {
@@ -517,7 +977,8 @@ final class BoardMultiHexBuilding {
     private static Point centre(Coords at) { return new Point(HexTile.centerX(at, WIDTH), HexTile.centerY(at, HEIGHT)); }
 
     /** Routes follow the authored sides, with one span per edge and one terminal cap at a dead end. */
-    private static List<Link> links(BoardScene scene, List<Member> group, List<Fit> fits, Set<Coords> routed, String asset) {
+    private static List<Link> links(BoardScene scene, List<Member> group, List<Fit> fits, Map<Coords, Integer> winged,
+          Set<Coords> routed, String asset) {
         List<Link> result = new ArrayList<>();
         for (Member member : group.stream().sorted(Comparator.comparingInt((Member m) -> m.coords().getX())
               .thenComparingInt(m -> m.coords().getY())).toList()) {
@@ -525,14 +986,14 @@ final class BoardMultiHexBuilding {
             var tile = scene.tile(member.coords());
             var reach = connections(scene, tile, asset, Math.max(1, tile.cover().height()));
             Point point = centre(member.coords());
-            int own = domeAt(fits, member.coords()), count = 0, last = 0;
+            int own = domeAt(fits, winged, member.coords()), count = 0, last = 0;
             for (int direction = 0; direction < 6; direction++) {
                 if (reach[direction] <= 0) { continue; }
                 count++; last = direction;
                 Coords next = member.coords().translated(direction);
                 if (next.getX() < member.coords().getX() || next.getX() == member.coords().getX()
                       && next.getY() < member.coords().getY()) { continue; }
-                int other = domeAt(fits, next);
+                int other = domeAt(fits, winged, next);
                 if (!routed.contains(member.coords()) && !routed.contains(next) && (own < 0 || other < 0 || own == other)) { continue; }
                 Point end = centre(next);
                 Point from = own < 0 ? point : other < 0 ? dock(fits.get(own), point, end) : new Point(fits.get(own).x(), fits.get(own).y());
@@ -542,12 +1003,14 @@ final class BoardMultiHexBuilding {
                 result.add(new Link(from, to, own, other, top));
             }
             if (routed.contains(member.coords())) {
-                result.add(new Link(point, point, -1, -1, member.top() * LEVEL));
-                if (count == 1) {
+                if (count != 1) {
+                    result.add(new Link(point, point, -1, -1, member.top() * LEVEL));
+                } else {
+                    // A dead end is flat; the tip of a hub would poke through its wall.
                     Point next = centre(member.coords().translated(last));
                     float dx = point.x() - next.x(), dy = point.y() - next.y(), length = (float) Math.hypot(dx, dy);
-                    result.add(new Link(point, new Point(point.x() + dx / length * GATEHOUSE / 2,
-                          point.y() + dy / length * GATEHOUSE / 2), -1, -1, member.top() * LEVEL));
+                    result.add(new Link(point, new Point(point.x() + dx / length * DEAD_END,
+                          point.y() + dy / length * DEAD_END), -1, -1, member.top() * LEVEL));
                 }
             }
         }
@@ -562,7 +1025,7 @@ final class BoardMultiHexBuilding {
             float x = outside.x() - fit.x(), y = outside.y() - fit.y(), along = x * dx + y * dy;
             float across = Math.abs(x * dy - y * dx);
             // A centreline hitting the ring is insufficient: both sides of the passage must reach it too.
-            if (along < 0 && across + MODULE_HALF < fit.podium() * Math.cos(Math.PI / 12) - EPSILON) {
+            if (along < 0 && across + MODULE_HALF < fit.podium() * CORNER - EPSILON) {
                 return new Point(outside.x() - dx * along, outside.y() - dy * along);
             }
         }
@@ -570,56 +1033,44 @@ final class BoardMultiHexBuilding {
     }
 
     /** Open shared cuts only up to the roof drawn on the other side, which may be below that hex's dome. */
-    private static List<Tunnel> tunnels(BoardScene scene, BoardScene.Tile tile, String asset, List<Span> spans, List<Fit> fits,
-          List<Member> group, Set<Coords> routed, float foot) {
-        Set<Coords> members = group.stream().filter(member -> !member.ghost()).map(Member::coords).collect(java.util.stream.Collectors.toSet());
-        var reach = connections(scene, tile, asset, Math.max(1, tile.cover().height()), members);
-        Map<Coords, List<Corridor>> neighbours = new HashMap<>();
-        Map<Float, RoofTier> tiers = new HashMap<>();
-        Area footprint = new Area();
-        for (Span span : spans) { footprint.add(span.footprint()); }
-        for (Fit fit : fits) { footprint.add(area(podiumOutline(fit))); }
-        var outside = boundaries(footprint);
+    private static List<Tunnel> tunnels(BoardScene scene, BoardScene.Tile tile, Building building) {
         List<Tunnel> result = new ArrayList<>();
         List<Cap> caps = new ArrayList<>();
         Point origin = centre(tile.coords());
-        for (Corridor corridor : corridors(tile, spans, !annex(fits, tile.coords()))) {
-            var openings = openings(scene, tile, corridor, spans, fits, reach, neighbours);
-            var tier = tiers.computeIfAbsent(corridor.top(), height -> roofTier(scene, tile, asset, height, spans, fits, group, neighbours, members));
-            var corners = corridorCorners(scene, tile, asset, corridor, openings, spans, fits, reach, neighbours, foot, tier, outside, members);
+        float foot = building.foot(tile);
+        var shares = building.shares(scene, tile);
+        for (int at = 0; at < shares.size(); at++) {
+            Share own = shares.get(at);
+            Corridor corridor = own.corridor();
+            var tier = building.roof(scene, tile, corridor.top());
+            var corners = building.facades(scene, tile).get(at);
             for (Corner corner : corners.supports()) { caps.addAll(supportCaps(corner, corridor.top() - BEVEL_RISE)); }
-            Point axis = roofAxis(tier.footprint(), facadeArea(corridor, openings, corridor.top(), origin), outside);
+            Point axis = tier.axis(own.facade());
             Map<Chamfer, Point> lowerAxes = new HashMap<>();
             for (Chamfer cut : corners.chamfers()) {
                 if (cut.bottom() <= EPSILON) { continue; }
-                var lower = tiers.computeIfAbsent(cut.bottom(), height -> roofTier(scene, tile, asset, height, spans, fits, group, neighbours, members));
+                var lower = building.roof(scene, tile, cut.bottom());
                 Area patch = cut.removed().createTransformedArea(AffineTransform.getTranslateInstance(origin.x(), origin.y()));
-                lowerAxes.put(cut, roofAxis(lower.footprint(), patch, outside));
+                lowerAxes.put(cut, lower.axis(patch));
             }
-            result.add(new Tunnel(corridor.outline(), openings, Math.min(foot, corridor.top() - 3), corridor.top(), origin,
+            result.add(new Tunnel(corridor.outline(), own.openings(), Math.min(foot, corridor.top() - 3), corridor.top(), origin,
                   corners.supports(), corners.chamfers(), axis, lowerAxes));
         }
         if (result.isEmpty()) { return List.of(); }
         // A complete support belongs to one hex, but its cap can overhang another share or touch its lower roof.
         // Recover those neighbours through the same support derivation, once per share, reusing all roof tiers.
         Area share = area(grown(hex(), 1));
+        var reach = connections(scene, tile, building.asset, Math.max(1, tile.cover().height()), building.members);
         for (int direction = 0; direction < 6; direction++) {
             if (reach[direction] <= 0) { continue; }
             var neighbour = scene.neighbor(tile, direction);
-            int levels = Math.max(1, neighbour.cover().height());
-            var otherReach = connections(scene, neighbour, asset, levels, members);
-            float otherFoot = Math.min(plinth(fits, routed, neighbour), levels * LEVEL - 3);
             Point otherOrigin = centre(neighbour.coords());
             float dx = otherOrigin.x() - origin.x(), dy = otherOrigin.y() - origin.y();
             float dz = (neighbour.elevation() - tile.elevation()) * LEVEL;
-            for (Corridor corridor : neighbours.computeIfAbsent(neighbour.coords(), ignored ->
-                  corridors(neighbour, spans, !annex(fits, neighbour.coords())))) {
-                var openings = openings(scene, neighbour, corridor, spans, fits, otherReach, neighbours);
-                var tier = tiers.computeIfAbsent(corridor.top() + dz,
-                      height -> roofTier(scene, tile, asset, height, spans, fits, group, neighbours, members));
-                var facade = corridorCorners(scene, neighbour, asset, corridor, openings, spans, fits, otherReach,
-                      neighbours, otherFoot, tier, outside, members);
-                for (Corner corner : facade.supports()) {
+            var others = building.shares(scene, neighbour);
+            for (int at = 0; at < others.size(); at++) {
+                Corridor corridor = others.get(at).corridor();
+                for (Corner corner : building.facades(scene, neighbour).get(at).supports()) {
                     for (Cap cap : supportCaps(corner, corridor.top() - BEVEL_RISE)) {
                         var outline = cap.outline().stream().map(p -> new Point(p.x() + dx, p.y() + dy)).toList();
                         Area overlap = area(coordinates(outline)); overlap.intersect(share);
@@ -634,8 +1085,8 @@ final class BoardMultiHexBuilding {
         return result.stream().map(tunnel -> tunnel.withCaps(nearby)).toList();
     }
 
-    private static List<Float> openings(BoardScene scene, BoardScene.Tile tile, Corridor corridor, List<Span> spans,
-          List<Fit> fits, Float[] reach, Map<Coords, List<Corridor>> neighbours) {
+    private static List<Float> openings(BoardScene scene, BoardScene.Tile tile, Corridor corridor, Building building,
+          Float[] reach) {
         List<Float> result = new ArrayList<>();
         Point origin = centre(tile.coords());
         for (int edge = 0; edge < corridor.outline().size(); edge++) {
@@ -647,8 +1098,7 @@ final class BoardMultiHexBuilding {
                 if (Math.abs(a.x() * border[0] + a.y() * border[1] - border[2]) >= .02f
                       || Math.abs(b.x() * border[0] + b.y() * border[1] - border[2]) >= .02f) { continue; }
                 var neighbour = scene.neighbor(tile, direction);
-                var beyond = neighbours.computeIfAbsent(neighbour.coords(), ignored ->
-                      corridors(neighbour, spans, !annex(fits, neighbour.coords())));
+                var beyond = building.corridors(neighbour);
                 Point next = centre(neighbour.coords());
                 double x = (a.x() + b.x()) / 2 + origin.x() - next.x() + border[0] * .02;
                 double y = (a.y() + b.y()) / 2 + origin.y() - next.y() + border[1] * .02;
@@ -658,13 +1108,12 @@ final class BoardMultiHexBuilding {
                     }
                 }
             }
-            for (Fit fit : fits) {
-                var ring = podiumOutline(fit);
-                for (int side = 0; side < ring.size(); side++) {
-                    float[] p = ring.get(side), q = ring.get((side + 1) % ring.size());
+            for (Bulk bulk : building.bulks) {
+                for (int side = 0; side < bulk.outline().size(); side++) {
+                    float[] p = bulk.outline().get(side), q = bulk.outline().get((side + 1) % bulk.outline().size());
                     if (Line2D.ptSegDist(p[0], p[1], q[0], q[1], a.x() + origin.x(), a.y() + origin.y()) < .02
                           && Line2D.ptSegDist(p[0], p[1], q[0], q[1], b.x() + origin.x(), b.y() + origin.y()) < .02) {
-                        opening = Math.max(opening, Math.min(corridor.top(), fit.ring() + (fit.base() - tile.elevation()) * LEVEL));
+                        opening = Math.max(opening, Math.min(corridor.top(), bulk.top() - tile.elevation() * LEVEL));
                     }
                 }
             }
@@ -674,29 +1123,27 @@ final class BoardMultiHexBuilding {
     }
 
     /** Recover the joined facade before detecting corners: a shared cut is not itself a structural turn. */
-    private static Facade corridorCorners(BoardScene scene, BoardScene.Tile tile, String asset, Corridor own,
-          List<Float> openings, List<Span> spans, List<Fit> fits, Float[] reach, Map<Coords, List<Corridor>> neighbours,
-          float foot, RoofTier tier, List<List<float[]>> outside, Set<Coords> members) {
+    private static Facade corridorCorners(BoardScene scene, BoardScene.Tile tile, Share share, Building building,
+          float foot, RoofTier tier) {
         Point origin = centre(tile.coords());
-        Area local = facadeArea(own, openings, own.top(), origin), joined = new Area(local);
+        Corridor own = share.corridor();
+        var reach = connections(scene, tile, building.asset, Math.max(1, tile.cover().height()), building.members);
+        Area local = share.facade(), joined = new Area(local);
         Map<Coords, Area> owners = new LinkedHashMap<>(); owners.put(tile.coords(), local);
         Map<Area, Float> lowerRoofs = new LinkedHashMap<>();
-        for (Fit fit : fits) {
-            float roof = fit.ring() + (fit.base() - tile.elevation()) * LEVEL;
-            if (roof < own.top() - EPSILON) { lowerRoofs.put(area(podiumOutline(fit)), roof); }
+        for (Bulk bulk : building.bulks) {
+            float roof = bulk.top() - tile.elevation() * LEVEL;
+            if (roof < own.top() - EPSILON) { lowerRoofs.put(area(bulk.outline()), roof); }
         }
-        for (Corridor other : neighbours.computeIfAbsent(tile.coords(), ignored ->
-              corridors(tile, spans, !annex(fits, tile.coords())))) {
+        for (Corridor other : building.corridors(tile)) {
             if (other.top() < own.top() - EPSILON) { lowerRoofs.put(facadeArea(other, null, other.top(), origin), other.top()); }
         }
         for (int direction = 0; direction < 6; direction++) {
             if (reach[direction] <= 0) { continue; }
             var neighbour = scene.neighbor(tile, direction);
-            var beyond = neighbours.computeIfAbsent(neighbour.coords(), ignored ->
-                  corridors(neighbour, spans, !annex(fits, neighbour.coords())));
             float height = own.top() + (tile.elevation() - neighbour.elevation()) * LEVEL;
-            Float[] otherReach = connections(scene, neighbour, asset, Math.max(1, neighbour.cover().height()), members);
-            for (Corridor other : beyond) {
+            for (Share beyond : building.shares(scene, neighbour)) {
+                Corridor other = beyond.corridor();
                 Point otherOrigin = centre(neighbour.coords());
                 if (other.top() < height - EPSILON) {
                     lowerRoofs.put(facadeArea(other, null, other.top(), otherOrigin),
@@ -704,8 +1151,7 @@ final class BoardMultiHexBuilding {
                     continue;
                 }
                 if (reach[direction] < own.top() - EPSILON) { continue; }
-                var otherOpenings = openings(scene, neighbour, other, spans, fits, otherReach, neighbours);
-                Area surface = facadeArea(other, otherOpenings, height, otherOrigin);
+                Area surface = facadeArea(other, beyond.openings(), height, otherOrigin);
                 joined.add(surface);
                 owners.computeIfAbsent(neighbour.coords(), ignored -> new Area()).add(surface);
             }
@@ -719,10 +1165,10 @@ final class BoardMultiHexBuilding {
             Point normal = new Point(outward.x, outward.y);
             // Give a complete pillar to the facade just inside its corner. Exact shared cuts use board order,
             // rather than splitting the lens/body at a hex boundary or drawing two overlaid columns.
-            boolean owner = owns(owners, tile.coords(), at, normal);
+            boolean owner = tile.coords().equals(owner(owners, at, normal));
             // A convex upper corner beside an exterior-to-ground wall is external even when a lower wing
             // continues along that straight facade. Turns wholly over a lower roof remain white supports.
-            boolean ground = exteriorNormal(outside, at) != null;
+            boolean ground = exteriorNormal(building.outside, at) != null;
             boolean external = turn.convex() && ground;
             float bottom = ground ? 0 : Math.min(foot, own.top() - 3);
             // Step facades sit 1.1 units inside their share. Probe beyond that inset and its corner miter so the
@@ -736,8 +1182,7 @@ final class BoardMultiHexBuilding {
             }
             Point localAt = new Point(at.x() - origin.x(), at.y() - origin.y());
             Chamfer chamfer = null;
-            if (turn.convex() && turn.cutback() >= 2 && fits.stream().noneMatch(fit ->
-                  Math.hypot(at.x() - fit.x(), at.y() - fit.y()) < fit.podium() + 1)) {
+            if (turn.convex() && turn.cutback() >= 2 && building.bulks.stream().noneMatch(bulk -> bulk.near(at.x(), at.y(), 1))) {
                 var world = new Chamfer(at, turn.normal(), turn.side(), turn.cutback(), 0, 0);
                 Area wedge = world.removed(); wedge.intersect(joined);
                 float firstBottom = ground ? 0 : bottom, sideBottom = firstBottom;
@@ -749,15 +1194,18 @@ final class BoardMultiHexBuilding {
                         sideBottom = Math.max(sideBottom, lower.getValue());
                     }
                 }
-                Area share = new Area(local); share.intersect(wedge);
-                if (!share.isEmpty()) {
+                Area part = new Area(local); part.intersect(wedge);
+                if (!part.isEmpty()) {
                     chamfer = new Chamfer(localAt, turn.normal(), turn.side(), turn.cutback(), firstBottom, sideBottom);
                     chamfers.add(chamfer);
                 }
             }
             if (owner) { result.add(new Corner(localAt, turn.normal(), turn.side(), bottom, external, false, chamfer)); }
         }
-        result.addAll(flatPosts(tile, local, tier, outside));
+        for (Corner post : tier.posts().getOrDefault(tile.coords(), List.of())) {
+            double x = post.at().x() + origin.x() - post.normal().x() * .1, y = post.at().y() + origin.y() - post.normal().y() * .1;
+            if (local.intersects(x - .02, y - .02, .04, .04)) { result.add(post); }
+        }
         return new Facade(List.copyOf(result), List.copyOf(chamfers));
     }
 
@@ -770,49 +1218,52 @@ final class BoardMultiHexBuilding {
                     && Math.hypot(other.at().x() - turn.at().x(), other.at().y() - turn.at().y()) < 8);
     }
 
-    private static RoofTier roofTier(BoardScene scene, BoardScene.Tile tile, String asset, float top,
-          List<Span> spans, List<Fit> fits, List<Member> group, Map<Coords, List<Corridor>> neighbours, Set<Coords> members) {
-        Area joined = new Area();
+    /** The roof {@code level} model units above board zero, over every hex of the building that reaches it. */
+    private static RoofTier roofTier(BoardScene scene, Building building, float level) {
         Map<Coords, Area> owners = new LinkedHashMap<>();
-        for (Member member : group) {
-            if (member.ghost()) { continue; }
-            var otherTile = scene.tile(member.coords());
-            float height = top + (tile.elevation() - otherTile.elevation()) * LEVEL;
-            var reach = connections(scene, otherTile, asset, Math.max(1, otherTile.cover().height()), members);
-            for (Corridor other : neighbours.computeIfAbsent(member.coords(), ignored ->
-                  corridors(otherTile, spans, !annex(fits, member.coords())))) {
-                if (Math.abs(other.top() - height) >= EPSILON) { continue; }
-                var openings = openings(scene, otherTile, other, spans, fits, reach, neighbours);
-                Area surface = facadeArea(other, openings, other.top(), centre(member.coords()));
-                joined.add(surface);
-                owners.computeIfAbsent(member.coords(), ignored -> new Area()).add(surface);
+        for (Coords at : building.members) {
+            var tile = scene.tile(at);
+            for (Share share : building.shares(scene, tile)) {
+                if (Math.abs(share.corridor().top() + tile.elevation() * LEVEL - level) >= EPSILON) { continue; }
+                owners.computeIfAbsent(at, ignored -> new Area()).add(share.facade());
             }
         }
-        return new RoofTier(joined, owners);
+        var contours = boundaries(union(List.copyOf(owners.values())));
+        return new RoofTier(terraces(contours, building.outside), flatPosts(contours, owners, building.outside));
     }
 
-    /** One panel grid per connected terrace, aligned to its longest exposed frontage rather than a hex cut. */
-    private static Point roofAxis(Area joined, Area local, List<List<float[]>> outside) {
-        List<float[]> component = List.of();
-        double smallest = Double.POSITIVE_INFINITY;
-        for (var outline : boundaries(joined)) {
-            double signed = 0;
+    /** The separate terraces of a roof's {@code contours}, the smallest first. */
+    static List<Terrace> terraces(List<List<float[]>> contours, List<List<float[]>> outside) {
+        List<Terrace> terraces = new ArrayList<>();
+        for (var outline : contours) {
+            double size = 0;
             float[] origin = outline.getFirst();
             for (int edge = 0; edge < outline.size(); edge++) {
                 float[] a = outline.get(edge), b = outline.get((edge + 1) % outline.size());
-                signed += (double) (a[0] - origin[0]) * (b[1] - origin[1]) - (double) (b[0] - origin[0]) * (a[1] - origin[1]);
+                size += (double) (a[0] - origin[0]) * (b[1] - origin[1]) - (double) (b[0] - origin[0]) * (a[1] - origin[1]);
             }
-            // Ignore holes and prefer a separate island to an enclosing courtyard's outer contour.
-            if (signed <= EPSILON || signed >= smallest) { continue; }
-            Area shared = area(outline); shared.intersect(local);
-            if (shared.isEmpty()) { continue; }
-            component = outline; smallest = signed;
+            // Ignore holes; the smallest first prefers a separate island to an enclosing courtyard's outer contour.
+            if (size > EPSILON) { terraces.add(new Terrace(area(outline), size, roofAxis(outline, outside))); }
         }
+        terraces.sort(Comparator.comparingDouble(Terrace::size));
+        return terraces;
+    }
+
+    /** Joined by halves: adding a thousand hexes one by one to a growing outline takes the square of their number. */
+    private static Area union(List<Area> parts) {
+        if (parts.size() <= 1) { return parts.isEmpty() ? new Area() : new Area(parts.getFirst()); }
+        Area result = union(parts.subList(0, parts.size() / 2));
+        result.add(union(parts.subList(parts.size() / 2, parts.size())));
+        return result;
+    }
+
+    /** One panel grid per connected terrace, aligned to its longest exposed frontage rather than a hex cut. */
+    private static Point roofAxis(List<float[]> terrace, List<List<float[]>> outside) {
         Point axis = new Point(1, 0);
         float longest = 0;
         boolean exposed = false;
-        for (int edge = 0; edge < component.size(); edge++) {
-            float[] a = component.get(edge), b = component.get((edge + 1) % component.size());
+        for (int edge = 0; edge < terrace.size(); edge++) {
+            float[] a = terrace.get(edge), b = terrace.get((edge + 1) % terrace.size());
             float dx = b[0] - a[0], dy = b[1] - a[1], length = (float) Math.hypot(dx, dy);
             if (length < EPSILON) { continue; }
             Point exterior = exteriorNormal(outside, new Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2));
@@ -825,11 +1276,11 @@ final class BoardMultiHexBuilding {
         return axis;
     }
 
-    /** Centre a white support on each long exterior section between corners or changes of roof height. */
-    private static List<Corner> flatPosts(BoardScene.Tile tile, Area local, RoofTier tier, List<List<float[]>> outside) {
-        Point origin = centre(tile.coords());
-        List<Corner> result = new ArrayList<>();
-        for (var outline : boundaries(tier.footprint())) {
+    /** Centre a white support on each long exterior section between corners or changes of roof height, on its owner. */
+    private static Map<Coords, List<Corner>> flatPosts(List<List<float[]>> contours, Map<Coords, Area> owners,
+          List<List<float[]>> outside) {
+        Map<Coords, List<Corner>> result = new HashMap<>();
+        for (var outline : contours) {
             for (int i = 0; i < outline.size(); i++) {
                 float[] a = outline.get(i), b = outline.get((i + 1) % outline.size());
                 float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -837,20 +1288,22 @@ final class BoardMultiHexBuilding {
                 Point at = new Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
                 Point normal = new Point((b[1] - a[1]) / length, (a[0] - b[0]) / length);
                 Point exterior = exteriorNormal(outside, at);
-                if (exterior == null || exterior.x() * normal.x() + exterior.y() * normal.y() < .99
-                      || !local.intersects(at.x() - normal.x() * .1 - .02, at.y() - normal.y() * .1 - .02, .04, .04)
-                      || !owns(tier.owners(), tile.coords(), at, normal)) { continue; }
-                result.add(new Corner(new Point(at.x() - origin.x(), at.y() - origin.y()), normal, normal, 0, false, true, null));
+                if (exterior == null || exterior.x() * normal.x() + exterior.y() * normal.y() < .99) { continue; }
+                Coords owner = owner(owners, at, normal);
+                if (owner == null) { continue; }
+                Point origin = centre(owner);
+                result.computeIfAbsent(owner, ignored -> new ArrayList<>()).add(new Corner(
+                      new Point(at.x() - origin.x(), at.y() - origin.y()), normal, normal, 0, false, true, null));
             }
         }
         return result;
     }
 
-    private static boolean owns(Map<Coords, Area> owners, Coords tile, Point at, Point normal) {
+    /** The hex whose share lies just inside a facade at {@code at}; the first in board order where shares meet. */
+    private static Coords owner(Map<Coords, Area> owners, Point at, Point normal) {
         double x = at.x() - normal.x() * .1, y = at.y() - normal.y() * .1;
-        Coords owner = owners.entrySet().stream().filter(entry -> entry.getValue().intersects(x - .02, y - .02, .04, .04))
+        return owners.entrySet().stream().filter(entry -> entry.getValue().intersects(x - .02, y - .02, .04, .04))
               .map(Map.Entry::getKey).min(Comparator.comparingInt(Coords::getX).thenComparingInt(Coords::getY)).orElse(null);
-        return tile.equals(owner);
     }
 
     private static List<Turn> turns(Area footprint) {
@@ -895,7 +1348,7 @@ final class BoardMultiHexBuilding {
         return new Point(normal.x, normal.y);
     }
 
-    private static List<List<float[]>> boundaries(Area footprint) {
+    static List<List<float[]>> boundaries(Area footprint) {
         var result = outlines(footprint);
         for (var outline : result) {
             float[] a = outline.getFirst(), b = outline.get(1);
@@ -917,7 +1370,7 @@ final class BoardMultiHexBuilding {
     }
 
     /** Connected triangles are solid junctions; unconnected bends and larger courtyards retain their open ground. */
-    private static List<Span> spans(List<Link> links, List<Member> group, List<Fit> fits, Set<Coords> routed) {
+    private static List<Span> spans(List<Link> links, List<Member> group, List<Bulk> bulks, Set<Coords> routed) {
         List<Span> result = new ArrayList<>();
         for (Link link : links) {
             float x = link.from().x(), y = link.from().y();
@@ -942,8 +1395,7 @@ final class BoardMultiHexBuilding {
         }
         Map<Coords, Member> members = new HashMap<>();
         for (Member member : group) { if (!member.ghost()) { members.put(member.coords(), member); } }
-        Area podiums = new Area();
-        for (Fit fit : fits) { podiums.add(area(podiumOutline(fit))); }
+        Area taken = union(bulks.stream().map(bulk -> area(bulk.outline())).toList());
         for (Member a : members.values()) {
             // These two sectors visit every adjacent triangle once, from its westernmost/northernmost hex.
             for (int direction = 1; direction <= 2; direction++) {
@@ -963,8 +1415,8 @@ final class BoardMultiHexBuilding {
                 if (!junction.isEmpty()) { result.add(new Span(junction, top * LEVEL)); }
             }
         }
-        // Fit every landing to the ring, including oblique links whose full-width end would cover the glass.
-        for (Span span : result) { span.footprint().subtract(podiums); }
+        // Fit every landing to the ring or its wing, including oblique links whose full-width end would cover the glass.
+        for (Span span : result) { span.footprint().subtract(taken); }
         return result.stream().filter(span -> !span.footprint().isEmpty()).toList();
     }
 
@@ -975,7 +1427,7 @@ final class BoardMultiHexBuilding {
     private static List<float[]> podiumOutline(float x, float y, float radius) {
         List<float[]> result = new ArrayList<>(12);
         for (int corner = 0; corner < 12; corner++) {
-            double angle = Math.PI / 6 * corner;
+            double angle = BAY * (corner + .5);
             result.add(new float[] { x + radius * (float) Math.cos(angle), y + radius * (float) Math.sin(angle) });
         }
         return result;
@@ -987,6 +1439,7 @@ final class BoardMultiHexBuilding {
         Area area = new Area();
         Map<Area, Float> spans = new LinkedHashMap<>();
         for (Span footprint : footprints) {
+            if (!footprint.footprint().intersects(origin.x() - WIDTH / 2 - 1, origin.y() - HEIGHT / 2 - 1, WIDTH + 2, HEIGHT + 2)) { continue; }
             Area span = footprint.footprint().createTransformedArea(AffineTransform.getTranslateInstance(-origin.x(), -origin.y()));
             span.intersect(area(hex()));
             if (span.isEmpty()) { continue; }
@@ -1027,7 +1480,8 @@ final class BoardMultiHexBuilding {
                 for (int i = polygon.size() - 1; i >= 0 && polygon.size() > 2; i--) {
                     float[] a = polygon.get((i + polygon.size() - 1) % polygon.size()), b = polygon.get(i), c = polygon.get((i + 1) % polygon.size());
                     if (Math.hypot(b[0] - a[0], b[1] - a[1]) < .02
-                          || Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) < .002f) { polygon.remove(i); }
+                          || Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
+                                < Math.max(.002, .005 * Math.hypot(c[0] - a[0], c[1] - a[1]))) { polygon.remove(i); }
                 }
                 if (polygon.size() < 3) { continue; }
                 result.add(polygon);
@@ -1043,36 +1497,13 @@ final class BoardMultiHexBuilding {
         path.closePath(); return new Area(path);
     }
 
-    /** The middle of a dome's ring, where an annex's module ends inside it. */
-    private static float ringMiddle(float radius, float podium) {
-        return (radius + podium * (float) Math.cos(Math.PI / 12)) / 2;
-    }
-
-    /**
-     * A module's outline about the dome's centre at (cx, cy), counter-clockwise from its inner end's right corner: from
-     * {@code from} to {@code to} along (ux, uy), {@code half} either side, its corners cut by {@code chamfer}; its outer
-     * end's corners are the second to fifth points.
-     */
-    private static List<float[]> moduleOutline(float cx, float cy, float ux, float uy, float from, float to, float half,
-          float chamfer) {
-        float px = -uy, py = ux;
-        float[][] points = { { from + chamfer, -half }, { to - chamfer, -half }, { to, chamfer - half },
-              { to, half - chamfer }, { to - chamfer, half }, { from + chamfer, half }, { from, half - chamfer },
-              { from, chamfer - half } };
-        List<float[]> result = new ArrayList<>(points.length);
-        for (float[] point : points) {
-            result.add(new float[] { cx + ux * point[0] + px * point[1], cy + uy * point[0] + py * point[1] });
-        }
-        return result;
-    }
-
     /** A convex, counter-clockwise outline moved in by {@code by} on every edge (out where negative). */
     private static List<float[]> parapets(List<float[]> outline, float by) {
         int count = outline.size();
         List<float[]> result = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             float[] before = outline.get((i + count - 1) % count), at = outline.get(i), after = outline.get((i + 1) % count);
-            result.add(meet(shifted(before, at, by), shifted(at, after, by)));
+            result.add(offsetMeet(shifted(before, at, by), shifted(at, after, by), at));
         }
         return result;
     }
@@ -1107,12 +1538,13 @@ final class BoardMultiHexBuilding {
      * nearest dome.
      */
     private static List<List<Float>> entrances(BoardScene scene, List<Member> group, List<Fit> fits,
-          String asset, Set<Coords> routed) {
+          String asset, Set<Coords> routed, Set<Coords> winged) {
         var kit = equipment();
         List<List<Float>> result = new ArrayList<>();
         fits.forEach(fit -> result.add(new ArrayList<>()));
         if (fits.isEmpty()) { return result; }
         var none = java.util.Collections.nCopies(fits.size(), List.<Float>of());
+        var bare = java.util.Collections.nCopies(fits.size(), List.<Wing>of());
         List<float[]> points = new ArrayList<>();
         for (Member member : group) {
             if (member.ghost()) { continue; }
@@ -1121,18 +1553,24 @@ final class BoardMultiHexBuilding {
             float cx = HexTile.centerX(member.coords(), WIDTH), cy = HexTile.centerY(member.coords(), HEIGHT);
             boolean annex = annex(fits, member.coords());
             var connected = connections(scene, tile, asset, Math.max(1, tile.cover().height()));
-            // Its vehicle gates, in to the podium, or on an annex to its gatehouse (an annex standing as a block keeps
+            // Its vehicle gates, in to the podium, or on an annex to its wing (an annex standing as a block keeps
             // airlocks at its facade, #airlocks).
-            if (!routed.contains(member.coords()) && (!annex || annexModule(scene, tile, fits, asset) != null)) {
+            if (!annex || winged.contains(member.coords())) {
                 for (Gate gate : gates(scene, tile, connected)) {
-                    points.add(new float[] { cx + gate.x(), cy + gate.y(), gate.ux(), gate.uy(), gate.floor() + tile.elevation() * LEVEL, 1,
+                    float x = cx + gate.x(), y = cy + gate.y(), back = GATE_DEPTH - 2;
+                    // Out along its road to where it stands clear of the podium.
+                    for (Fit fit : annex ? List.<Fit>of() : fits) {
+                        while (podium(x - gate.ux() * back - fit.x(), y - gate.uy() * back - fit.y()) < fit.podium()) { x += gate.ux(); y += gate.uy(); }
+                    }
+                    points.add(new float[] { x, y, gate.ux(), gate.uy(), gate.floor() + tile.elevation() * LEVEL, 1,
                           annex ? (float) Math.hypot(gate.x(), gate.y()) : 0 });
                 }
             }
             if (annex) { continue; }
             plinth(connected, PLINTH + shift);
             for (Gear airlock : airlocks(kit, scene, tile, PLINTH + shift, connected,
-                  domes(fits, member.coords(), tile.elevation(), none, none, List.of(), List.of()), false, false)) {
+                  domes(fits, member.coords(), tile.elevation(), none, bare,
+                        pierFeet(fits, tile.elevation(), List.of(), List.of())), false, false)) {
                 // Turned clockwise from +y (#frame).
                 double facing = Math.toRadians(airlock.angle());
                 points.add(new float[] { cx + airlock.x(), cy + airlock.y(), (float) Math.sin(facing),
@@ -1155,7 +1593,6 @@ final class BoardMultiHexBuilding {
     // ---- Support pieces ------------------------------------------------------------------------------------------------
 
     private static final String EQUIPMENT = "buildings/multihex/lunar-equipment.glb";
-    private static final List<String> INTERIOR_GEAR = List.of("plant", "tanks");
     private static volatile BoardKit<Equipment> equipment = new BoardKit<>(BoardMultiHexBuilding::loadEquipment);
 
     /** A reload publishes the kit afresh; in-flight terrain workers keep the copy they hold. */
@@ -1190,36 +1627,452 @@ final class BoardMultiHexBuilding {
         return new Equipment(lods, Map.copyOf(bounds));
     }
 
-    /**
-     * What stands on the share, chosen per hex and stable for it: an airlock at each closed hexside a road or a corridor
-     * (a ground rail) arrives at, at {@code top} (an annex's, {@code blocks}: on its plinth, or in front of the block it
-     * stands as, {@code block}); under a glass dome, at its middle, a piece that clears the glass.
-     * A piece goes only where it fits, turned to a hexside.
-     */
-    private static List<Gear> support(BoardScene scene, BoardScene.Tile tile, Design design, float top, Float[] reach,
-          List<Dome> domes, boolean blocks, boolean block) {
+    /** What stands on a dome's rim and on its floor, about its centre and foot. */
+    private static List<Gear> fittings(Design design, Dome placed) {
         var kit = equipment();
         List<Gear> result = new ArrayList<>();
-        if (kit.lods().isEmpty()) { return List.of(); }
-        var random = new SplittableRandom(tile.coords().getX() * 73_856_093L ^ tile.coords().getY() * 19_349_663L);
-        float[] heights = new float[6];
-        for (int direction = 0; direction < 6; direction++) { heights[direction] = reach[direction]; }
-        List<float[]> base = outline(closed(heights, 0), SETBACK - .01f);
-        result.addAll(airlocks(kit, scene, tile, top, reach, domes, blocks, block));
-        if (!blocks && !domes.isEmpty()) {
-            Dome dome = domes.stream().min(Comparator.comparingDouble(near -> Math.hypot(near.x(), near.y()) - near.podium()))
-                  .orElseThrow();
-            float distance = (float) Math.hypot(dome.x(), dome.y());
-            if (design == Design.DOME && distance < dome.radius()) {
-                // Under the glass, towards the dome's middle where it is highest, within this hex.
-                float toward = Math.min(distance, 18);
-                float x = distance < 1 ? 0 : dome.x() / distance * toward, y = distance < 1 ? 0 : dome.y() / distance * toward;
-                place(result, kit, INTERIOR_GEAR.get(random.nextInt(INTERIOR_GEAR.size())), x, y, top, random.nextInt(6),
-                      base, List.of(dome), true);
+        if (kit.lods().isEmpty()) { return result; }
+        var dome = placed.centred();
+        rimFittings(result, dome);
+        wingFittings(result, kit, dome);
+        for (Plot plot : plots(design, dome)) {
+            plotFittings(result, kit, dome, plot);
+            // Lamps in the street beside it.
+            for (float from = plot.inner() + 7; hub(dome) > 0 && from < plot.outer(); from += 21) {
+                stand(result, "lamp", dome, from, plot.from() + Math.asin((plot.verge() - .7) / from), floor(dome), 1);
             }
         }
-        return List.copyOf(result);
+        float hub = hub(dome);
+        if (hub > 0) { stand(result, "basin", dome, 0, 0, floor(dome), hub / 13); }
+        return result;
     }
+
+    /** What stands on this hex: its shares of the domes' fittings and what its corridors' roofs hold. */
+    private static List<Gear> fittings(Building building, Design design, BoardScene.Tile tile, List<Dome> domes, List<Tunnel> tunnels) {
+        List<Gear> result = new ArrayList<>();
+        for (int dome = 0; dome < domes.size(); dome++) {
+            result.addAll(share(domes.get(dome), building.fittings(design, dome, domes.get(dome)), building.ground(tile)));
+        }
+        result.addAll(roofFittings(tile.coords(), domes, tunnels));
+        return result;
+    }
+
+    /** Whether what stands at a point is this hex's: a point on a hexside is one hex's alone, a hair to its south-west. */
+    private static boolean owns(List<float[]> ground, float x, float y) { return inside(ground, x + .013f, y + .007f); }
+
+    /** Those of a dome's fittings whose middles lie over a hex's ground. */
+    private static List<Gear> share(Dome dome, List<Gear> fittings, List<float[]> ground) {
+        List<Gear> result = new ArrayList<>();
+        for (Gear gear : fittings) {
+            float x = dome.x() + gear.x(), y = dome.y() + gear.y();
+            if (owns(ground, x, y)) { result.add(new Gear(gear.piece(), x, y, dome.foot() + gear.z(), gear.angle(), gear.scale())); }
+        }
+        return result;
+    }
+
+    /** The fittings that leave room for the objects placed by hand on {@code tile}: those stand instead. */
+    private static List<Gear> clearOfObjects(BoardScene.Tile tile, List<Gear> fittings) {
+        return fittings.stream().filter(gear -> tile.features().stream().noneMatch(feature -> feature.decoration() != null
+              && Math.hypot(feature.x() - gear.x(), feature.y() - gear.y()) < 12)).toList();
+    }
+
+    /** Adds {@code piece} at a distance and an angle (radians from +x) from the dome's centre, facing outward. */
+    private static void stand(List<Gear> result, String piece, Dome dome, float from, double angle, float z, float scale) {
+        float x = dome.x() + from * (float) Math.cos(angle), y = dome.y() + from * (float) Math.sin(angle);
+        result.add(new Gear(piece, x, y, z, 90 - (float) Math.toDegrees(angle), scale));
+    }
+
+    /**
+     * The rim's fittings, as on the printed lunar map: a gatehouse over each entrance, a docking clamp on every other
+     * side, on those between three armor blocks or, round a small dome, a cooling unit, and vents, hatches, equipment and service lines along the bays between, clear of the wings and corridors
+     * that join the ring.
+     */
+    private static void rimFittings(List<Gear> result, Dome dome) {
+        var random = new SplittableRandom(dome.seed());
+        float flat = dome.podium() * CORNER, top = dome.ring();
+        // Between the ring beam and the coping.
+        float inner = dome.radius() + 1.7f, outer = flat - RIM - .3f, scale = Math.clamp((outer - inner) / 6.4f, .5f, 1);
+        List<double[]> taken = new ArrayList<>();
+        for (int corner = 0; corner < 12; corner++) {
+            // A corridor's roof reaches the rim here.
+            if (dome.pierFeet().get(corner) > top - 15 * scale) { taken.add(new double[] { BAY * (corner + .5), dome.podium() * .2 }); }
+        }
+        var entrances = dome.entrances();
+        float house = Math.min(1, (flat - dome.radius() - 1.4f) / 13);
+        for (int at = 0; at < entrances.size(); at += 7) {
+            if (entrances.get(at + 6) > 0) { continue; }
+            float back = entrances.get(at + 5) > 0 ? GATE_DEPTH : 0;
+            double angle = Math.atan2(entrances.get(at + 1) - back * entrances.get(at + 3),
+                  entrances.get(at) - back * entrances.get(at + 2));
+            if (!clear(taken, angle, 10 * house, flat) || dome.height() < 20) { continue; }
+            stand(result, "gatehouse", dome, flat, angle, top, house);
+            taken.add(new double[] { angle, 12.5 * house });
+        }
+        float half = flat * (float) Math.tan(BAY / 2) - 5.5f * scale;
+        for (int bay = 0; bay < 12; bay++) {
+            double angle = BAY * bay;
+            float ux = (float) Math.cos(angle), uy = (float) Math.sin(angle), x = ux * (flat + 2), y = uy * (flat + 2);
+            if (dome.height() <= 12 || dome.wings().stream().anyMatch(wing -> area(wing.about(0, 0)).contains(x, y))) { continue; }
+            if (bay % 2 == 0) {
+                if (!clear(taken, angle, 4 * scale, flat)) { continue; }
+                stand(result, "clamp", dome, flat - 1, angle, top, scale);
+                taken.add(new double[] { angle, 5 * scale });
+            } else if (half > 30) {
+                for (int block = -1; block <= 1; block++) {
+                    float along = block * 11.5f;
+                    if (!clear(taken, angle + Math.atan(along / flat), 4.2f, flat)) { continue; }
+                    result.add(new Gear("block", dome.x() + ux * flat - uy * along, dome.y() + uy * flat + ux * along, top,
+                          90 - (float) Math.toDegrees(angle), 1));
+                }
+                taken.add(new double[] { angle, 16 });
+            } else if (clear(taken, angle, 11.5f * scale, flat)) {
+                float middle = (inner + outer) / 2;
+                result.add(new Gear("louvre", dome.x() + ux * middle, dome.y() + uy * middle, top + PLATE_RISE,
+                      -(float) Math.toDegrees(angle), scale));
+                taken.add(new double[] { angle, 11.5 * scale });
+            }
+        }
+        int slots = (int) (2 * half / (15 * scale));
+        for (int bay = 0; bay < 12; bay++) {
+            double middle = BAY * bay;
+            for (int slot = 0; slot < slots; slot++) {
+                float along = (slot + .5f) * 2 * half / slots - half;
+                String piece = RIM_GEAR.get(random.nextInt(RIM_GEAR.size()));
+                boolean edge = piece.equals("pipes");
+                float out = edge ? flat : (inner + outer) / 2;
+                if (piece.isEmpty() || !clear(taken, middle + Math.atan(along / out), 7 * scale, flat)) { continue; }
+                // Square to the bay's straight edge, not to the centre.
+                float ux = (float) Math.cos(middle), uy = (float) Math.sin(middle);
+                float x = dome.x() + ux * out - uy * along, y = dome.y() + uy * out + ux * along;
+                result.add(new Gear(piece, x, y, top + PLATE_RISE, 90 - (float) Math.toDegrees(middle), scale));
+            }
+        }
+    }
+
+    /** The pieces a unit can stand on, as on the painted numbers, a hand high at most. */
+    private static final Set<String> FLUSH = Set.of("louvre", "skylights");
+    /** Where a unit stands on a roof, round its hex's middle. */
+    private static final float STAND = 14;
+
+    /**
+     * What stands on a dome's wings, as on the printed lunar map: on a tower its number between a loading bay and skylights,
+     * or on a broad one a turret away from the run; on a deck, between two rails each, a pair of flush cooling grilles, then
+     * a turret or a machinery well, brackets against the towers and a docking clamp on its outer wall.
+     */
+    private static void wingFittings(List<Gear> result, Equipment kit, Dome dome) {
+        int towers = 0, decks = 0;
+        for (Wing wing : dome.wings()) {
+            var outline = wing.about(0, 0);
+            float z = wing.top() + PLATE_RISE;
+            var roof = offset(wing, outline, (wing.facing() == null ? DECK_ARMOR : TOWER_ARMOR)[TOWER_ARMOR.length - 1][0]);
+            var placed = new ArrayList<Area>();
+            if (wing.facing() != null) {
+                Point at = wing.middles().getFirst(), way = wing.facing();
+                // The side away from the run, where a broad tower's roof has room for a turret.
+                float side = way.x() * at.y() - way.y() * at.x() > 0 ? 1 : -1;
+                if (place(result, kit, dome, wing, roof, placed, "turret", at, way, -1, 24 * side, 0, z)) {
+                    place(result, kit, dome, wing, roof, placed, "hatch", at, way, 2, -19.5f * side, 0, z);
+                    continue;
+                }
+                // Read from the south, whichever way the tower faces.
+                place(result, kit, dome, wing, roof, placed, "mark" + (towers++ % 6 + 1), at, way, 0, 0, way.y() < -.1f ? 180 : 0, z);
+                boolean front = place(result, kit, dome, wing, roof, placed, "bay", at, way, 25.2f, 0, 0, z)
+                      || place(result, kit, dome, wing, roof, placed, "skylights", at, way, 19.3f, 0, 0, z);
+                if (!front || !place(result, kit, dome, wing, roof, placed, "skylights", at, way, -20, 0, 180, z)) {
+                    place(result, kit, dome, wing, roof, placed, "vents", at, way, -18, 0, 0, z);
+                }
+                place(result, kit, dome, wing, roof, placed, "skylights", at, way, -33, 0, 180, z);
+                continue;
+            }
+            float runX = 0, runY = 0;
+            for (Point middle : wing.middles()) { runX += middle.x(); runY += middle.y(); }
+            for (int edge = 0; edge < outline.size(); edge++) {
+                float[] a = outline.get(edge), b = outline.get((edge + 1) % outline.size());
+                float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (b[1] - a[1]) / length, ny = (a[0] - b[0]) / length;
+                if (!wing.wall(edge)) {
+                    float x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+                    if (length < 24 || Math.hypot(x, y) < dome.podium() + 1) { continue; }
+                    place(result, kit, dome, wing, roof, placed, "bracket", new Point(x, y), new Point(-nx, -ny), .3f, 0, 0, z);
+                } else if (length > 60) {
+                    // Towards the end of the outer wall farther along the run.
+                    float from = (a[0] * runX + a[1] * runY) / (float) Math.hypot(a[0], a[1]) < (b[0] * runX + b[1] * runY) / (float) Math.hypot(b[0], b[1])
+                          ? 28 : length - 28;
+                    float x = a[0] - ny * from, y = a[1] + nx * from;
+                    var entrances = dome.entrances();
+                    boolean free = true;
+                    for (int at = 0; at < entrances.size(); at += 7) { free &= Math.hypot(entrances.get(at) - x, entrances.get(at + 1) - y) > 26; }
+                    if (free) { result.add(new Gear("clamp", x - nx * 6, y - ny * 6, wing.top(), 90 - (float) Math.toDegrees(Math.atan2(ny, nx)), 1.2f)); }
+                }
+            }
+            // In the middle between each two rails (#deckRoof) or as near to it as they fit, the grilles beside the inmost tower.
+            var sectors = new ArrayList<float[]>();
+            for (double angle = SECTOR; angle < 2 * Math.PI; angle += 2 * SECTOR) {
+                float ux = (float) Math.cos(angle), uy = (float) Math.sin(angle);
+                var across = crossings(roof, 0, 0, ux, uy);
+                if (across.size() > 1) { sectors.add(new float[] { ux, uy, across.getFirst()[0], across.getLast()[0] }); }
+            }
+            sectors.sort(Comparator.comparingDouble(sector -> -Math.abs(sector[1])));
+            boolean grilles = false;
+            for (float[] sector : sectors) {
+                var way = new Point(sector[0], sector[1]);
+                float middle = (sector[2] + sector[3]) / 2, half = (float) (sector[2] * Math.sin(SECTOR)) - 1;
+                var at = new Point(way.x() * middle, way.y() * middle);
+                if (!grilles) {
+                    for (float across = 5 - half; across + 15.2f <= half && !grilles; across++) {
+                        if (!place(result, kit, dome, wing, roof, placed, "louvre", at, way, 0, across, 0, z)) { continue; }
+                        grilles = place(result, kit, dome, wing, roof, placed, "louvre", at, way, 0, across + 10.2f, 0, z);
+                        if (!grilles) { result.removeLast(); placed.removeLast(); }
+                    }
+                    if (grilles) { continue; }
+                }
+                boolean done = false;
+                for (String piece : decks++ % 2 == 0 ? List.of("turret", "pit", "unit") : List.of("pit", "unit", "hatch")) {
+                    float wide = kit.bounds().get(piece).getWidth() / 2;
+                    for (float off = 0; off + wide <= half && !done; off += 2) {
+                        done = place(result, kit, dome, wing, roof, placed, piece, at, way, -2, off, 0, z)
+                              || place(result, kit, dome, wing, roof, placed, piece, at, way, -2, -off, 0, z);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Adds {@code piece} on a wing's roof where it fits: {@code along} and to the left ({@code across}) of a point facing
+     * {@code way}, turned by {@code turn} degrees; only a {@link #FLUSH} one lies where a unit stands. Whether it did.
+     */
+    private static boolean place(List<Gear> result, Equipment kit, Dome dome, Wing wing, List<float[]> roof, List<Area> placed, String piece,
+          Point at, Point way, float along, float across, float turn, float z) {
+        float x = at.x() + way.x() * along - way.y() * across, y = at.y() + way.y() * along + way.x() * across;
+        var gear = new Gear(piece, x, y, z, 90 - (float) Math.toDegrees(Math.atan2(way.y(), way.x())) + turn);
+        var footprint = footprint(kit, gear);
+        if (footprint.isEmpty()) { return false; }
+        Area ground = area(footprint), out = new Area(ground);
+        out.subtract(area(roof));
+        if (!out.isEmpty() && !piece.equals("bracket")) { return false; }
+        if (!piece.startsWith("mark") && !FLUSH.contains(piece) && wing.middles().stream().anyMatch(middle -> near(footprint, middle))) { return false; }
+        for (Area other : placed) {
+            Area shared = new Area(other); shared.intersect(ground);
+            if (!shared.isEmpty()) { return false; }
+        }
+        placed.add(ground);
+        return result.add(gear);
+    }
+
+    private static boolean near(List<float[]> footprint, Point middle) {
+        for (int edge = 0; edge < 4; edge++) {
+            float[] a = footprint.get(edge), b = footprint.get((edge + 1) % 4);
+            if (Line2D.ptSegDist(a[0], a[1], b[0], b[1], middle.x(), middle.y()) < STAND) { return true; }
+        }
+        return inside(footprint, middle.x(), middle.y());
+    }
+
+    /** What a rim's bays hold, by chance; an empty name leaves the armor bare. */
+    private static final List<String> RIM_GEAR = List.of("vents", "vents", "vents", "hatch", "hatch", "unit", "pipes", "", "");
+    /** What an annex's roof holds, by chance. */
+    private static final List<String> ROOF_GEAR = List.of("vents", "vents", "hatch", "unit", "plant", "hatch", "", "");
+
+    private static boolean clear(List<double[]> taken, double angle, float half, float radius) {
+        return taken.stream().allMatch(other -> Math.abs(Math.IEEEremainder(angle - other[0], 2 * Math.PI)) * radius >= half + other[1]);
+    }
+
+    /** Fittings on the corridors' roofs, in the middle of the roof panels they fit, clear of where a unit stands. */
+    private static List<Gear> roofFittings(Coords at, List<Dome> domes, List<Tunnel> tunnels) {
+        var kit = equipment();
+        List<Gear> result = new ArrayList<>();
+        if (kit.lods().isEmpty()) { return result; }
+        for (Tunnel tunnel : tunnels) {
+            var outline = tunnel.outline().stream().map(point -> new float[] { point.x(), point.y() }).toList();
+            Area roof = area(outline);
+            for (Chamfer chamfer : tunnel.chamfers()) { roof.subtract(chamfer.removed()); }
+            var axis = tunnel.roofAxis();
+            for (int[] cell : cells(outline, tunnel.origin(), axis, PANEL)) {
+                var random = cellRandom(cell);
+                String piece = ROOF_GEAR.get(random.nextInt(ROOF_GEAR.size()));
+                float along = (cell[0] + .5f) * PANEL, across = (cell[1] + .5f) * PANEL;
+                float x = along * axis.x() + across * axis.y() - tunnel.origin().x();
+                float y = along * axis.y() - across * axis.x() - tunnel.origin().y();
+                if (piece.isEmpty() || !owns(hex(), x, y) || Math.hypot(x, y) < 14) { continue; }
+                var gear = new Gear(piece, x, y, tunnel.top() + PLATE_RISE,
+                      90 - (float) Math.toDegrees(Math.atan2(axis.y(), axis.x())) + 90 * random.nextInt(4));
+                boolean fits = footprint(kit, gear).stream().allMatch(corner -> roof.contains(corner[0], corner[1])
+                      && clearOfWalls(tunnel, corner)
+                      && domes.stream().allMatch(dome -> Math.hypot(corner[0] - dome.x(), corner[1] - dome.y()) > dome.podium() + 3));
+                if (fits) { result.add(gear); }
+            }
+        }
+        return result;
+    }
+
+    /** Whether a point on a corridor's roof keeps off its coping, which an edge open to a neighbour's roof has none of. */
+    private static boolean clearOfWalls(Tunnel tunnel, float[] point) {
+        for (int edge = 0; edge < tunnel.outline().size(); edge++) {
+            Point a = tunnel.outline().get(edge), b = tunnel.outline().get((edge + 1) % tunnel.outline().size());
+            if (tunnel.openings().get(edge) < tunnel.top() - EPSILON
+                  && Line2D.ptSegDist(a.x(), a.y(), b.x(), b.y(), point[0], point[1]) < BEVEL + .5f) { return false; }
+        }
+        return tunnel.chamfers().stream().allMatch(cut -> Line2D.ptSegDist(cut.a().x(), cut.a().y(), cut.b().x(), cut.b().y(),
+              point[0], point[1]) >= BEVEL + .5f);
+    }
+
+    /** Square cells of side {@code size} on the board, along {@code axis}, that touch {@code outline}'s bounds. */
+    private static List<int[]> cells(List<float[]> outline, Point origin, Point axis, float size) {
+        float[] low = { Float.MAX_VALUE, Float.MAX_VALUE }, high = { -Float.MAX_VALUE, -Float.MAX_VALUE };
+        for (float[] point : outline) {
+            float x = point[0] + origin.x(), y = point[1] + origin.y();
+            float[] at = { x * axis.x() + y * axis.y(), x * axis.y() - y * axis.x() };
+            for (int k = 0; k < 2; k++) { low[k] = Math.min(low[k], at[k]); high[k] = Math.max(high[k], at[k]); }
+        }
+        List<int[]> result = new ArrayList<>();
+        for (int i = (int) Math.floor(low[0] / size); i * size < high[0]; i++) {
+            for (int j = (int) Math.floor(low[1] / size); j * size < high[1]; j++) { result.add(new int[] { i, j }); }
+        }
+        return result;
+    }
+
+    private static SplittableRandom cellRandom(int[] cell) {
+        return new SplittableRandom(cell[0] * 73_856_093L ^ cell[1] * 19_349_663L);
+    }
+
+    // ---- Under the glass -----------------------------------------------------------------------------------------------
+
+    /** What a plot of a dome's floor holds. */
+    private enum Use { LAWN, WATER, FARM, HOMES, WORKS }
+
+    /**
+     * A plot of a dome's floor: its distances from the centre and the angles of the streets' middles either side of it
+     * (radians), half a street ({@code verge}) from each.
+     */
+    private record Plot(Use use, float inner, float outer, double from, double to, float verge, long seed) {
+        /** Whether a point, relative to the dome's centre, lies on it, {@code margin} in from its edges. */
+        boolean holds(float x, float y, float margin) {
+            double distance = Math.hypot(x, y), angle = Math.atan2(y, x) - from;
+            angle -= Math.floor(angle / (2 * Math.PI)) * 2 * Math.PI;
+            return distance >= inner + margin && distance <= outer - margin && angle < to - from
+                  && distance * Math.sin(Math.min(angle, Math.PI / 2)) >= verge + margin
+                  && distance * Math.sin(Math.min(to - from - angle, Math.PI / 2)) >= verge + margin;
+        }
+
+        /** Its pond's middle, and its shore's distance from there at each angle: an uneven round. */
+        float pondX() { return (inner + outer) / 2 * (float) Math.cos((from + to) / 2); }
+
+        float pondY() { return (inner + outer) / 2 * (float) Math.sin((from + to) / 2); }
+
+        float pond(double turn) {
+            double room = Math.min(Math.min((outer - inner) / 2, 26), (inner + outer) / 2 * Math.sin(Math.min(Math.PI, to - from) / 2) - verge);
+            double phase = (seed & 1023) * Math.PI / 512;
+            return (float) (room * (.68 + .12 * Math.sin(2 * turn + phase) + .06 * Math.sin(3 * turn - 2 * phase)));
+        }
+
+        /** Whether a tree may root here: on a lawn, off its pond's shore. */
+        boolean plants(float x, float y) {
+            if (use != Use.LAWN && use != Use.WATER || !holds(x, y, 6)) { return false; }
+            float dx = x - pondX(), dy = y - pondY();
+            return use == Use.LAWN || Math.hypot(dx, dy) > 1.2f * pond(Math.atan2(dy, dx)) + 2;
+        }
+    }
+
+    /** A colony's plots in their usual shares. */
+    private static final List<Use> PLOTS = List.of(Use.HOMES, Use.HOMES, Use.HOMES, Use.FARM, Use.LAWN, Use.WORKS);
+
+    /** The plaza in the middle of a dome's floor; a small dome has none. */
+    private static float hub(Dome dome) { return dome.radius() < 40 ? 0 : 13; }
+
+    /**
+     * The plots of a dome's floor round its plaza, streets between them: one straight through from north to south, as
+     * on the printed lunar map. A biodome is a park whose one other path forks off to a side, a field in the fork; a
+     * glass dome houses a colony on rings of smaller plots.
+     */
+    private static List<Plot> plots(Design design, Dome dome) {
+        List<Plot> result = new ArrayList<>();
+        var random = new SplittableRandom(dome.seed() + 1);
+        float hub = hub(dome), reach = dome.radius() - 1.4f, verge = hub > 0 ? 2.8f : 1.2f;
+        if (design == Design.BIODOME) {
+            verge = Math.clamp(dome.radius() * .045f, 1.2f, 5);
+            double fork = Math.toRadians(42 + random.nextInt(12)), north = Math.PI / 2, south = -north;
+            boolean east = random.nextInt(2) == 0;
+            float inner = hub > 0 ? hub + verge : 0, outer = reach - 1;
+            result.add(new Plot(Use.WATER, inner, outer, east ? north : south, east ? 3 * north : north, verge, random.nextLong()));
+            result.add(new Plot(Use.FARM, inner, outer, east ? south : -north - fork, east ? south + fork : south, verge, random.nextLong()));
+            result.add(new Plot(Use.LAWN, inner, outer, east ? south + fork : north, east ? north : 3 * north - fork, verge, random.nextLong()));
+            return result;
+        }
+        int rings = Math.max(1, Math.round((reach - hub) / 48));
+        for (int ring = 0; ring < rings; ring++) {
+            float depth = (reach - hub) / rings, inner = hub + ring * depth, outer = inner + depth;
+            int sectors = hub > 0 ? 6 * (ring + 1) : 3;
+            List<Use> uses = new ArrayList<>();
+            for (int sector = 0; sector < sectors; sector++) {
+                if (uses.isEmpty()) { uses.addAll(PLOTS); }
+                Use use = uses.remove(random.nextInt(uses.size()));
+                double turn = 2 * Math.PI / sectors, from = Math.PI / 2 + sector * turn;
+                result.add(new Plot(use, inner + (hub > 0 || ring > 0 ? verge : 0), outer - (ring < rings - 1 ? verge : 1), from,
+                      from + turn, verge, random.nextLong()));
+            }
+        }
+        return result;
+    }
+
+    /** What a plot holds, the larger pieces first: each is set as often as its count, where it still fits. */
+    private static final Map<Use, List<Map.Entry<String, Integer>>> FURNITURE = Map.of(
+          Use.HOMES, List.of(Map.entry("tower", 1), Map.entry("pod", 4), Map.entry("array", 1), Map.entry("unit", 3), Map.entry("hatch", 2)),
+          Use.FARM, List.of(Map.entry("array", 1), Map.entry("planter", 24), Map.entry("unit", 2)),
+          Use.WORKS, List.of(Map.entry("tanks", 1), Map.entry("plant", 4), Map.entry("vents", 2), Map.entry("unit", 3)),
+          Use.LAWN, List.of(), Use.WATER, List.of());
+
+    /**
+     * Furnishes a plot in tidy rows square to its middle line: each piece at the first spot, from the plaza out, that
+     * keeps clear of the plot's edges, the pieces before it and the glass over it.
+     */
+    private static void plotFittings(List<Gear> result, Equipment kit, Dome dome, Plot plot) {
+        var random = new SplittableRandom(plot.seed());
+        double middle = (plot.from() + plot.to()) / 2, half = Math.min(1.2, (plot.to() - plot.from()) / 2);
+        float ux = (float) Math.cos(middle), uy = (float) Math.sin(middle), floor = floor(dome);
+        List<float[]> taken = new ArrayList<>();
+        for (var entry : FURNITURE.get(plot.use())) {
+            var box = kit.bounds().get(entry.getKey());
+            for (int copy = 0; copy < entry.getValue(); copy++) {
+                boolean turned = random.nextInt(3) == 0, upstairs = random.nextBoolean();
+                // Half the room it takes along the rows and out from the plaza, with a lane round it.
+                float wide = box.getWidth() / 2 + 1.4f, tall = box.getHeight() / 2 + 1.4f, top = floor + box.max.z + 1.5f;
+                float[] spot = turned ? spot(dome, plot, half, tall, wide, top, taken) : spot(dome, plot, half, wide, tall, top, taken);
+                if (spot == null) {
+                    turned = !turned;
+                    spot = turned ? spot(dome, plot, half, tall, wide, top, taken) : spot(dome, plot, half, wide, tall, top, taken);
+                }
+                if (spot == null) { break; }
+                float along = spot[2], deep = spot[3];
+                taken.add(spot);
+                float x = dome.x() + ux * spot[1] - uy * spot[0], y = dome.y() + uy * spot[1] + ux * spot[0];
+                float angle = 90 - (float) Math.toDegrees(middle) + (turned ? 90 : 0);
+                result.add(new Gear(entry.getKey(), x, y, floor, angle));
+                if (entry.getKey().equals("pod") && upstairs
+                      && dome.glass((float) Math.hypot(Math.abs(spot[0]) + along, spot[1] + deep)) > floor + POD + box.max.z + 1.5f) {
+                    result.add(new Gear("pod", x, y, floor + POD, angle));
+                }
+            }
+        }
+    }
+
+    /** The first free spot on a plot for a piece of these half sizes and this top: across, out, and the half sizes; or null. */
+    private static float[] spot(Dome dome, Plot plot, double half, float along, float deep, float top, List<float[]> taken) {
+        for (float out = plot.inner() + deep; out <= plot.outer() - deep; out += 3) {
+            float room = (float) ((out - deep) * Math.tan(half) - plot.verge() / Math.cos(half)) - along;
+            for (int step = 0; step * 3 <= room; step++) {
+                for (int side = -1; side <= 1; side += 2) {
+                    float[] at = { step * 3 * side, out, along, deep };
+                    float corner = (float) Math.hypot(Math.abs(at[0]) + along, out + deep);
+                    if (corner < plot.outer() && dome.glass(corner) > top
+                          && taken.stream().noneMatch(other -> Math.abs(other[0] - at[0]) < other[2] + at[2]
+                                && Math.abs(other[1] - at[1]) < other[3] + at[3])) { return at; }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** A pod's height to the roof another stands on. */
+    private static final float POD = 8.75f;
 
     /**
      * An airlock at each closed hexside a road or a corridor (a ground rail) arrives at, facing it on its axis (a road
@@ -1231,7 +2084,7 @@ final class BoardMultiHexBuilding {
     private static List<Gear> airlocks(Equipment kit, BoardScene scene, BoardScene.Tile tile, float top, Float[] reach,
           List<Dome> domes, boolean blocks, boolean block) {
         var bounds = kit.bounds().get("airlock");
-        if (bounds == null) { return List.of(); }
+        if (bounds == null) { return new ArrayList<>(); }
         float[] heights = new float[6];
         for (int direction = 0; direction < 6; direction++) { heights[direction] = reach[direction]; }
         List<float[]> base = outline(closed(heights, 0), SETBACK - .01f);
@@ -1250,7 +2103,7 @@ final class BoardMultiHexBuilding {
             float along = side[2] - SETBACK - (block ? 0 : bounds.max.y);
             float z = (neighbor.roadExits() & back) != 0 ? road(tile, neighbor) : top;
             var airlock = new Gear("airlock", side[0] * along, side[1] * along, z, 60 * direction);
-            if (blocks || fits(kit, airlock, base, domes, false)) { result.add(airlock); }
+            if (blocks || fits(kit, airlock, base, domes)) { result.add(airlock); }
         }
         return result;
     }
@@ -1292,60 +2145,51 @@ final class BoardMultiHexBuilding {
     /** The plants of a biodome's garden: grown trees, as woods have them, in turn by spot. */
     private static final List<String> GARDEN_TREES = List.of("vegetation/palm", "vegetation/tree-broad",
           "vegetation/orchard-round", "vegetation/palm-bent", "vegetation/willow-broad", "vegetation/orchard-spreading");
-    /** A garden tree's height in levels from the garden's floor, and the room it keeps from the glass above it. */
-    private static final float TREE_HEIGHT = 1.7f, TREE_CLEARANCE = 6;
+    /** A garden tree's tallest height in levels, the least worth growing, and the room it keeps from the glass above it. */
+    private static final float TREE_HEIGHT = 1.5f, TREE_LEAST = .5f, TREE_CLEARANCE = 3, CROWN = .75f;
 
     /** A tree rooted on the garden deck, in the same local model coordinates as the glass. */
-    record GardenTree(String species, float x, float y, float z, float rotation, float scale, float height) { }
+    record GardenTree(String species, float x, float y, float z, float rotation, float height) { }
 
-    /** A ring of trees and one at the centre. Only grow where their crowns fit beneath the glass. */
+    /** Loose groves on the lawns, each tree as tall as the glass over it leaves room for. */
     static List<GardenTree> gardenTrees(Coords at, Layout layout) {
-        if (layout.design() != Design.BIODOME || layout.annex() || layout.domes().isEmpty()) { return List.of(); }
-        List<GardenTree> result = new ArrayList<>(7);
+        if (layout.annex()) { return List.of(); }
+        List<GardenTree> result = new ArrayList<>();
         var random = new SplittableRandom(at.getX() * 19_349_663L ^ at.getY() * 83_492_791L);
-        for (int spot = 0; spot < 7; spot++) {
-            double angle = Math.PI / 3 * spot + random.nextDouble() * .6;
-            float reach = spot == 6 ? 0 : 19 + random.nextFloat() * 6;
-            float x = reach * (float) Math.cos(angle), y = reach * (float) Math.sin(angle);
-            float scale = .85f + random.nextFloat() * .3f;
-            String species = GARDEN_TREES.get(random.nextInt(GARDEN_TREES.size()));
-            float height = TREE_HEIGHT * scale * LEVEL;
-            for (var dome : layout.domes()) {
-                float from = (float) Math.hypot(x - dome.x(), y - dome.y());
-                if (from <= dome.radius() - 8 && dome.glass(from) >= floor(dome) + height + TREE_CLEARANCE) {
-                    result.add(new GardenTree(species, x, y, floor(dome), random.nextFloat() * 360, scale, height));
-                    break;
+        var hex = hex();
+        for (Dome dome : layout.domes()) {
+            var plots = plots(layout.design(), dome);
+            for (float gridX = -WIDTH / 2; gridX < WIDTH / 2; gridX += 13) {
+                for (float gridY = -HEIGHT / 2; gridY < HEIGHT / 2; gridY += 13) {
+                    float x = gridX + random.nextFloat() * 11, y = gridY + random.nextFloat() * 11;
+                    float share = .7f + random.nextFloat() * .3f, turn = random.nextFloat() * 360;
+                    String species = GARDEN_TREES.get(random.nextInt(GARDEN_TREES.size()));
+                    // Loose groves with open turf between.
+                    float px = x - dome.x(), py = y - dome.y();
+                    double grove = Math.sin(px * .11 + dome.seed() % 7) + Math.sin(py * .13 + px * .05) + random.nextFloat() - .5;
+                    if (grove < .4 || !owns(hex, x, y) || plots.stream().noneMatch(plot -> plot.plants(px, py))) { continue; }
+                    float from = (float) Math.hypot(px, py), room = dome.glass(from) - floor(dome) - TREE_CLEARANCE;
+                    float height = Math.min(TREE_HEIGHT * LEVEL * share, room);
+                    // Its crown, as wide as the kinds here grow, stays under the glass too.
+                    while (height >= TREE_LEAST * LEVEL && (from + CROWN * height > dome.radius() - 1
+                          || dome.glass(from + CROWN * height) - floor(dome) < CROWN * height + TREE_CLEARANCE)) { height -= 1; }
+                    if (height >= TREE_LEAST * LEVEL) { result.add(new GardenTree(species, x, y, floor(dome), turn, height)); }
                 }
             }
         }
         return result;
     }
 
-    /** Places {@code piece} at (x, y), trying each turn from {@code first}, where it fits ({@link #fits}). */
-    private static void place(List<Gear> result, Equipment kit, String piece, float x, float y, float z, int first,
-          List<float[]> area, List<Dome> domes, boolean inside) {
-        for (int turn = first; turn < first + 6; turn++) {
-            var gear = new Gear(piece, x, y, z, 60 * (turn % 6));
-            if (fits(kit, gear, area, domes, inside)) {
-                result.add(gear);
-                return;
-            }
-        }
-    }
-
     /**
      * Whether the piece's footprint lies within {@code area} (convex, counter-clockwise) and outside every dome's
-     * podium, against it at most, or ({@code inside}) wholly under the one dome's glass with room to spare.
+     * podium, against it at most.
      */
-    private static boolean fits(Equipment kit, Gear gear, List<float[]> area, List<Dome> domes, boolean inside) {
-        BoundingBox box = kit.bounds().get(gear.piece());
-        if (box == null || area.isEmpty()) { return false; }
+    private static boolean fits(Equipment kit, Gear gear, List<float[]> area, List<Dome> domes) {
+        if (!kit.bounds().containsKey(gear.piece()) || area.isEmpty()) { return false; }
         for (float[] corner : footprint(kit, gear)) {
             if (!inside(area, corner[0], corner[1])) { return false; }
             for (Dome dome : domes) {
-                float from = (float) Math.hypot(corner[0] - dome.x(), corner[1] - dome.y());
-                if (!inside && from < dome.podium() * (float) Math.cos(Math.PI / 12) - 2) { return false; }
-                if (inside && (from > dome.radius() - 3 || dome.glass(from) < gear.z() + box.max.z + 4)) { return false; }
+                if (Math.hypot(corner[0] - dome.x(), corner[1] - dome.y()) < dome.podium() * CORNER - 2) { return false; }
             }
         }
         return true;
@@ -1366,7 +2210,7 @@ final class BoardMultiHexBuilding {
     }
 
     /** The piece's placement: turned to its hexside, at its origin. */
-    private static Matrix4 frame(Gear gear) {
+    static Matrix4 frame(Gear gear) {
         // Clockwise about the up axis, as ConnectedKit#placement turns sixths.
         double turn = Math.toRadians(-gear.angle());
         Matrix4 frame = new Matrix4();
@@ -1389,7 +2233,7 @@ final class BoardMultiHexBuilding {
         Map<Coords, Member> members = new LinkedHashMap<>();
         var open = new ArrayDeque<BoardScene.Tile>();
         open.add(tile);
-        members.put(tile.coords(), member(tile, false));
+        members.put(tile.coords(), member(scene, tile, false));
         while (!open.isEmpty()) {
             var at = open.poll();
             for (int direction = 0; direction < 6; direction++) {
@@ -1397,10 +2241,10 @@ final class BoardMultiHexBuilding {
                 var next = scene.neighbor(at, direction);
                 if (next == null || members.containsKey(next.coords())) { continue; }
                 if (next.cover().structure() == 0) {
-                    members.put(next.coords(), member(next, true));
+                    members.put(next.coords(), member(scene, next, true));
                 } else if (ConnectedKit.back(scene, at, direction)
                       && next.features().stream().anyMatch(feature -> feature.asset().equals(asset))) {
-                    members.put(next.coords(), member(next, false));
+                    members.put(next.coords(), member(scene, next, false));
                     open.add(next);
                 }
             }
@@ -1418,9 +2262,164 @@ final class BoardMultiHexBuilding {
         return List.of();
     }
 
-    private static Member member(BoardScene.Tile tile, boolean ghost) {
+    private static Member member(BoardScene scene, BoardScene.Tile tile, boolean ghost) {
+        int open = 0, roads = 0;
+        for (int direction = 0; direction < 6; direction++) {
+            var next = scene.neighbor(tile, direction);
+            if (next == null) { continue; }
+            if (next.elevation() == tile.elevation() && next.cover().structure() == 0 && !next.liquid().present()) { open |= 1 << direction; }
+            if (((next.roadExits() | next.railBed()) & 1 << (direction + 3) % 6) != 0) { roads |= 1 << direction; }
+        }
         return new Member(tile.coords(), tile.elevation(), tile.elevation() + Math.max(1, tile.cover().height()), ghost,
-              ghost ? 63 : tile.cover().exits());
+              ghost ? 63 : tile.cover().exits(), open, roads);
+    }
+
+    /**
+     * What every hex of one building shares: its domes, corridors and roofs, each derived once. A building can hold a
+     * thousand hexes, and a hex's layout reads its neighbours' corridors and the whole roof above them.
+     */
+    private static final class Building {
+        /** A captured board's buildings by hex, dropped with its tiles. */
+        private record Snapshot(WeakReference<List<BoardScene.Tile>> tiles, Map<Coords, Building> buildings) { }
+
+        /** The boards kept: the shown one and, while an edit or a collapse is prepared, the one before and its ground. */
+        private static final int SNAPSHOTS = 4;
+        private static final Deque<Snapshot> RECENT = new ArrayDeque<>();
+
+        final String asset;
+        /** Its standing hexes. */
+        final Set<Coords> members;
+        final List<Fit> fits;
+        final Set<Coords> routed;
+        /** The hexes its domes' wings stand on, by dome. */
+        final Map<Coords, Integer> winged;
+        final List<Bulk> bulks;
+        /** Its whole outline on the ground, corridors and podiums together. */
+        final List<List<float[]>> outside;
+        private final List<Member> group;
+        private final List<Span> spans;
+        private final List<List<Float>> entrances;
+        private final List<List<Wing>> wings;
+        private final Map<Coords, List<Corridor>> corridors = new ConcurrentHashMap<>();
+        private final Map<Coords, List<Share>> shares = new ConcurrentHashMap<>();
+        private final Map<Coords, List<Facade>> facades = new ConcurrentHashMap<>();
+        private final Map<Coords, List<Tunnel>> tunnels = new ConcurrentHashMap<>();
+        private final Map<Coords, List<float[]>> grounds = new ConcurrentHashMap<>();
+        private final Map<Float, RoofTier> roofs = new ConcurrentHashMap<>();
+        private final Map<Integer, List<List<Float>>> pierFeet = new ConcurrentHashMap<>();
+        private final Map<Integer, List<Gear>> fittings = new ConcurrentHashMap<>();
+
+        private Building(BoardScene scene, BoardScene.Tile tile, String asset) {
+            this.asset = asset;
+            // In board order, so that the result does not depend on the hex that asked first.
+            group = group(scene, tile, asset).stream().sorted(Comparator.comparingInt((Member member) -> member.coords().getX())
+                  .thenComparingInt(member -> member.coords().getY())).toList();
+            members = group.stream().filter(member -> !member.ghost()).map(Member::coords)
+                  .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+            fits = fits(group);
+            winged = winged(group, fits);
+            wings = BoardMultiHexBuilding.wings(group, fits, winged);
+            bulks = new ArrayList<>();
+            for (int at = 0; at < fits.size(); at++) {
+                Fit fit = fits.get(at);
+                bulks.add(new Bulk(podiumOutline(fit), fit.base() * LEVEL + fit.ring()));
+                for (Wing wing : wings.get(at)) { bulks.add(new Bulk(wing.about(fit.x(), fit.y()), fit.base() * LEVEL + PLINTH + wing.top())); }
+            }
+            routed = routed(scene, group, fits, winged.keySet(), asset);
+            spans = spans(links(scene, group, fits, winged, routed, asset), group, bulks, routed);
+            entrances = BoardMultiHexBuilding.entrances(scene, group, fits, asset, routed, winged.keySet());
+            List<Area> footprint = new ArrayList<>();
+            for (Span span : spans) { footprint.add(span.footprint()); }
+            for (Bulk bulk : bulks) { footprint.add(area(bulk.outline())); }
+            outside = boundaries(union(footprint));
+        }
+
+        static Building of(BoardScene scene, BoardScene.Tile tile, String asset) {
+            Map<Coords, Building> buildings = buildings(scene.tiles());
+            synchronized (buildings) {
+                Building found = buildings.get(tile.coords());
+                if (found == null || !found.asset.equals(asset)) {
+                    found = new Building(scene, tile, asset);
+                    for (Coords member : found.members) { buildings.put(member, found); }
+                }
+                return found;
+            }
+        }
+
+        private static Map<Coords, Building> buildings(List<BoardScene.Tile> tiles) {
+            synchronized (RECENT) {
+                RECENT.removeIf(kept -> kept.tiles().get() == null);
+                for (Snapshot kept : RECENT) { if (kept.tiles().get() == tiles) { return kept.buildings(); } }
+                if (RECENT.size() == SNAPSHOTS) { RECENT.removeFirst(); }
+                RECENT.add(new Snapshot(new WeakReference<>(tiles), new HashMap<>()));
+                return RECENT.getLast().buildings();
+            }
+        }
+
+        List<Corridor> corridors(BoardScene.Tile tile) {
+            return corridors.computeIfAbsent(tile.coords(), at ->
+                  BoardMultiHexBuilding.corridors(tile, spans, !annex(fits, at) || winged.containsKey(at)));
+        }
+
+        List<Share> shares(BoardScene scene, BoardScene.Tile tile) {
+            return shares.computeIfAbsent(tile.coords(), at -> {
+                var reach = connections(scene, tile, asset, Math.max(1, tile.cover().height()), members);
+                return corridors(tile).stream().map(corridor -> {
+                    var openings = openings(scene, tile, corridor, this, reach);
+                    return new Share(corridor, openings, facadeArea(corridor, openings, corridor.top(), centre(at)));
+                }).toList();
+            });
+        }
+
+        /** How far down {@code tile}'s corridors reach. */
+        float foot(BoardScene.Tile tile) {
+            return Math.min(BoardMultiHexBuilding.plinth(fits, routed, tile), Math.max(1, tile.cover().height()) * LEVEL - 3);
+        }
+
+        /** The corners of {@code tile}'s shares, in their order. Its neighbours read them too. */
+        List<Facade> facades(BoardScene scene, BoardScene.Tile tile) {
+            return facades.computeIfAbsent(tile.coords(), at -> shares(scene, tile).stream().map(own ->
+                  corridorCorners(scene, tile, own, this, foot(tile), roof(scene, tile, own.corridor().top()))).toList());
+        }
+
+        /** {@code tile}'s corridors as drawn. Its machines, ground cover and picks each ask for them. */
+        List<Tunnel> tunnels(BoardScene scene, BoardScene.Tile tile) {
+            return tunnels.computeIfAbsent(tile.coords(), at -> BoardMultiHexBuilding.tunnels(scene, tile, this));
+        }
+
+        /** The roof {@code top} above {@code tile}'s ground. */
+        RoofTier roof(BoardScene scene, BoardScene.Tile tile, float top) {
+            return roofs.computeIfAbsent(top + tile.elevation() * LEVEL, level -> roofTier(scene, this, level));
+        }
+
+        /** What {@code tile} draws of the domes and wings ({@link Layout#ground}). */
+        List<float[]> ground(BoardScene.Tile tile) {
+            return grounds.computeIfAbsent(tile.coords(), at -> {
+                Map<Coords, Member> all = new HashMap<>();
+                for (Member member : group) { if (member.coords().distance(at) <= 2) { all.put(member.coords(), member); } }
+                return BoardMultiHexBuilding.ground(all.get(at), all);
+            });
+        }
+
+        List<Gear> fittings(Design design, int index, Dome dome) {
+            return fittings.computeIfAbsent(index, missing -> BoardMultiHexBuilding.fittings(design, dome));
+        }
+
+        /** The roofs a pier can stand on: corridors and wings. */
+        private List<Span> roofs() {
+            List<Span> roofs = new ArrayList<>(spans);
+            for (int at = 0; at < fits.size(); at++) {
+                for (Wing wing : wings.get(at)) {
+                    roofs.add(new Span(area(wing.about(fits.get(at).x(), fits.get(at).y())), fits.get(at).base() * LEVEL + PLINTH + wing.top()));
+                }
+            }
+            return roofs;
+        }
+
+        List<Dome> domes(BoardScene.Tile tile) {
+            return BoardMultiHexBuilding.domes(fits, tile.coords(), tile.elevation(), entrances, wings,
+                  pierFeet.computeIfAbsent(tile.elevation(), ground -> BoardMultiHexBuilding.pierFeet(fits, ground, roofs(), group)));
+        }
     }
 
     /**
@@ -1432,7 +2431,7 @@ final class BoardMultiHexBuilding {
         Map<Coords, Member> members = new LinkedHashMap<>();
         group.stream().sorted(Comparator.comparingInt((Member member) -> member.coords().getX())
               .thenComparingInt(member -> member.coords().getY())).forEach(member -> members.put(member.coords(), member));
-        if (members.size() <= 1) { return fitRegion(members.values()); }
+        if (members.size() <= 1) { return fitRegion(members.values(), members); }
         Map<Coords, Set<Coords>> wide = new HashMap<>();
         for (Member member : members.values()) {
             for (int direction = 0; direction < 6; direction++) {
@@ -1457,7 +2456,7 @@ final class BoardMultiHexBuilding {
                 Coords at = open.remove(); cluster.add(members.get(at));
                 for (Coords next : wide.get(at)) { if (seen.add(next)) { open.add(next); } }
             }
-            if (cluster.stream().anyMatch(member -> !member.ghost())) { result.addAll(fitRegion(cluster)); }
+            if (cluster.stream().anyMatch(member -> !member.ghost())) { result.addAll(fitRegion(cluster, members)); }
         }
         // Heights can still make a tower in an otherwise narrow corridor; a level run never creates repeated domes.
         for (Member start : members.values()) {
@@ -1475,7 +2474,7 @@ final class BoardMultiHexBuilding {
                     if (next.top() == at.top() && !wide.containsKey(next.coords()) && seen.add(next.coords())) { open.add(next); }
                 }
             }
-            if (!higher && lower) { result.addAll(fitRegion(peak)); }
+            if (!higher && lower) { result.addAll(fitRegion(peak, members)); }
         }
         result.sort(Comparator.comparingDouble(Fit::x).thenComparingDouble(Fit::y));
         return List.copyOf(result);
@@ -1490,27 +2489,29 @@ final class BoardMultiHexBuilding {
     /**
      * The domes a cluster's heights shape: one over each peak, standing hexes of one top that no standing neighbour
      * rises above. Each centres on the peak's hex centre or corner farthest from the footprint's outline (ties to the
-     * one nearest the peak's middle; a collapsed hex still counts in the outline); its podium's corners lie that far in
-     * less {@link #DOME_MARGIN}, shrunk in proportion where two domes' podiums would meet; its apex is the peak's top.
+     * one nearest the peak's middle; a collapsed hex still counts in the outline); its podium reaches as far as that
+     * outline allows ({@link #limit}), shrunk in proportion where two domes' podiums would meet; its apex is the peak's top.
      * Where the glass meets the podium's roof follows the heights of the hexes it covers: the cap that best passes
-     * through their tops, the podium no lower than {@link #RING_LOW} and the glass at least a fifth of its radius high.
-     * The order of {@code group} does not matter, so every hex of a building fits the same domes. Heights are model
-     * units over the highest ground under the building.
+     * through their tops, the podium no lower than {@link #RING_LOW} nor than the lower roofs beside it and the glass at
+     * least {@link #LEAST_RISE} of its radius high.
+     * The order of {@code group}, a part of the {@code building}, does not matter, so every hex of a building fits the
+     * same domes. Heights are model units over the highest ground under the group.
      */
-    private static List<Fit> fitRegion(Collection<Member> group) {
+    private static List<Fit> fitRegion(Collection<Member> group, Map<Coords, Member> building) {
         List<Member> members = group.stream().sorted(Comparator.comparingInt((Member member) -> member.coords().getX())
               .thenComparingInt(member -> member.coords().getY())).toList();
         Map<Coords, Member> byCoords = new HashMap<>();
         members.forEach(member -> byCoords.put(member.coords(), member));
-        List<float[]> outline = new ArrayList<>();
+        List<Edge> outline = new ArrayList<>();
         int base = Integer.MIN_VALUE;
         for (Member member : members) {
             for (int direction = 0; direction < 6; direction++) {
                 if (joined(member, byCoords.get(member.coords().translated(direction)))) { continue; }
                 int edge = Math.floorMod(1 - direction, 6);
                 Coords coords = member.coords();
-                outline.add(new float[] { HexTile.cornerX(coords, edge, WIDTH), HexTile.cornerY(coords, edge, HEIGHT),
-                      HexTile.cornerX(coords, (edge + 1) % 6, WIDTH), HexTile.cornerY(coords, (edge + 1) % 6, HEIGHT) });
+                outline.add(new Edge(new float[] { HexTile.cornerX(coords, edge, WIDTH), HexTile.cornerY(coords, edge, HEIGHT),
+                      HexTile.cornerX(coords, (edge + 1) % 6, WIDTH), HexTile.cornerY(coords, (edge + 1) % 6, HEIGHT) },
+                      member.open(direction) ? centre(coords.translated(direction)) : null, (member.roads() & 1 << direction) != 0));
             }
             base = Math.max(base, member.elevation());
         }
@@ -1553,19 +2554,41 @@ final class BoardMultiHexBuilding {
         List<Fit> result = new ArrayList<>();
         for (float[] centre : centres) {
             float podium = centre[2];
-            float radius = podium * (float) Math.cos(Math.PI / 12) - Math.clamp(podium * PODIUM_WIDTH, 9, 30);
+            float radius = podium * CORNER - Math.clamp(podium * PODIUM_WIDTH, PODIUM_LEAST, PODIUM_MOST);
             if (radius < MIN_DOME) { continue; }
             float apex = (centre[3] - base) * LEVEL;
-            // The tops of the standing hexes this dome is nearest, within its podium.
+            // The standing hexes this dome is nearest, within its podium: each one's top, and how far from the dome's
+            // centre its own centre and its corners' middles lie.
             List<float[]> samples = new ArrayList<>();
+            Set<Coords> covered = new java.util.HashSet<>();
+            int lowest = Integer.MAX_VALUE;
             for (Member member : standing) {
                 float x = HexTile.centerX(member.coords(), WIDTH), y = HexTile.centerY(member.coords(), HEIGHT);
                 float from = (float) Math.hypot(x - centre[0], y - centre[1]);
                 boolean nearest = centres.stream().noneMatch(other -> other != centre
                       && Math.hypot(x - other[0], y - other[1]) < from);
-                if (nearest && from <= podium) { samples.add(new float[] { from, (member.top() - base) * LEVEL }); }
+                if (!nearest || from > podium) { continue; }
+                float[] sample = new float[8];
+                sample[0] = (member.top() - base) * LEVEL;
+                sample[1] = from;
+                for (int corner = 0; corner < 6; corner++) {
+                    sample[2 + corner] = (float) Math.hypot(x + HexTile.cornerOffsetX(corner, WIDTH) * .6f - centre[0],
+                          y + HexTile.cornerOffsetY(corner, HEIGHT) * .6f - centre[1]);
+                }
+                samples.add(sample);
+                covered.add(member.coords());
+                lowest = Math.min(lowest, member.top());
             }
-            float ring = ring(radius, apex, samples);
+            float least = RING_LOW;
+            for (Member member : building.values()) {
+                if (member.ghost() || member.top() >= lowest || !beside(centre[0], centre[1], podium, centre(member.coords()))) { continue; }
+                // Of the hexes outside the group those joined to nothing else: a corridor leads away.
+                var linked = linked(member, building).stream().map(next -> covered.contains(next.coords())).toList();
+                if (linked.contains(true) && (byCoords.containsKey(member.coords()) || !linked.contains(false))) {
+                    least = Math.max(least, (member.top() - base) * LEVEL);
+                }
+            }
+            float ring = ring(radius, apex, least, samples);
             result.add(new Fit(centre[0], centre[1], radius, base, ring, apex, frequency(radius, apex - ring), podium));
         }
         return List.copyOf(result);
@@ -1575,25 +2598,33 @@ final class BoardMultiHexBuilding {
     static final float RING_LOW = PLINTH + 7;
 
     /**
-     * Where the glass of a dome with this foot radius and apex meets its podium's roof: the cap whose heights best
-     * match the samples' (distance from the centre, top) by least squares, a sample beyond the foot taking the podium's
-     * roof; a dome over its peak alone rises {@link #DOME_RISE} of its radius.
+     * A dome's glass, half an ellipsoid: upright at its foot on the podium's roof and level at its apex, so its height
+     * falls off towards the rim as the board's levels do.
      */
-    private static float ring(float radius, float apex, List<float[]> samples) {
-        // Keep the cap no taller than a hemisphere: any extra height belongs to its supporting tower.
-        float low = Math.max(RING_LOW, apex - radius), high = apex - radius * .2f;
+    private static float glass(float radius, float ring, float apex, float from) {
+        return ring + (apex - ring) * (float) Math.sqrt(Math.max(0, 1 - from * from / (radius * radius)));
+    }
+
+    /**
+     * Where the glass of a dome with this foot radius and apex meets its podium's roof: the height at which the hexes'
+     * mean surfaces best match their tops by least squares, a point beyond the foot taking the podium's roof; a dome
+     * over its peak alone rises {@link #DOME_RISE} of its radius. {@code least}: the lowest it may lie, {@code samples}:
+     * each hex's top, then its points' distances from the centre.
+     */
+    private static float ring(float radius, float apex, float least, List<float[]> samples) {
+        // Keep the glass no taller than a hemisphere: any extra height belongs to its supporting tower.
+        float low = Math.max(least, apex - radius), high = apex - radius * LEAST_RISE;
         if (high <= low) { return Math.max(RING_LOW, Math.min(apex - 1, low)); }
-        if (samples.stream().allMatch(sample -> sample[1] >= apex)) {
+        if (samples.stream().allMatch(sample -> sample[0] >= apex)) {
             return Math.clamp(apex - radius * DOME_RISE, low, high);
         }
         float best = low, error = Float.POSITIVE_INFINITY;
         for (int step = 0; step <= 48; step++) {
-            float ring = low + (high - low) * step / 48, rise = apex - ring;
-            float sphere = (radius * radius + rise * rise) / (2 * rise), sum = 0;
+            float ring = low + (high - low) * step / 48, sum = 0;
             for (float[] sample : samples) {
-                float z = sample[0] >= radius ? ring
-                      : apex - sphere + (float) Math.sqrt(Math.max(0, sphere * sphere - sample[0] * sample[0]));
-                sum += (z - sample[1]) * (z - sample[1]);
+                float mean = 0;
+                for (int at = 1; at < sample.length; at++) { mean += glass(radius, ring, apex, sample[at]) / (sample.length - 1); }
+                sum += (mean - sample[0]) * (mean - sample[0]);
             }
             if (sum < error - EPSILON) {
                 error = sum;
@@ -1603,11 +2634,30 @@ final class BoardMultiHexBuilding {
         return best;
     }
 
+    /** A building's outer hexside, the middle of the open hex beyond it, else null, and whether a road arrives over it. */
+    private record Edge(float[] line, Point beyond, boolean road) { }
+
     /**
-     * A peak's dome centre: its hex centre or corner farthest from the footprint's outline, ties to the one nearest its
-     * middle; with that clearance less {@link #DOME_MARGIN} and the peak's top.
+     * The corners' radius of the largest podium round (x, y) an outer hexside allows: {@link #DOME_MARGIN} inside it or,
+     * towards an open hex, over it as far as leaves a unit there its room, and the gate before the wall of a road's
+     * ({@link #gate}); but inside a side that faces (x, y) by a gate's depth, unless the building is but a hex wide.
      */
-    private static float[] centre(List<Member> plateau, List<float[]> outline) {
+    private static float limit(float x, float y, Edge edge) {
+        float[] line = edge.line();
+        float within = clearance(x, y, line) - DOME_MARGIN;
+        if (edge.beyond() == null) { return within; }
+        float mx = (line[0] + line[2]) / 2, my = (line[1] + line[3]) / 2, apart = HEIGHT / 2;
+        float nx = (edge.beyond().x() - mx) / apart, ny = (edge.beyond().y() - my) / apart;
+        float over = podium(edge.beyond().x() - x, edge.beyond().y() - y) - (UNIT_ROOM + (edge.road() ? GATE_ROOM : 0)) / CORNER;
+        if (Math.abs((mx - x) * ny - (my - y) * nx) > GATE_HALF) { return Math.max(within, over); }
+        return Math.max(Math.min(over, podium(mx - nx * GATE_ROOM - x, my - ny * GATE_ROOM - y)), Math.min(within, HEIGHT / 2));
+    }
+
+    /**
+     * A peak's dome centre: its hex centre or corner the footprint's outline leaves the most room ({@link #limit}), ties
+     * to the one nearest its middle; with that room and the peak's top.
+     */
+    private static float[] centre(List<Member> plateau, List<Edge> outline) {
         Set<List<Float>> candidates = new TreeSet<>(Comparator.<List<Float>, Float>comparing(point -> point.get(0))
               .thenComparing(point -> point.get(1)));
         float middleX = 0, middleY = 0;
@@ -1624,7 +2674,9 @@ final class BoardMultiHexBuilding {
         for (var candidate : candidates) {
             float x = candidate.get(0), y = candidate.get(1);
             float clearance = Float.POSITIVE_INFINITY;
-            for (float[] edge : outline) { clearance = Math.min(clearance, distance(x, y, edge)); }
+            for (Edge edge : outline) {
+                if (distance(x, y, edge.line()) - DOME_MARGIN < clearance) { clearance = Math.min(clearance, limit(x, y, edge)); }
+            }
             float middle = (x - middleX) * (x - middleX) + (y - middleY) * (y - middleY);
             if (clearance > best + EPSILON || clearance > best - EPSILON && middle < bestMiddle - EPSILON) {
                 best = clearance;
@@ -1633,7 +2685,7 @@ final class BoardMultiHexBuilding {
                 bestY = y;
             }
         }
-        return new float[] { bestX, bestY, best - DOME_MARGIN, plateau.getFirst().top() };
+        return new float[] { bestX, bestY, best, plateau.getFirst().top() };
     }
 
     private static float distance(float x, float y, float[] edge) {
@@ -1642,45 +2694,121 @@ final class BoardMultiHexBuilding {
         return (float) Math.hypot(x - edge[0] - t * dx, y - edge[1] - t * dy);
     }
 
-    /** An even frequency whose struts are about {@link #STRUT_LENGTH} long on this cap. */
+    /** The corners' radius of the podium round (x, y) that just touches an edge: its flat sides give it room its corners lack. */
+    private static float clearance(float x, float y, float[] edge) {
+        float ax = edge[0] - x, ay = edge[1] - y, bx = edge[2] - x, by = edge[3] - y;
+        float result = Math.min(podium(ax, ay), podium(bx, by));
+        // Between them it is least where the edge crosses the line to a corner.
+        for (int corner = 0; corner < 6; corner++) {
+            float ux = (float) Math.cos(BAY * (corner + .5)), uy = (float) Math.sin(BAY * (corner + .5));
+            float before = ax * uy - ay * ux, after = bx * uy - by * ux;
+            if (before > 0 == after > 0) { continue; }
+            float share = before / (before - after);
+            result = Math.min(result, (float) Math.hypot(ax + (bx - ax) * share, ay + (by - ay) * share));
+        }
+        return result;
+    }
+
+    /** The corners' radius of the podium whose wall passes through (x, y) from its centre. */
+    private static float podium(float x, float y) {
+        return (float) (Math.hypot(x, y) * Math.cos(Math.IEEEremainder(Math.atan2(y, x), BAY))) / CORNER;
+    }
+
+    /** An even frequency whose struts are about {@link #STRUT_LENGTH} long on this glass. */
     private static int frequency(float radius, float rise) {
-        if (radius <= 0) { return 4; }
-        float sphere = (radius * radius + rise * rise) / (2 * rise);
-        float cap = (float) Math.asin(Math.min(1, radius / sphere));
-        // An icosahedron's edge spans 1.107 radians; the cap squeezes a hemisphere's polar angle into its own.
-        int frequency = Math.round(1.1071f * sphere * cap / ((float) Math.PI / 2) / STRUT_LENGTH / 2) * 2;
-        return Math.clamp(frequency, 4, 16);
+        if (radius <= 0) { return 2; }
+        // An icosahedron's edge spans 1.107 radians, here of the ellipse from the foot to the apex.
+        float mean = (float) Math.sqrt((radius * radius + rise * rise) / 2);
+        int frequency = Math.round(1.1071f * mean / STRUT_LENGTH / 2) * 2;
+        return Math.clamp(frequency, 2, 16);
     }
 
-    record Near(RigidGlb.Data opaque, RigidGlb.Data glass) { }
+    /** A share's own meshes at a level, with the placements of the models it has in common with others. */
+    record Shell(RigidGlb.Data opaque, RigidGlb.Data glass, List<GeneratedMesh.Bolt> bolts, List<GeneratedMesh.Panel> panels) { }
 
-    /** Clip the detailed shell once when both passes are needed. */
-    static Near near(Layout layout) {
-        var mesh = mesh(layout, 0);
-        return new Near(model(layout, 0, mesh), panes(layout, mesh));
+    /** Clip a level's shell once for all that is drawn of it. Only the near one has glass. */
+    static Shell shell(Layout layout, int lod) {
+        var mesh = mesh(layout, lod);
+        return new Shell(model(layout, lod, mesh), lod == 0 ? panes(layout, mesh) : null, mesh.bolts, mesh.panels);
     }
 
-    /** The hex's share at a level of detail, without its transparent materials ({@link #glass}), with its gear. */
+    /** The model the bolts with one head share, on the origin and facing up or along +x. */
+    static RigidGlb.Data bolt(GeneratedMesh.Head head) {
+        var mesh = new GeneratedMesh();
+        bolt(mesh, new Vector3(), head.up() ? Vector3.Z : Vector3.X, head.radius());
+        return painted(mesh, "bolt");
+    }
+
+    /** The model the panels of one form share at a level, the middle of its foot on the origin and facing along +x. */
+    static RigidGlb.Data panel(GeneratedMesh.Form form, int lod) {
+        var mesh = new GeneratedMesh(lod);
+        float half = form.width() / 2;
+        panel(mesh, new GeneratedMesh.Panel(new Vector3(), 0, 1, form), true);
+        for (var bolt : mesh.bolts) { bolt(mesh, bolt.at(), Vector3.X, bolt.head().radius()); }
+        // A wall's strips run on into the next bay's.
+        for (var part : form.post() ? List.<FloatArray>of() : mesh.parts.values()) {
+            int kept = 0, triangle = 3 * RigidGlb.STRIDE;
+            for (int at = 0; at < part.size; at += triangle) {
+                if (Math.abs(part.items[at + 4]) > .99f && Math.abs(part.items[at + 1]) > half - EPSILON) { continue; }
+                System.arraycopy(part.items, at, part.items, kept, triangle);
+                kept += triangle;
+            }
+            part.size = kept;
+        }
+        return painted(mesh, "panel");
+    }
+
+    /** Lay a shared panel's own triangles. {@code framed}: with the frame under a bay's window. */
+    static void panel(GeneratedMesh mesh, GeneratedMesh.Panel panel, boolean framed) {
+        float nx = (float) Math.cos(panel.angle()), ny = (float) Math.sin(panel.angle());
+        float half = panel.form().width() * panel.stretch() / 2, low = panel.at().z, high = low + panel.form().height();
+        float[] at = { panel.at().x, panel.at().y };
+        if (panel.form().post()) { inset(mesh, null, at, -ny, nx, 0, low, high, 0, half); }
+        else { storey(mesh, null, at, -ny, nx, -half, half, 1, low, high, framed); }
+    }
+
+    /**
+     * Place a storey of a wall's bay or a post's panel, whole in the hex its middle lies in. Heights that differ by
+     * rounding alone share a model, and so do widths within a twentieth, stretched to fit.
+     */
+    private static void panel(GeneratedMesh mesh, List<float[]> hex, boolean post, float x, float y, float tx, float ty,
+          float width, float low, float high) {
+        if (hex != null && !GeneratedMesh.inside(hex, x, y)) { return; }
+        float shared = (float) Math.pow(1.1, Math.round(Math.log(width) / Math.log(1.1)));
+        mesh.panels.add(new GeneratedMesh.Panel(new Vector3(x, y, low), (float) Math.atan2(-tx, ty), width / shared,
+              new GeneratedMesh.Form(post, shared, Math.round((high - low) * 100) / 100f)));
+    }
+
+    /** The model a piece's every place shares ({@link #frame}) at a level of detail. */
+    static RigidGlb.Data piece(String piece, int lod) {
+        var data = new RigidGlb.Data();
+        var source = equipment().lods().get(Math.min(lod, equipment().lods().size() - 1));
+        ConnectedKit.materials(data, source);
+        ConnectedKit.append(data, source, ConnectedKit.node(source, GeneratedKit.pieceId(source, piece)), new Matrix4(), "");
+        return data;
+    }
+
+    /**
+     * The hex's whole share at a level of detail as one mesh, its shared panels laid in, without its transparent
+     * materials ({@link #glass}) and its gear ({@link #piece}).
+     */
     static RigidGlb.Data model(Layout layout, int lod) {
         if (lod < 0 || lod >= RigidGlb.LEVELS) { throw new IllegalArgumentException("Invalid multi-hex building LOD: " + lod); }
-        return model(layout, lod, mesh(layout, Math.min(lod, LODS - 1)));
+        var mesh = mesh(layout, Math.min(lod, LODS - 1));
+        for (var panel : mesh.panels) { panel(mesh, panel, true); }
+        return model(layout, lod, mesh);
     }
 
     private static RigidGlb.Data model(Layout layout, int lod, GeneratedMesh mesh) {
-        var data = mesh.data(layout + "-lod" + lod, false);
-        // Painted envelope and frame only: glazing, roof/decks, lights and bare equipment retain their finish.
-        data.buildingPaint.addAll(Set.of(WALL, FRAME));
-        var kit = equipment();
-        if (!layout.gear().isEmpty() && !kit.lods().isEmpty()) {
-            int level = Math.min(lod, kit.lods().size() - 1);
-            var source = kit.lods().get(level);
-            ConnectedKit.materials(data, source);
-            for (int index = 0; index < layout.gear().size(); index++) {
-                var gear = layout.gear().get(index);
-                ConnectedKit.append(data, source, ConnectedKit.node(source, gear.piece() + "-lod" + level), frame(gear),
-                      gear.piece() + "@" + index + "/");
-            }
-        }
+        paint(mesh, ROOF, lod < LODS - 1 ? ROOF_JOINT : ROOF_FAR);
+        return painted(mesh, layout + "-lod" + lod);
+    }
+
+    /** The mesh in its paint, which the building's own colour tints; glazing, lights, frames and piers keep their finish. */
+    private static RigidGlb.Data painted(GeneratedMesh mesh, String name) {
+        PAINT.forEach((material, shade) -> paint(mesh, material, shade));
+        var data = mesh.data(name, false);
+        data.buildingPaint.addAll(Set.of(PLATE, WALL, HARDWARE, ROOF));
         return data;
     }
 
@@ -1700,13 +2828,12 @@ final class BoardMultiHexBuilding {
             // A footprint too narrow for any dome, or an annex without a module of its own, stands at its own height.
             shell(mesh, layout.top(), layout.blockReach());
         }
+        List<float[]> ground = coordinates(layout.ground());
         for (Dome dome : layout.domes()) {
-            if (layout.annex()) {
-                for (int at = 0; at < dome.modules().size(); at += 4) { module(mesh, hex(), dome, at); }
-                continue;
-            }
-            dome(mesh, dome, lod);
-            if (layout.design() == Design.BIODOME) { garden(mesh, dome); }
+            for (Wing wing : dome.wings()) { wing(mesh, ground, dome, wing); }
+            if (!reaches(dome, ground)) { continue; }
+            dome(mesh, ground, layout.design(), dome, lod);
+            floor(mesh, ground, layout.design(), dome);
         }
         for (Tunnel tunnel : layout.tunnels()) {
             corridorBlock(mesh, tunnel);
@@ -1726,14 +2853,15 @@ final class BoardMultiHexBuilding {
         }
         // Entrances cut their own opening in the finished facade before adding their passage and fitted flanges.
         if (!layout.domes().isEmpty() || layout.annex()) { skirt(mesh, layout, lod); }
-        // The shared palette metal takes the architecture's charcoal paint from vertex colour, as the wall kits do.
-        FloatArray steel = mesh.parts.get(PIER);
-        if (steel != null) {
-            for (int at = 0; at < steel.size; at += RigidGlb.STRIDE) {
-                for (int channel = 6; channel < 9; channel++) { steel.items[at + channel] *= .34f; }
-            }
-        }
         return mesh;
+    }
+
+    private static void paint(GeneratedMesh mesh, String material, float shade) {
+        FloatArray part = mesh.parts.get(material);
+        if (part == null) { return; }
+        for (int at = 0; at < part.size; at += RigidGlb.STRIDE) {
+            for (int channel = 0; channel < 3; channel++) { part.items[at + 6 + channel] *= shade; }
+        }
     }
 
     /** Cut the actual shell at each exposed tier; keep the lower connected floor beneath an upper corner cut. */
@@ -1745,7 +2873,7 @@ final class BoardMultiHexBuilding {
             var walls = corridorOutline(loop, tunnel);
             var openings = corridorOpenings(walls, tunnel);
             corridorFoundation(mesh, walls, openings, tunnel.foot(), tunnel.origin());
-            moduleBlock(mesh, hex(), walls, tunnel.foot(), tunnel.top(), openings, tunnel.origin(), tunnel.roofAxis(), true, tunnel.caps());
+            block(mesh, hex(), walls, openings, tunnel);
         }
         for (Chamfer chamfer : tunnel.chamfers()) {
             if (chamfer.bottom() <= EPSILON) { continue; }
@@ -1763,13 +2891,15 @@ final class BoardMultiHexBuilding {
                     float phase = (a[0] + tunnel.origin().x()) * tx + (a[1] + tunnel.origin().y()) * ty;
                     face(mesh, hex(), WALL, a, b, ty, -tx, bottom, chamfer.bottom(),
                           phase / WALL_REPEAT, (phase + length) / WALL_REPEAT);
-                    facadeDetails(mesh, hex(), a, b, bottom, chamfer.bottom(), phase, false, false, false);
+                    facadeDetails(mesh, hex(), a, b, bottom, chamfer.bottom(), false, false);
                 }
                 var roof = walls.stream().map(p -> {
                     float[] v = deck(p[0], p[1], chamfer.bottom(), 1);
                     roofUV(v, tunnel.origin(), tunnel.lowerRoofAxes().getOrDefault(chamfer, tunnel.roofAxis())); return v;
                 }).toList();
                 clippedPolygon(mesh, hex(), ROOF, roof);
+                roofPlates(mesh, hex(), walls, tunnel.origin(),
+                      tunnel.lowerRoofAxes().getOrDefault(chamfer, tunnel.roofAxis()), chamfer.bottom());
             }
         }
     }
@@ -1851,10 +2981,10 @@ final class BoardMultiHexBuilding {
         return List.copyOf(result);
     }
 
-    /** Exact near-level triangles: picking and clearance. */
+    /** Its near walls, posts, roofs and gear, for clearance: without the shallow panels on them. */
     static List<Vector3> triangles(Layout layout) {
         List<Vector3> result = new ArrayList<>();
-        for (var mesh : model(layout, 0).meshes) {
+        for (var mesh : model(layout, 0, mesh(layout, 0)).meshes) {
             for (var part : mesh.parts) {
                 for (short index : part.indices) {
                     int offset = Short.toUnsignedInt(index) * RigidGlb.STRIDE;
@@ -1862,19 +2992,34 @@ final class BoardMultiHexBuilding {
                 }
             }
         }
+        var kit = equipment();
+        for (Gear gear : layout.gear()) {
+            var near = kit.lods().getFirst();
+            result.addAll(ConnectedKit.triangles(near, ConnectedKit.node(near, GeneratedKit.pieceId(near, gear.piece())), frame(gear)));
+        }
         return result;
+    }
+
+    /** Whether a dome's podium on its plinth stands on a hex's {@code ground}. */
+    private static boolean reaches(Dome dome, List<float[]> ground) {
+        if (inside(ground, dome.x(), dome.y())) { return true; }
+        for (int side = 0; side < ground.size(); side++) {
+            float[] a = ground.get(side), b = ground.get((side + 1) % ground.size());
+            if (Line2D.ptSegDist(a[0], a[1], b[0], b[1], dome.x(), dome.y()) < dome.podium() + SKIRT / CORNER) { return true; }
+        }
+        return false;
     }
 
     // ---- The plinth ----------------------------------------------------------------------------------------------------
 
     /** Keep the foundation inside the fitted clearance, with a hair of room at tangent hex cuts. */
-    private static final float SKIRT = (DOME_MARGIN - .1f) * (float) Math.cos(Math.PI / 12);
+    private static final float SKIRT = (DOME_MARGIN - .1f) * CORNER;
 
     /** The points resting on this hex's soil. A dome crosses hexes, but each plinth starts at its own ground level. */
     static List<float[]> foundation(Layout layout) {
         List<float[]> points = new ArrayList<>();
         if (layout.block()) { points.addAll(outline(closed(layout.blockReach(), 0), SETBACK)); }
-        var hex = hex();
+        var hex = coordinates(layout.ground());
         for (Dome dome : layout.domes()) {
             for (var pad : pads(dome)) { points.addAll(GeneratedMesh.clipToHex(pad, hex)); }
         }
@@ -1889,20 +3034,12 @@ final class BoardMultiHexBuilding {
         return points;
     }
 
-    /** The podium, annex wings and wider roots before cutting them to each hex. */
+    /** The podium's and the wings' plinths before cutting them to each hex. */
     private static List<List<float[]>> pads(Dome dome) {
-        float flat = dome.podium() * (float) Math.cos(Math.PI / 12);
-        float corner = (flat + SKIRT) / (float) Math.cos(Math.PI / 12);
+        float corner = dome.podium() + SKIRT / CORNER;
         var pads = new ArrayList<List<float[]>>();
         pads.add(podiumOutline(dome.x(), dome.y(), corner));
-        var modules = dome.modules();
-        for (int at = 0; at < modules.size(); at += 4) {
-            float ux = modules.get(at), uy = modules.get(at + 1), outer = modules.get(at + 2);
-            float inner = ringMiddle(dome.radius(), dome.podium());
-            pads.add(moduleOutline(dome.x(), dome.y(), ux, uy, inner, outer + 2, MODULE_HALF + HEAD + 2, MODULE_CHAMFER));
-            pads.add(moduleOutline(dome.x(), dome.y(), ux, uy, inner,
-                  Math.min(outer, flat + ROOT_REACH) + 2, MODULE_HALF + ROOT + 2, MODULE_CHAMFER));
-        }
+        for (Wing wing : dome.wings()) { pads.add(offset(wing, wing.about(dome.x(), dome.y()), -APRON)); }
         return pads;
     }
 
@@ -1910,14 +3047,15 @@ final class BoardMultiHexBuilding {
 
     /**
      * The domes' plinth under what stands on it alone, cut to the hex, so the regolith shows between, as round a real
-     * colony's buildings: a foundation round each podium, pads under its annexes' modules and under each airlock; and
+     * colony's buildings: a foundation round each podium (a wing brings its own) and pads under each airlock; and
      * the flexible tubes joining the airlocks to the podium or to their annex's gatehouse.
      */
     private static void skirt(GeneratedMesh mesh, Layout layout, int lod) {
-        List<float[]> hex = hex();
+        List<float[]> hex = coordinates(layout.ground());
         for (Dome dome : layout.domes()) {
-            float top = dome.foot(), flat = dome.podium() * (float) Math.cos(Math.PI / 12);
-            for (var pad : pads(dome)) {
+            float top = dome.foot(), flat = dome.podium() * CORNER;
+            if (reaches(dome, hex)) {
+                var pad = pads(dome).getFirst();
                 prism(mesh, hex, PLINTH_MATERIAL, pad, 0, top, pad.size());
             }
             // Each vehicle gate, in from the road's end; each airlock's tube, out of the podium square to it and bending
@@ -1929,10 +3067,10 @@ final class BoardMultiHexBuilding {
                     float ux = entrances.get(at + 2), uy = entrances.get(at + 3), floor = top + entrances.get(at + 4);
                     float bx = x - ux * GATE_DEPTH, by = y - uy * GATE_DEPTH, centre = entrances.get(at + 6);
                     gate(mesh, hex, dome.x() + x, dome.y() + y, ux, uy, floor);
-                    // Joined to its annex's gatehouse door, else to the podium square to it.
+                    // Joined to its wing's wall, unless it stands in it, else to the podium square to it.
                     float[] building = centre > 0
                           ? door(layout, dome.x() + x - ux * centre, dome.y() + y - uy * centre, ux, uy, GATE_HALF) : ring(dome, bx, by, top);
-                    if (building != null) {
+                    if (building != null && (bx + dome.x() - building[0]) * ux + (by + dome.y() - building[1]) * uy > 0) {
                         passage(mesh, hex, building,
                               new float[] { dome.x() + bx, dome.y() + by, ux, uy, floor, floor + GATE_HEIGHT }, lod);
                     }
@@ -2126,35 +3264,27 @@ final class BoardMultiHexBuilding {
         }
     }
 
-    /** A gatehouse door, or the corridor wall reached from the annex's centre towards its entrance. */
+    /** The wall of a wing or a corridor reached from (x, y), its hex's centre, on the way to an entrance. */
     private static float[] door(Layout layout, float x, float y, float ux, float uy, float half) {
-        for (Dome dome : layout.domes()) {
-            float[] door = door(dome, x - dome.x(), y - dome.y());
-            if (door != null) { return door; }
-        }
         if (!inside(hex(), x, y)) { return null; }
-        float[] result = null;
-        Tunnel owner = null;
-        float nearest = Float.POSITIVE_INFINITY;
+        List<float[]> owner = null;
+        float foot = 0, top = 0, nearest = Float.POSITIVE_INFINITY;
         for (Tunnel tunnel : layout.tunnels()) {
-            for (int edge = 0; edge < tunnel.outline().size(); edge++) {
-                Point a = tunnel.outline().get(edge), b = tunnel.outline().get((edge + 1) % tunnel.outline().size());
-                float dx = b.x() - a.x(), dy = b.y() - a.y(), cross = ux * dy - uy * dx;
-                if (Math.abs(cross) < EPSILON || tunnel.openings().get(edge) >= tunnel.top() - EPSILON) { continue; }
-                float distance = ((a.x() - x) * dy - (a.y() - y) * dx) / cross;
-                float along = ((a.x() - x) * uy - (a.y() - y) * ux) / cross;
-                if (distance < 0 || distance >= nearest || along < 0 || along > 1) { continue; }
-                nearest = distance;
-                owner = tunnel;
-                float length = (float) Math.hypot(dx, dy);
-                result = new float[] { x + ux * distance, y + uy * distance, dy / length, -dx / length,
-                      tunnel.foot(), Math.min(tunnel.top() - BEVEL_RISE, tunnel.foot() + GATE_DOOR_HEIGHT) };
+            var outline = coordinates(tunnel.outline());
+            float distance = wall(outline, edge -> tunnel.openings().get(edge) < tunnel.top() - EPSILON, x, y, ux, uy);
+            if (distance < nearest) { nearest = distance; owner = outline; foot = tunnel.foot(); top = tunnel.top() - BEVEL_RISE; }
+        }
+        for (Dome dome : layout.domes()) {
+            for (Wing wing : dome.wings()) {
+                var outline = wing.about(dome.x(), dome.y());
+                float distance = wall(outline, wing::wall, x, y, ux, uy);
+                if (distance < nearest) { nearest = distance; owner = outline; foot = dome.foot(); top = dome.foot() + wing.top() - BEVEL_RISE; }
             }
         }
         if (owner == null) { return null; }
         // Stay on the gate's centreline, including a corner entry. Recess the whole mouth into the footprint;
         // the passage cuts both intersected walls to its own profile instead of bending towards one of them.
-        Area footprint = area(owner.outline().stream().map(p -> new float[] { p.x(), p.y() }).toList());
+        Area footprint = area(owner);
         for (int step = 0; step <= Math.ceil(nearest); step++) {
             float distance = Math.max(0, nearest - step), px = x + ux * distance, py = y + uy * distance;
             float ax = px - uy * half, ay = py + ux * half, bx = px + uy * half, by = py - ux * half;
@@ -2162,43 +3292,23 @@ final class BoardMultiHexBuilding {
                   new float[] { bx - ux, by - uy }, new float[] { ax - ux, ay - uy }));
             collar.subtract(footprint);
             if (collar.isEmpty()) {
-                return new float[] { px, py, ux, uy, owner.foot(), result[5] };
+                return new float[] { px, py, ux, uy, foot, Math.min(top, foot + GATE_DOOR_HEIGHT) };
             }
         }
         return null;
     }
 
-    /**
-     * The blast door of the gatehouse over the annex whose centre lies at (cx, cy) about the dome's centre, as
-     * {@link #bellows} takes a tube's start, and the height a passage reaches there to cover it; null without one.
-     */
-    private static float[] door(Dome dome, float cx, float cy) {
-        var modules = dome.modules();
-        for (int at = 0; at < modules.size(); at += 4) {
-            float ux = modules.get(at), uy = modules.get(at + 1), outer = modules.get(at + 2) + 1;
-            // Its own: the module's line runs through the annex's centre, its gatehouse over it.
-            float apart = cx * ux + cy * uy;
-            if (Math.abs(cx * uy - cy * ux) < 1 && apart > 0 && outer - apart <= GATEHOUSE / 2 + 2) {
-                // Over the lintel, but under the gatehouse's cap (#moduleBlock) however low it is.
-                float rise = modules.get(at + 3), lintel = dome.foot() + Math.min(15, rise - 3) + 1.3f;
-                float reach = Math.min(lintel + 2, dome.foot() + rise - BEVEL_RISE);
-                return new float[] { dome.x() + ux * outer, dome.y() + uy * outer, ux, uy, dome.foot(), reach };
-            }
+    /** How far from (x, y) along (ux, uy) the nearest wall of an outline lies. */
+    private static float wall(List<float[]> outline, IntPredicate wall, float x, float y, float ux, float uy) {
+        float nearest = Float.POSITIVE_INFINITY;
+        for (int edge = 0; edge < outline.size(); edge++) {
+            float[] a = outline.get(edge), b = outline.get((edge + 1) % outline.size());
+            float dx = b[0] - a[0], dy = b[1] - a[1], cross = ux * dy - uy * dx;
+            if (Math.abs(cross) < EPSILON || !wall.test(edge)) { continue; }
+            float distance = ((a[0] - x) * dy - (a[1] - y) * dx) / cross, along = ((a[0] - x) * uy - (a[1] - y) * ux) / cross;
+            if (distance >= 0 && along >= 0 && along <= 1) { nearest = Math.min(nearest, distance); }
         }
-        return null;
-    }
-
-    /** Whether a gate of an annex on the module's line from the dome's centre along (ux, uy) docks its passage there. */
-    private static boolean docked(Dome dome, float ux, float uy) {
-        var entrances = dome.entrances();
-        for (int at = 0; at < entrances.size(); at += 7) {
-            float centre = entrances.get(at + 6);
-            if (entrances.get(at + 5) <= 0 || centre <= 0) { continue; }
-            // The annex's centre, about the dome's.
-            float cx = entrances.get(at) - entrances.get(at + 2) * centre, cy = entrances.get(at + 1) - entrances.get(at + 3) * centre;
-            if (Math.abs(cx * uy - cy * ux) < 1 && cx * ux + cy * uy > 0) { return true; }
-        }
-        return false;
+        return nearest;
     }
 
     /**
@@ -2206,7 +3316,7 @@ final class BoardMultiHexBuilding {
      * at the gate's height.
      */
     private static float[] ring(Dome dome, float bx, float by, float floor) {
-        float from = (float) Math.hypot(bx, by), start = dome.podium() * (float) Math.cos(Math.PI / 12) - 1;
+        float from = (float) Math.hypot(bx, by), start = dome.podium() * CORNER - 1;
         if (from <= start + 1) { return null; }
         float ux = bx / from, uy = by / from;
         return new float[] { dome.x() + ux * start, dome.y() + uy * start, ux, uy, floor, floor + GATE_DOOR_HEIGHT };
@@ -2330,6 +3440,19 @@ final class BoardMultiHexBuilding {
             n.set(c).sub(b).crs(new Vector3(d).sub(b)).nor();
             planes.add(new float[] { n.x, n.y, n.z, n.dot(b) });
         }
+        // A panel it meets is cut as part of this wall, without the frame under its window: that stands whole or not at all.
+        mesh.panels.removeIf(panel -> {
+            float nx = (float) Math.cos(panel.angle()), ny = (float) Math.sin(panel.angle());
+            float half = panel.form().width() * panel.stretch() / 2;
+            for (float[] plane : planes) {
+                float nearest = plane[0] * panel.at().x + plane[1] * panel.at().y + plane[2] * panel.at().z
+                      - Math.abs(plane[1] * nx - plane[0] * ny) * half + Math.min(0, plane[2] * panel.form().height())
+                      + Math.min(0, (plane[0] * nx + plane[1] * ny) * 1.1f);
+                if (nearest >= plane[3]) { return false; }
+            }
+            panel(mesh, panel, false);
+            return true;
+        });
         for (var entry : mesh.parts.entrySet()) {
             FloatArray source = entry.getValue(), result = new FloatArray();
             for (int at = 0; at < source.size; at += 3 * RigidGlb.STRIDE) {
@@ -2357,6 +3480,8 @@ final class BoardMultiHexBuilding {
         }
         // A surface the opening took whole (a far level's last lamp in it) leaves no empty part, which no mesh can draw.
         mesh.parts.values().removeIf(part -> part.size == 0);
+        mesh.bolts.removeIf(bolt -> planes.stream().allMatch(plane ->
+              plane[0] * bolt.at().x + plane[1] * bolt.at().y + plane[2] * bolt.at().z <= plane[3]));
     }
 
     /** Clip a facade triangle against a passage plane, interpolating positions, normals, colour and UVs together. */
@@ -2378,11 +3503,8 @@ final class BoardMultiHexBuilding {
         return result.size() < 3 ? List.of() : result;
     }
 
-    /**
-     * An airlock's tube's radius and its ribs' depth and pitch: a flexible duct a little narrower than an airlock; the
-     * room a gatehouse keeps from an annex's airlocks and gates for their tubes and passages.
-     */
-    private static final float TUBE = 5, RIB = .5f, PITCH = 2, AIRLOCK_ROOM = 10;
+    /** An airlock's tube's radius and its ribs' depth and pitch: a flexible duct a little narrower than an airlock. */
+    private static final float TUBE = 5, RIB = .5f, PITCH = 2;
 
     /**
      * A flexible pressurised tube, cut to the hex: a ribbed duct on a curve from {@code from} to {@code to} (each x, y,
@@ -2669,7 +3791,7 @@ final class BoardMultiHexBuilding {
         List<RingPier> result = new ArrayList<>();
         float top = dome.foot() + dome.height();
         for (int pier = 0; pier < 12; pier++) {
-            double angle = Math.toRadians(30 * pier);
+            double angle = BAY * (pier + .5);
             float nx = (float) Math.cos(angle), ny = (float) Math.sin(angle), foot = dome.pierFeet().get(pier);
             if (foot < top - 1) {
                 result.add(new RingPier(dome.x() + dome.podium() * nx, dome.y() + dome.podium() * ny, nx, ny,
@@ -2717,7 +3839,7 @@ final class BoardMultiHexBuilding {
         for (Cap cap : caps) { postCap(mesh, hex, cap); }
         postDetails(mesh, hex, new float[] { x, y }, tx, ty, 0, bottom, top, PIER_DEPTH, half - PIER_CHAMFER, footing);
         // Only the exposed return beyond the adjoining ring wall receives fittings; the buried back stays plain.
-        float visibleBack = -half * (float) Math.tan(Math.PI / 12) + .05f;
+        float visibleBack = -half * (float) Math.tan(BAY / 2) + .05f;
         float visibleFront = PIER_DEPTH - PIER_CHAMFER;
         for (float side : new float[] { -1, 1 }) {
             float[] centre = { x + tx * half * side + nx * (visibleBack + visibleFront) / 2,
@@ -2817,6 +3939,8 @@ final class BoardMultiHexBuilding {
         }
         if (!far || 2 * Math.min(along, across) >= detail) { mesh.polygon(material, roof); }
         for (int i = 0; i < 4; i++) {
+            // A relief strip's back faces into its wall.
+            if (relief && i == 2) { continue; }
             float[] a = corners.get(i), b = corners.get((i + 1) % 4);
             float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]);
             // The first side faces -across: a relief strip's front, which beside the near level (the first far one) still
@@ -2873,40 +3997,41 @@ final class BoardMultiHexBuilding {
     // ---- The dome ------------------------------------------------------------------------------------------------------
 
     /**
-     * A geodesic cap: a vertex-up icosphere's upper half (an even frequency puts its equator on a vertex ring), its
-     * polar angle squeezed onto the cap, glass panels between struts, and a ring beam at its foot; only what lies over
-     * this hex is kept.
+     * A geodesic dome: a vertex-up icosphere's upper half (an even frequency puts its equator on a vertex ring),
+     * flattened to its rise, glass panels between struts, and a ring beam at its foot; only what lies over this hex is
+     * kept.
      */
-    private static void dome(GeneratedMesh mesh, Dome dome, int lod) {
-        float radius = dome.radius(), sphere = dome.sphere(), centreZ = dome.apex() - sphere;
-        float cap = (float) Math.asin(Math.min(1, radius / sphere));
+    private static void dome(GeneratedMesh mesh, List<float[]> hex, Design design, Dome dome, int lod) {
+        float radius = dome.radius(), rise = dome.apex() - dome.ring();
         var geodesic = Geodesic.hemisphere(dome.frequency());
         List<Vector3> points = new ArrayList<>(geodesic.points().size());
         for (Vector3 unit : geodesic.points()) {
-            float polar = (float) Math.acos(Math.clamp(unit.z, 0, 1)) * cap / ((float) Math.PI / 2);
-            float azimuth = (float) Math.atan2(unit.y, unit.x);
-            points.add(new Vector3(dome.x() + sphere * (float) (Math.sin(polar) * Math.cos(azimuth)),
-                  dome.y() + sphere * (float) (Math.sin(polar) * Math.sin(azimuth)),
-                  centreZ + sphere * (float) Math.cos(polar)));
+            points.add(new Vector3(dome.x() + radius * unit.x, dome.y() + radius * unit.y, dome.ring() + rise * unit.z));
         }
-        Vector3 centre = new Vector3(dome.x(), dome.y(), centreZ);
-        List<float[]> hex = hex();
         for (int[] face : geodesic.faces()) {
             Vector3 a = points.get(face[0]), b = points.get(face[1]), c = points.get(face[2]);
-            // The sphere's own normals: a reflection runs across the panels as over one curved shell.
-            mesh.clipped(GLASS, hex, panel(a, centre, dome), panel(b, centre, dome), panel(c, centre, dome));
+            // The dome's own normals: a reflection runs across the panels as over one curved shell.
+            mesh.clipped(GLASS, hex, panel(a, design, dome), panel(b, design, dome), panel(c, design, dome));
         }
-        for (int at = 0; at < dome.modules().size(); at += 4) { module(mesh, hex, dome, at); }
         podium(mesh, hex, dome);
-        for (int[] edge : geodesic.edges()) { strut(mesh, hex, points.get(edge[0]), points.get(edge[1]), centre, lod); }
+        float gauge = Math.clamp(radius / 45, .6f, 1);
+        for (int[] edge : geodesic.edges()) { strut(mesh, hex, dome, points.get(edge[0]), points.get(edge[1]), gauge, lod); }
         ring(mesh, hex, dome, lod);
     }
 
-    private static float[] panel(Vector3 point, Vector3 centre, Dome dome) {
-        Vector3 normal = new Vector3(point).sub(centre).nor();
-        return vertex(point.x, point.y, point.z, normal.x, normal.y, normal.z, 1, (point.x - dome.x()) / 24,
-              (point.y - dome.y()) / 24);
+    private static float[] panel(Vector3 point, Design design, Dome dome) {
+        Vector3 normal = dome.normal(point);
+        float[] tint = PANES.get(design);
+        // Deeper towards the foot, where more glass lies between the eye and the floor: the dome reads as round from above.
+        float deep = 1 - (point.z - dome.ring()) / (dome.apex() - dome.ring()), shade = 1 - .45f * deep;
+        return new float[] { point.x, point.y, point.z, normal.x, normal.y, normal.z, tint[0] * shade, tint[1] * shade, tint[2] * shade,
+              tint[3] + .34f * deep,
+              (point.x - dome.x()) / 24, (point.y - dome.y()) / 24 };
     }
+
+    /** The panes' colour and opacity over the glass's own: a colony's blue, a park's clearer green. */
+    private static final Map<Design, float[]> PANES = Map.of(Design.DOME, new float[] { .85f, 1.5f, 2.3f, .5f },
+          Design.BIODOME, new float[] { .8f, 2.1f, .7f, .3f });
 
     /**
      * The podium: a ring building between the dome's ring beam and a twelve-sided outline, faced with the annexes'
@@ -2915,15 +4040,15 @@ final class BoardMultiHexBuilding {
     private static void podium(GeneratedMesh mesh, List<float[]> hex, Dome dome) {
         int sides = 12, steps = 4, segments = sides * steps;
         float inner = dome.radius() + 1.4f, corner = dome.podium(), bottom = dome.foot(), top = dome.foot() + dome.height();
-        float flat = corner * (float) Math.cos(Math.PI / sides);
+        float flat = corner * CORNER;
         float x = dome.x(), y = dome.y();
         List<Cap> caps = new ArrayList<>();
         float perimeter = 0;
         for (int segment = 0; segment < segments; segment++) {
-            double a = 2 * Math.PI * segment / segments, b = 2 * Math.PI * (segment + 1) / segments;
-            // The outline's point at each angle: on its side's straight line, the corners at multiples of 30 degrees.
-            float oa = flat / (float) Math.cos(a - Math.PI / sides * (2 * Math.floor(a / (2 * Math.PI / sides)) + 1));
-            float ob = flat / (float) Math.cos(b - Math.PI / sides * (2 * Math.floor((b - 1e-6) / (2 * Math.PI / sides)) + 1));
+            double bay = BAY * (segment / steps);
+            double a = BAY * ((float) segment / steps - .5), b = BAY * ((segment + 1f) / steps - .5);
+            // The outline's point at each angle, on its side's straight line.
+            float oa = flat / (float) Math.cos(a - bay), ob = flat / (float) Math.cos(b - bay);
             float ca = (float) Math.cos(a), sa = (float) Math.sin(a), cb = (float) Math.cos(b), sb = (float) Math.sin(b);
             float ax = x + oa * ca, ay = y + oa * sa, bx = x + ob * cb, by = y + ob * sb;
             float length = (float) Math.hypot(bx - ax, by - ay);
@@ -2937,32 +4062,38 @@ final class BoardMultiHexBuilding {
             mesh.clipped(WALL, hex, w0, w2, w3);
             // Each rib-bounded bay has a straight outer edge. Lay square panels along that edge, rather than
             // warping them by angle/radius. All four segments and all hex shares use the same bay's axes.
-            double bay = Math.PI / sides * (2 * (segment / steps) + 1);
             float ux = -(float) Math.sin(bay), uy = (float) Math.cos(bay);
             float[][] corners = { deck(ax, ay, top, 1), deck(bx, by, top, 1),
                   deck(x + inner * cb, y + inner * sb, top, 1), deck(x + inner * ca, y + inner * sa, top, 1) };
             for (float[] v : corners) {
                 float dx = v[0] - x, dy = v[1] - y;
-                v[10] = (dx * ux + dy * uy + corner * (float) Math.sin(Math.PI / sides)) / ROOF_REPEAT;
+                v[10] = (dx * ux + dy * uy + corner * (float) Math.sin(BAY / 2)) / ROOF_REPEAT;
                 v[11] = (dx * uy - dy * ux - flat) / ROOF_REPEAT;
             }
             mesh.clipped(ROOF, hex, corners[0], corners[1], corners[2]);
             mesh.clipped(ROOF, hex, corners[0], corners[2], corners[3]);
-            // Its inner wall faces the dome, under the glass.
-            float[] i0 = vertex(x + inner * cb, y + inner * sb, bottom, -cb, -sb, 0, contact(0), u1, v0);
-            float[] i1 = vertex(x + inner * ca, y + inner * sa, bottom, -ca, -sa, 0, contact(0), u0, v0);
+            // Its inner wall faces the dome, under the glass, down to its floor.
+            float vf = -floor(dome) / WALL_REPEAT;
+            float[] i0 = vertex(x + inner * cb, y + inner * sb, floor(dome), -cb, -sb, 0, contact(0), u1, vf);
+            float[] i1 = vertex(x + inner * ca, y + inner * sa, floor(dome), -ca, -sa, 0, contact(0), u0, vf);
             float[] i2 = vertex(x + inner * ca, y + inner * sa, top, -ca, -sa, 0, 1, u0, v1);
             float[] i3 = vertex(x + inner * cb, y + inner * sb, top, -cb, -sb, 0, 1, u1, v1);
             mesh.clipped(WALL, hex, i0, i1, i2);
             mesh.clipped(WALL, hex, i0, i2, i3);
+            // A light band round the floor.
+            float lit = inner - .05f, foot = floor(dome) + 1.4f, head = foot + 1;
+            float[] l0 = vertex(x + lit * cb, y + lit * sb, foot, -cb, -sb, 0, 1, 1, 0), l1 = vertex(x + lit * ca, y + lit * sa, foot, -ca, -sa, 0, 1, 0, 0);
+            float[] l2 = vertex(x + lit * ca, y + lit * sa, head, -ca, -sa, 0, 1, 0, 1), l3 = vertex(x + lit * cb, y + lit * sb, head, -cb, -sb, 0, 1, 1, 1);
+            mesh.clipped(LIGHT, hex, l0, l1, l2);
+            mesh.clipped(LIGHT, hex, l0, l2, l3);
         }
         for (RingPier pier : ringPiers(dome)) {
             caps.addAll(pier(mesh, hex, pier.x(), pier.y(), pier.nx(), pier.ny(), CORNER_PIER, pier.bottom(), pier.top(), pier.footing()));
         }
         // The ring roof in bays, one a side: steel ribs on the corners' radial lines and a steel rim along the outline.
-        float rib = 1.25f, rim = 1.9f;
+        float rib = 1.25f;
         for (int k = 0; k < sides; k++) {
-            double angle = 2 * Math.PI * k / sides;
+            double angle = BAY * (k + .5);
             float ux = (float) Math.cos(angle), uy = (float) Math.sin(angle), reach = (corner - inner) / 2;
             clippedBlock(mesh, hex, PIER, x + ux * (inner + reach), y + uy * (inner + reach), ux, uy, reach, rib, top,
                   top + .95f);
@@ -2974,18 +4105,353 @@ final class BoardMultiHexBuilding {
                 fastener(mesh, hex, new Vector3(x + ux * at, y + uy * at, top + 1.12f), Vector3.Z, .18f);
             }
         }
-        float half = corner * (float) Math.sin(Math.PI / sides);
+        float half = corner * (float) Math.sin(BAY / 2);
         for (int side = 0; side < sides; side++) {
-            double angle = Math.PI / sides * (2 * side + 1);
+            double angle = BAY * side;
             float ux = (float) Math.cos(angle), uy = (float) Math.sin(angle);
             float[] a = { x + flat * ux + half * uy, y + flat * uy - half * ux };
             float[] b = { x + flat * ux - half * uy, y + flat * uy + half * ux };
-            float scale = 1 - 2 * rim / flat;
+            float scale = 1 - RIM / flat;
             float[] c = { x + (a[0] - x) * scale, y + (a[1] - y) * scale };
             float[] d = { x + (b[0] - x) * scale, y + (b[1] - y) * scale };
             coping(mesh, hex, a, b, c, d, top, 2 * half * side, caps);
-            facadeDetails(mesh, hex, a, b, bottom, top, 2 * half * side, true, true, false);
+            facadeDetails(mesh, hex, a, b, bottom, top, true, true);
+            rimPlates(mesh, hex, dome, side, inner + .3f, flat - RIM - .25f, rib + .35f);
         }
+    }
+
+    /** How far a wing's plinth stands out from its walls. */
+    private static final float APRON = 3;
+    /**
+     * What a wing's walls carry, swept along them: how far in and how far over its roof each line lies. A tower's
+     * overhanging band under a broad armored slope and its rail; a deck's outer wall, armor sloping up in two steps.
+     */
+    private static final float[][] TOWER_ARMOR = { { 0, -8.5f }, { -1.3f, -7.6f }, { -1.3f, -4.4f }, { 6.2f, 1.1f }, { 7.4f, 1.1f }, { 7.4f, 0 } },
+          DECK_ARMOR = { { 0, -14 }, { 3.4f, -5.6f }, { 4.7f, -5.2f }, { 6.8f, .9f }, { 8, .9f }, { 8, 0 } };
+    /** The slopes among those bands, laid with armor plates of this shade; the rest is dark trim. */
+    private static final Map<Integer, Float> TOWER_PLATES = Map.of(2, .95f), DECK_PLATES = Map.of(0, .7f, 2, .85f);
+    /** The turn between a deck's joints round the dome and the length of a slope's plates. */
+    private static final double SECTOR = Math.PI / 30;
+    private static final float ARMOR_PLATE = 15;
+
+    /**
+     * A wing, cut to the hex: its walls on their plinth or on the lower roof beyond them, their armor, its roof in
+     * plates, round the dome on a deck and along a tower.
+     */
+    private static void wing(GeneratedMesh mesh, List<float[]> hex, Dome dome, Wing wing) {
+        var outline = wing.about(dome.x(), dome.y());
+        float left = Float.POSITIVE_INFINITY, right = Float.NEGATIVE_INFINITY, low = left, high = right;
+        for (float[] p : outline) {
+            left = Math.min(left, p[0]); right = Math.max(right, p[0]); low = Math.min(low, p[1]); high = Math.max(high, p[1]);
+        }
+        float reach = WIDTH + APRON + 1;
+        if (left > reach || right < -reach || low > reach || high < -reach) { return; }
+        boolean deck = wing.facing() == null;
+        float foot = dome.foot(), top = foot + wing.top();
+        float[][] armor = deck ? DECK_ARMOR : TOWER_ARMOR;
+        List<List<float[]>> lines = new ArrayList<>();
+        for (float[] line : armor) { lines.add(offset(wing, outline, line[0])); }
+        var apron = offset(wing, outline, -APRON); var kerb = offset(wing, outline, -APRON * .8f);
+        for (int edge = 0; edge < outline.size(); edge++) {
+            if (!wing.wall(edge)) { continue; }
+            int next = (edge + 1) % outline.size();
+            float[] a = outline.get(edge), b = outline.get(next);
+            float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (b[1] - a[1]) / length, ny = (a[0] - b[0]) / length;
+            float bottom = foot + wing.feet().get(edge), head = Math.max(bottom, top + armor[0][1]);
+            if (wing.feet().get(edge) <= EPSILON && foot > EPSILON) {
+                slope(mesh, hex, PLINTH_MATERIAL, apron, kerb, edge, nx, ny, 0, foot * .6f, .9f);
+                slope(mesh, hex, PLINTH_MATERIAL, kerb, outline, edge, nx, ny, foot * .6f, foot, 1);
+            }
+            boolean cut = length < 14;
+            if (head > bottom + EPSILON) {
+                face(mesh, hex, cut ? PIER : WALL, a, b, nx, ny, bottom, head, 0, length / WALL_REPEAT);
+                if (!cut) {
+                    facadeDetails(mesh, hex, a, b, bottom, head, true, true);
+                    // It has no posts: a flat pier at either end closes its bays.
+                    for (float at : new float[] { 0, length - WALL_POST }) {
+                        facadeStrip(mesh, hex, PIER, a, -ny, nx, at, at + WALL_POST, .6f, 1.2f, bottom, head);
+                    }
+                }
+                else if (length > 5) {
+                    postDetails(mesh, hex, new float[] { (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 }, -ny, nx, 0, bottom, head, 0,
+                          length / 2 - .8f, true);
+                }
+            }
+            for (int band = 0; band < armor.length - 1; band++) {
+                float shade = (deck ? DECK_PLATES : TOWER_PLATES).getOrDefault(band, 0f);
+                float z0 = Math.max(bottom, top + armor[band][1]), z1 = Math.max(bottom, top + armor[band + 1][1]);
+                var from = lines.get(band); var to = lines.get(band + 1);
+                boolean plated = shade > 0 && mesh.lod < LODS - 1;
+                slope(mesh, hex, PIER, from, to, edge, nx, ny, z0, z1, shade > 0 && !plated ? shade : .5f);
+                if (plated) { armorPlates(mesh, hex, a, b, from, to, edge, nx, ny, z0, z1, shade); }
+            }
+        }
+        var roof = lines.getLast();
+        clippedPolygon(mesh, hex, ROOF, roof.stream().map(p -> deck(p[0], p[1], top, 1)).toList());
+        for (int edge = 0; edge < outline.size(); edge++) {
+            // A kerb where it joins what stands above it.
+            float[] a = roof.get(edge), b = roof.get((edge + 1) % outline.size());
+            float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (wing.wall(edge) || length < 4) { continue; }
+            float tx = (b[0] - a[0]) / length, ty = (b[1] - a[1]) / length;
+            clippedBlock(mesh, hex, PIER, (a[0] + b[0]) / 2 - ty * .5f, (a[1] + b[1]) / 2 + tx * .5f, tx, ty, length / 2, .5f, top, top + .8f);
+        }
+        if (deck) { deckRoof(mesh, hex, dome, wing, outline, roof, top); }
+        else {
+            // Laid from the middle of its front, so that its joints run along the way it faces.
+            Point middle = wing.middles().getFirst();
+            roofPlates(mesh, hex, roof, new Point(-dome.x() - middle.x(), -dome.y() - middle.y()), wing.facing(), top);
+        }
+    }
+
+    /**
+     * A wing's outline with its walls moved in by {@code by}, out where negative; an edge without a wall keeps its line,
+     * so that the walls beside it end against what stands there. A short edge that would turn over closes to a point.
+     */
+    private static List<float[]> offset(Wing wing, List<float[]> outline, float by) {
+        int size = outline.size();
+        List<float[]> lines = new ArrayList<>(size), result = new ArrayList<>(size);
+        for (int edge = 0; edge < size; edge++) {
+            lines.add(shifted(outline.get(edge), outline.get((edge + 1) % size), wing.wall(edge) ? by : 0));
+        }
+        for (int corner = 0; corner < size; corner++) {
+            float[] before = lines.get((corner + size - 1) % size), after = lines.get(corner), at = outline.get(corner);
+            float turn = Math.abs(before[2] * after[3] - before[3] * after[2]) / (float) (Math.hypot(before[2], before[3]) * Math.hypot(after[2], after[3]));
+            float[] point = turn > .12f ? meet(before, after) : offsetMeet(before, before, at);
+            result.add(point);
+        }
+        for (int edge = 0; edge < size; edge++) {
+            int next = (edge + 1) % size;
+            float[] a = outline.get(edge), b = outline.get(next), c = result.get(edge), d = result.get(next);
+            if ((b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]) < 0) {
+                float[] point = { (c[0] + d[0]) / 2, (c[1] + d[1]) / 2 };
+                result.set(edge, point); result.set(next, point);
+            }
+        }
+        return result;
+    }
+
+    /** One edge's band between two lines ({@link #offset}) at two heights. */
+    private static void slope(GeneratedMesh mesh, List<float[]> hex, String material, List<float[]> from, List<float[]> to, int edge,
+          float nx, float ny, float z0, float z1, float shade) {
+        int next = (edge + 1) % from.size();
+        slope(mesh, hex, material, new float[][] { from.get(edge), from.get(next), to.get(next), to.get(edge) }, nx, ny, z0, z1, shade);
+    }
+
+    /** A sloping quad over a wall facing (nx, ny): its low side at {@code z0}, its high side, wound on, at {@code z1}. */
+    private static void slope(GeneratedMesh mesh, List<float[]> hex, String material, float[][] quad, float nx, float ny, float z0, float z1,
+          float shade) {
+        float in = (quad[0][0] - quad[3][0]) * nx + (quad[0][1] - quad[3][1]) * ny, up = z1 - z0, run = (float) Math.hypot(in, up);
+        if (run < EPSILON) { return; }
+        float repeat = material.equals(PIER) ? 12 : ROOF_REPEAT;
+        float[][] corners = new float[4][];
+        for (int corner = 0; corner < 4; corner++) {
+            float[] p = quad[corner];
+            boolean high = corner > 1;
+            corners[corner] = vertex(p[0], p[1], high ? z1 : z0, nx * up / run, ny * up / run, in / run, shade,
+                  (p[1] * nx - p[0] * ny) / repeat, high ? run / repeat : 0);
+        }
+        outward(mesh, material, hex, corners[0], corners[1], corners[2]);
+        outward(mesh, material, hex, corners[0], corners[2], corners[3]);
+    }
+
+    /** A slope's armor in plates about as long as {@link #ARMOR_PLATE}, a joint between them and a dark edge around. */
+    private static void armorPlates(GeneratedMesh mesh, List<float[]> hex, float[] a, float[] b, List<float[]> from, List<float[]> to,
+          int edge, float nx, float ny, float z0, float z1, float shade) {
+        float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]), tx = -ny, ty = nx;
+        int next = (edge + 1) % from.size(), count = Math.max(1, Math.round(length / ARMOR_PLATE));
+        float[][] ends = { from.get(edge), from.get(next), to.get(next), to.get(edge) };
+        float[] along = new float[4], in = new float[4];
+        for (int corner = 0; corner < 4; corner++) {
+            along[corner] = (ends[corner][0] - a[0]) * tx + (ends[corner][1] - a[1]) * ty;
+            in[corner] = (a[0] - ends[corner][0]) * nx + (a[1] - ends[corner][1]) * ny;
+        }
+        float run = (float) Math.hypot(in[3] - in[0], z1 - z0), margin = .3f / run;
+        float lift = .1f, ox = nx * (z1 - z0) / run * lift, oy = ny * (z1 - z0) / run * lift, oz = (in[3] - in[0]) / run * lift;
+        for (int plate = 0; plate < count; plate++) {
+            float start = length * plate / count + JOINT, end = length * (plate + 1) / count - JOINT;
+            float[] at = { plate == 0 ? along[0] + JOINT : start, plate == count - 1 ? along[1] - JOINT : end,
+                  plate == count - 1 ? along[2] - JOINT : end, plate == 0 ? along[3] + JOINT : start };
+            if (at[1] <= at[0] || at[2] <= at[3]) { continue; }
+            float[][] quad = new float[4][];
+            for (int corner = 0; corner < 4; corner++) {
+                float share = corner > 1 ? 1 - margin : margin, depth = in[0] + (in[3] - in[0]) * share;
+                float s = at[corner == 0 || corner == 3 ? 0 : 1] + (at[corner == 0 || corner == 3 ? 3 : 2] - at[corner == 0 || corner == 3 ? 0 : 1]) * share;
+                quad[corner] = new float[] { a[0] + tx * s - nx * depth + ox, a[1] + ty * s - ny * depth + oy };
+            }
+            float rise = (z1 - z0) * margin;
+            var random = new SplittableRandom(Math.round(length * 100) * 31L + edge * 1_009L + plate * 9_973L);
+            slope(mesh, hex, PIER, quad, nx, ny, z0 + rise + oz, z1 - rise + oz, shade * (.88f + .24f * random.nextFloat()));
+        }
+    }
+
+    /** Where a ray from the dome's centre crosses an outline about it: the distances, inward and outward crossings in turn. */
+    private static List<float[]> crossings(List<float[]> outline, float x, float y, float ux, float uy) {
+        List<float[]> result = new ArrayList<>();
+        for (int edge = 0; edge < outline.size(); edge++) {
+            float[] a = outline.get(edge), b = outline.get((edge + 1) % outline.size());
+            float before = (a[0] - x) * uy - (a[1] - y) * ux, after = (b[0] - x) * uy - (b[1] - y) * ux;
+            if (before > 0 == after > 0) { continue; }
+            float share = before / (before - after), px = a[0] + (b[0] - a[0]) * share - x, py = a[1] + (b[1] - a[1]) * share - y;
+            float from = px * ux + py * uy;
+            if (from > 0) { result.add(new float[] { from, edge }); }
+        }
+        result.sort(Comparator.comparingDouble(crossing -> crossing[0]));
+        return result;
+    }
+
+    /**
+     * A deck's roof in plates between joints that point to the dome's centre, a steel rail on every other joint and a
+     * rib down the outer wall below it.
+     */
+    private static void deckRoof(GeneratedMesh mesh, List<float[]> hex, Dome dome, Wing wing, List<float[]> outline, List<float[]> roof, float top) {
+        if (mesh.lod == LODS - 1) { return; }
+        float x = dome.x(), y = dome.y(), inner = dome.podium() * .9f, outer = inner;
+        for (float[] p : roof) { outer = Math.max(outer, (float) Math.hypot(p[0] - x, p[1] - y) * 1.02f); }
+        Area whole = area(roof), here = area(hex);
+        for (int sector = 0; sector < Math.round(2 * Math.PI / SECTOR); sector++) {
+            float ux = (float) Math.cos(sector * SECTOR), uy = (float) Math.sin(sector * SECTOR);
+            float vx = (float) Math.cos((sector + 1) * SECTOR), vy = (float) Math.sin((sector + 1) * SECTOR);
+            if (sector % 2 == 0) { rail(mesh, hex, wing, outline, roof, x, y, ux, uy, dome.foot(), top); }
+            var random = new SplittableRandom(dome.seed() * 31 + sector);
+            float from = inner;
+            for (float to = dome.podium() + 6 + 16 * random.nextFloat(); from < outer; from = to, to += 15 + 14 * random.nextFloat()) {
+                float shade = .94f + .34f * random.nextFloat();
+                List<float[]> cell = List.of(new float[] { x + ux * from, y + uy * from }, new float[] { x + ux * to, y + uy * to },
+                      new float[] { x + vx * to, y + vy * to }, new float[] { x + vx * from, y + vy * from });
+                Area plate = area(parapets(cell, JOINT * 1.3f));
+                if (!here.intersects(plate.getBounds2D())) { continue; }
+                plate.intersect(whole);
+                for (var loop : outlines(plate)) { plate(mesh, hex, counterClockwise(loop), top, shade); }
+            }
+        }
+    }
+
+    private static void rail(GeneratedMesh mesh, List<float[]> hex, Wing wing, List<float[]> outline, List<float[]> roof, float x, float y,
+          float ux, float uy, float foot, float top) {
+        var across = crossings(roof, x, y, ux, uy);
+        for (int at = 0; at + 1 < across.size(); at += 2) {
+            float from = across.get(at)[0], to = across.get(at + 1)[0], half = (to - from) / 2;
+            if (half < 4) { continue; }
+            clippedBlock(mesh, hex, PIER, x + ux * (from + half), y + uy * (from + half), ux, uy, half, .75f, top, top + .85f);
+            clippedBlock(mesh, hex, HARDWARE, x + ux * (from + half), y + uy * (from + half), ux, uy, half, .3f, top + .85f, top + 1.05f);
+        }
+        for (float[] crossing : crossings(outline, x, y, ux, uy)) {
+            int edge = (int) crossing[1];
+            if (!wing.wall(edge)) { continue; }
+            float[] a = outline.get(edge), b = outline.get((edge + 1) % outline.size());
+            float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]), tx = (b[0] - a[0]) / length, ty = (b[1] - a[1]) / length;
+            float px = x + ux * crossing[0], py = y + uy * crossing[0], along = (px - a[0]) * tx + (py - a[1]) * ty;
+            if (along < 5 || along > length - 5) { continue; }
+            rib(mesh, hex, px, py, ty, -tx, Math.max(foot + wing.feet().get(edge), top + DECK_ARMOR[0][1]), top);
+        }
+    }
+
+    /** A rib proud of a deck's armor, down the wall that faces (nx, ny) at (x, y). */
+    private static void rib(GeneratedMesh mesh, List<float[]> hex, float x, float y, float nx, float ny, float bottom, float top) {
+        float half = 1.1f, tx = -ny, ty = nx, proud = 1.1f;
+        for (int band = 0; band < 4; band++) {
+            float in0 = DECK_ARMOR[band][0], in1 = DECK_ARMOR[band + 1][0];
+            float z0 = Math.max(bottom, top + DECK_ARMOR[band][1] + (band == 0 ? 0 : .5f)), z1 = top + DECK_ARMOR[band + 1][1] + .5f;
+            float[][] quad = new float[4][];
+            for (int corner = 0; corner < 4; corner++) {
+                float in = (corner > 1 ? in1 : in0) - proud, side = corner == 0 || corner == 3 ? -half : half;
+                quad[corner] = new float[] { x - nx * in + tx * side, y - ny * in + ty * side };
+            }
+            slope(mesh, hex, PIER, quad, nx, ny, z0, z1, 1);
+            for (int side = -1; side <= 1; side += 2) {
+                float sx = x + tx * half * side, sy = y + ty * half * side;
+                float[][] cheek = { { sx - nx * (in0 - proud), sy - ny * (in0 - proud), z0 }, { sx - nx * in0, sy - ny * in0, z0 - .6f },
+                      { sx - nx * in1, sy - ny * in1, z1 - .6f }, { sx - nx * (in1 - proud), sy - ny * (in1 - proud), z1 } };
+                float[][] corners = new float[4][];
+                for (int k = 0; k < 4; k++) {
+                    corners[k] = vertex(cheek[k][0], cheek[k][1], cheek[k][2], tx * side, ty * side, 0, .85f, cheek[k][2] / 12, k / 12f);
+                }
+                outward(mesh, PIER, hex, corners[0], corners[1], corners[2]);
+                outward(mesh, PIER, hex, corners[0], corners[2], corners[3]);
+            }
+        }
+    }
+
+    /** How wide the podium's coping lies along its outline. */
+    private static final float RIM = 2.6f;
+    /** A roof panel's side, two to the deck texture's repeat; how high its armor plates stand and the joint round them. */
+    private static final float PANEL = ROOF_REPEAT / 2, PLATE_RISE = .3f, JOINT = .16f;
+
+    /** Fitted armor over one bay of the ring's roof, its joints on radial lines; some plates are cut across. */
+    private static void rimPlates(GeneratedMesh mesh, List<float[]> hex, Dome dome, int bay, float inner, float outer, float rib) {
+        if (mesh.lod == LODS - 1 || outer - inner < 2) { return; }
+        var random = new SplittableRandom(dome.seed() + bay);
+        double angle = BAY * bay, slant = Math.tan(BAY / 2);
+        float ux = (float) Math.cos(angle), uy = (float) Math.sin(angle);
+        int count = Math.max(1, Math.round(2 * outer * (float) slant / 17));
+        for (int plate = 0; plate < count; plate++) {
+            float low = 2f * plate / count - 1, high = 2f * (plate + 1) / count - 1;
+            float cut = outer - inner > 6 && random.nextInt(3) == 0 ? .3f + .4f * random.nextFloat() : 1;
+            for (int part = 0; part < (cut < 1 ? 2 : 1); part++) {
+                List<float[]> outline = new ArrayList<>(4);
+                for (int corner = 0; corner < 4; corner++) {
+                    boolean out = corner == 0 || corner == 1;
+                    float across = corner == 0 || corner == 3 ? low : high, joint = corner == 0 || corner == 3 ? JOINT : -JOINT;
+                    // The inner edge follows the ring beam's circle; a cut runs straight between.
+                    float edge = (float) Math.sqrt(inner * inner - Math.pow(across * inner * Math.sin(BAY / 2), 2)) + .2f;
+                    float share = out ? part == 0 ? 1 : cut : cut < 1 && part == 0 ? cut : 0;
+                    float at = edge + (outer - edge) * share + (share == cut && cut < 1 ? part == 0 ? JOINT : -JOINT : 0);
+                    float along = across * (at * (float) slant - rib) + joint;
+                    outline.add(new float[] { dome.x() + ux * at - uy * along, dome.y() + uy * at + ux * along });
+                }
+                plate(mesh, hex, counterClockwise(outline), dome.ring(), .8f + .34f * random.nextFloat());
+            }
+        }
+    }
+
+    /** Armor plates over a flat roof, on its panels' grid: whole texture repeats, most cut into halves or quarters. */
+    private static void roofPlates(GeneratedMesh mesh, List<float[]> hex, List<float[]> roof, Point origin, Point axis, float top) {
+        if (mesh.lod == LODS - 1) { return; }
+        Area whole = area(roof);
+        for (int[] cell : cells(roof, origin, axis, ROOF_REPEAT)) {
+            var random = cellRandom(cell);
+            int cut = random.nextInt(5), columns = cut < 3 ? 2 : 1, rows = cut > 1 && cut < 4 ? 2 : 1;
+            for (int part = 0; part < columns * rows; part++) {
+                float wide = ROOF_REPEAT / columns, deep = ROOF_REPEAT / rows;
+                float u = cell[0] * ROOF_REPEAT + part % columns * wide, v = cell[1] * ROOF_REPEAT + part / columns * deep;
+                List<float[]> outline = new ArrayList<>(4);
+                for (float[] corner : new float[][] { { JOINT, JOINT }, { wide - JOINT, JOINT }, { wide - JOINT, deep - JOINT }, { JOINT, deep - JOINT } }) {
+                    float along = u + corner[0], across = v + corner[1];
+                    outline.add(new float[] { along * axis.x() + across * axis.y() - origin.x(), along * axis.y() - across * axis.x() - origin.y() });
+                }
+                Area plate = area(outline);
+                plate.intersect(whole);
+                float shade = .8f + .34f * random.nextFloat();
+                for (var loop : outlines(plate)) { plate(mesh, hex, counterClockwise(loop), top, shade); }
+            }
+        }
+    }
+
+    /** One armor plate on a roof at {@code top}: bevelled where near, else its face alone. */
+    private static void plate(GeneratedMesh mesh, List<float[]> hex, List<float[]> outline, float top, float shade) {
+        var face = outline;
+        if (mesh.lod == 0) {
+            var inset = parapets(outline, PLATE_RISE * .8f);
+            boolean whole = true;
+            for (int i = 0; i < outline.size(); i++) {
+                float[] a = outline.get(i), b = outline.get((i + 1) % outline.size()), c = inset.get(i), d = inset.get((i + 1) % outline.size());
+                whole &= (b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]) > 0
+                      && Math.hypot(c[0] - a[0], c[1] - a[1]) < 3 * PLATE_RISE;
+            }
+            if (whole) { face = inset; }
+            for (int i = 0; i < outline.size(); i++) {
+                float[] a = outline.get(i), b = outline.get((i + 1) % outline.size()), c = face.get((i + 1) % outline.size()), d = face.get(i);
+                float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]), lean = whole ? .7071f : 1, up = whole ? .7071f : 0;
+                float nx = (b[1] - a[1]) / length * lean, ny = -(b[0] - a[0]) / length * lean;
+                float[][] corners = { deck(a[0], a[1], top, shade), deck(b[0], b[1], top, shade),
+                      deck(c[0], c[1], top + PLATE_RISE, shade), deck(d[0], d[1], top + PLATE_RISE, shade) };
+                for (float[] corner : corners) { corner[3] = nx; corner[4] = ny; corner[5] = up; }
+                mesh.clipped(PLATE, hex, corners[0], corners[1], corners[2]);
+                mesh.clipped(PLATE, hex, corners[0], corners[2], corners[3]);
+            }
+        }
+        clippedPolygon(mesh, hex, PLATE, face.stream().map(point -> deck(point[0], point[1], top + PLATE_RISE, shade)).toList());
     }
 
     /** {@link #block}, cut to the hex: a podium's parts belong to whichever shares they stand over. */
@@ -3012,134 +4478,62 @@ final class BoardMultiHexBuilding {
         }
     }
 
-    /**
-     * An annex's module ({@link Dome#modules}), cut to the hex: a wing of the ring building on the line from the dome's
-     * centre through the annex's, from the middle of the ring out to a wider gatehouse over the annex's centre, its root
-     * wider where it meets the ring; on the gatehouse one machinery cluster and its conduit, now and then a lit roof
-     * light, a blast door under a yellow lintel in its outer face and yellow braces at its outer corners.
-     */
-    private static void module(GeneratedMesh mesh, List<float[]> hex, Dome dome, int at) {
-        var module = dome.modules();
-        float ux = module.get(at), uy = module.get(at + 1), outer = module.get(at + 2), rise = module.get(at + 3);
-        float bottom = dome.foot(), top = bottom + rise, cx = dome.x(), cy = dome.y(), px = -uy, py = ux;
-        float inner = ringMiddle(dome.radius(), dome.podium()), flat = dome.podium() * (float) Math.cos(Math.PI / 12);
-        float head = Math.max(inner, outer - GATEHOUSE);
-        moduleBlock(mesh, hex, moduleOutline(cx, cy, ux, uy, inner, Math.min(outer, flat + ROOT_REACH),
-              MODULE_HALF + ROOT, MODULE_CHAMFER), bottom, Math.min(top, bottom + dome.height()));
-        if (head > inner + EPSILON) {
-            // The neck a step lower than the gatehouse.
-            moduleBlock(mesh, hex, moduleOutline(cx, cy, ux, uy, inner, head + MODULE_CHAMFER, MODULE_HALF, MODULE_CHAMFER),
-                  bottom, top - Math.min(6, rise * .25f));
-        }
-        moduleBlock(mesh, hex, moduleOutline(cx, cy, ux, uy, head, outer, MODULE_HALF + HEAD, MODULE_CHAMFER), bottom, top);
-        // The blast door: a dark steel frame round a pale door under a yellow lintel; a gate's passage docked to it hides it.
-        float door = Math.min(15, rise - 3), fx = cx + ux * outer, fy = cy + uy * outer;
-        if (!docked(dome, ux, uy)) {
-            clippedBlock(mesh, hex, PIER, fx + ux * .5f, fy + uy * .5f, px, py, 7.5f, 1, bottom, bottom + door);
-            clippedBlock(mesh, hex, FRAME, fx + ux * 1.1f, fy + uy * 1.1f, px, py, 5.5f, .6f, bottom, bottom + door - 1.8f);
-            clippedBlock(mesh, hex, FIN_MATERIAL, fx + ux * .6f, fy + uy * .6f, px, py, 7.5f, 1.2f, bottom + door,
-                  bottom + door + 1.3f);
-        }
-        // Yellow braces at the foot of its outer corners.
-        for (int corner = -1; corner <= 1; corner += 2) {
-            float along = outer - MODULE_CHAMFER / 2, across = corner * (MODULE_HALF + HEAD - MODULE_CHAMFER / 2);
-            float nx = (ux + px * corner) * .7071f, ny = (uy + py * corner) * .7071f;
-            float bx = cx + ux * along + px * across + nx * 1.2f, by = cy + uy * along + py * across + ny * 1.2f;
-            clippedBlock(mesh, hex, FIN_MATERIAL, bx, by, nx, ny, 1.4f, 1.1f, bottom, bottom + Math.min(10, rise * .4f));
-        }
-    }
-
-    /**
-     * A module's block over {@code walls} (#moduleOutline), cut to the hex: panelled faces, its cut corners in dark
-     * steel, under a bevelled steel cap, its roof at {@code top}.
-     */
-    private static void moduleBlock(GeneratedMesh mesh, List<float[]> hex, List<float[]> walls, float bottom, float top) {
-        moduleBlock(mesh, hex, walls, bottom, top, null, null, new Point(1, 0));
-    }
-
-    /** Open corridor cuts have neither a wall nor a bevel across the shared roof. */
-    private static void moduleBlock(GeneratedMesh mesh, List<float[]> hex, List<float[]> walls, float bottom, float top,
-          List<Float> openings, Point origin, Point roofAxis) {
-        moduleBlock(mesh, hex, walls, bottom, top, openings, origin, roofAxis, true);
-    }
-
-    private static void moduleBlock(GeneratedMesh mesh, List<float[]> hex, List<float[]> walls, float bottom, float top,
-          List<Float> openings, Point origin, Point roofAxis, boolean detailed) {
-        moduleBlock(mesh, hex, walls, bottom, top, openings, origin, roofAxis, detailed, List.of());
-    }
-
-    private static void moduleBlock(GeneratedMesh mesh, List<float[]> hex, List<float[]> walls, float bottom, float top,
-          List<Float> openings, Point origin, Point roofAxis, boolean detailed, List<Cap> nearbyCaps) {
-        List<Cap> caps = new ArrayList<>(nearbyCaps);
-        var cap = new OffsetOutline(walls, openings);
-        var facades = cap;
-        if (openings != null) {
-            // A height-step facade lies on the hex cut. Recess its cladding so its relief stays in this share;
-            // the full-depth floor bands close the ledges up to the adjoining roof and the coping.
-            facades = facadeBoundary(walls, openings, top);
-            // An open hex cut is not a roof edge. Extend it before bevelling, then let the shared hex clip trim the
-            // finished cap. Insetting an already clipped sliver can invert its corners and leave overlapping faces.
-            List<Float> extensions = new ArrayList<>();
-            for (int edge = 0; edge < walls.size(); edge++) {
-                boolean sharedCut = false;
-                float[] a = walls.get(edge), b = walls.get((edge + 1) % walls.size());
-                for (int direction = 0; direction < 6; direction++) {
-                    float[] side = side(direction);
-                    sharedCut |= Math.abs(a[0] * side[0] + a[1] * side[1] - side[2]) < .02f
-                          && Math.abs(b[0] * side[0] + b[1] * side[1] - side[2]) < .02f;
-                }
-                // A docking edge is inside the hex: extending it would push the roof through the dome ring.
-                extensions.add(sharedCut && openings.get(edge) >= top - EPSILON ? -2 * BEVEL : 0);
+    /** A corridor's block over one of its outlines: its framed walls, its coping and its roof. */
+    private static void block(GeneratedMesh mesh, List<float[]> hex, List<float[]> walls, List<Float> openings, Tunnel tunnel) {
+        float bottom = tunnel.foot(), top = tunnel.top();
+        Point origin = tunnel.origin();
+        // A height-step facade lies on the hex cut. Recess its cladding so its relief stays in this share;
+        // the full-depth floor bands close the ledges up to the adjoining roof and the coping.
+        var facades = facadeBoundary(walls, openings, top);
+        // An open hex cut is not a roof edge. Extend it before bevelling, then let the shared hex clip trim the
+        // finished cap. Insetting an already clipped sliver can invert its corners and leave overlapping faces.
+        List<Float> extensions = new ArrayList<>();
+        for (int edge = 0; edge < walls.size(); edge++) {
+            boolean sharedCut = false;
+            float[] a = walls.get(edge), b = walls.get((edge + 1) % walls.size());
+            for (int direction = 0; direction < 6; direction++) {
+                float[] side = side(direction);
+                sharedCut |= Math.abs(a[0] * side[0] + a[1] * side[1] - side[2]) < .02f
+                      && Math.abs(b[0] * side[0] + b[1] * side[1] - side[2]) < .02f;
             }
-            cap = offsetOutline(walls, openings, extensions);
+            // A docking edge is inside the hex: extending it would push the roof through the dome ring.
+            extensions.add(sharedCut && openings.get(edge) >= top - EPSILON ? -2 * BEVEL : 0);
         }
+        var cap = offsetOutline(walls, openings, extensions);
         var roof = roofInset(cap.points(), cap.openings(), top);
-        float along = 0;
         for (int edge = 0; edge < facades.points().size(); edge++) {
-            int next = (edge + 1) % facades.points().size();
+            float height = facades.openings().get(edge);
+            if (height >= top - EPSILON) { continue; }
+            int next = (edge + 1) % facades.points().size(), before = (edge + facades.points().size() - 1) % facades.points().size();
             float[] a = facades.points().get(edge), b = facades.points().get(next);
             float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]);
             float nx = (b[1] - a[1]) / length, ny = -(b[0] - a[0]) / length;
-            if (facades.openings() != null && facades.openings().get(edge) >= top - EPSILON) { along += length; continue; }
-            // Only the fixed module outline alternates cut corners. A union's vertex order is not a facade design.
-            float wallU = origin == null ? along : (a[0] + origin.x()) * -ny + (a[1] + origin.y()) * nx;
-            float low = facades.openings() == null ? bottom : Math.max(bottom, facades.openings().get(edge));
-            face(mesh, hex, openings == null && edge % 2 == 1 ? PIER : WALL, a, b, nx, ny, low, top - BEVEL_RISE,
-                  wallU / WALL_REPEAT, (wallU + length) / WALL_REPEAT);
-            if (detailed) {
-                boolean startCorner = facades.openings() == null || facades.openings().get((edge + facades.points().size() - 1) % facades.points().size()) < top - EPSILON;
-                boolean endCorner = facades.openings() == null || facades.openings().get(next) < top - EPSILON;
-                float detailBottom = origin != null && bottom <= PLINTH + EPSILON && low <= bottom + EPSILON ? Math.min(low, 2) : low;
-                caps.addAll(facadeDetails(mesh, hex, a, b, detailBottom, top - BEVEL_RISE, wallU, startCorner, endCorner, openings == null));
-            }
-            along += length;
+            float wallU = (a[0] + origin.x()) * -ny + (a[1] + origin.y()) * nx, low = Math.max(bottom, height);
+            face(mesh, hex, WALL, a, b, nx, ny, low, top - BEVEL_RISE, wallU / WALL_REPEAT, (wallU + length) / WALL_REPEAT);
+            facadeDetails(mesh, hex, a, b, bottom <= PLINTH + EPSILON && low <= bottom + EPSILON ? Math.min(low, 2) : low,
+                  top - BEVEL_RISE, facades.openings().get(before) < top - EPSILON, facades.openings().get(next) < top - EPSILON);
         }
-        if (detailed && openings == null) { caps.addAll(cornerPosts(mesh, hex, facades.points(), null, bottom, top - BEVEL_RISE)); }
-        along = 0;
         for (int edge = 0; edge < cap.points().size(); edge++) {
             int next = (edge + 1) % cap.points().size();
             float[] a = cap.points().get(edge), b = cap.points().get(next);
-            float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]);
-            if (cap.openings() == null || cap.openings().get(edge) < top - EPSILON) {
-                float phase = origin == null ? along : ((a[0] + origin.x()) * (b[0] - a[0]) + (a[1] + origin.y()) * (b[1] - a[1])) / length;
-                coping(mesh, hex, a, b, roof.get(edge), roof.get(next), top, phase, caps);
+            if (cap.openings().get(edge) < top - EPSILON) {
+                float phase = ((a[0] + origin.x()) * (b[0] - a[0]) + (a[1] + origin.y()) * (b[1] - a[1]))
+                      / (float) Math.hypot(b[0] - a[0], b[1] - a[1]);
+                coping(mesh, hex, a, b, roof.get(edge), roof.get(next), top, phase, tunnel.caps());
+            } else if (roof.get(edge) == roof.get(next)) {
+                // The copings on both sides meet short of a narrow open end; close the slit they leave.
+                float[] tip = roof.get(edge);
+                outward(mesh, PIER, hex, deck(a[0], a[1], top, 1), deck(b[0], b[1], top, 1), deck(tip[0], tip[1], top, 1));
             }
-            along += length;
         }
-        // Its roof laid along the block (#moduleOutline's first edge), from its first corner, alike in every share.
-        float[] start = walls.getFirst(), next = walls.get(1);
-        float length = (float) Math.hypot(next[0] - start[0], next[1] - start[1]);
-        float ux = (next[0] - start[0]) / length, uy = (next[1] - start[1]) / length;
         List<float[]> laid = new ArrayList<>(roof.size());
         for (float[] corner : roof) {
-            if (origin != null) {
-                float[] v = deck(corner[0], corner[1], top, 1); roofUV(v, origin, roofAxis); laid.add(v); continue;
-            }
-            float dx = corner[0] - start[0], dy = corner[1] - start[1];
-            laid.add(vertex(corner[0], corner[1], top, 0, 0, 1, 1, (dx * ux + dy * uy) / ROOF_REPEAT,
-                  (dx * uy - dy * ux) / ROOF_REPEAT));
+            float[] v = deck(corner[0], corner[1], top, 1);
+            roofUV(v, origin, tunnel.roofAxis());
+            laid.add(v);
         }
         clippedPolygon(mesh, hex, ROOF, laid);
+        roofPlates(mesh, hex, roof, origin, tunnel.roofAxis(), top);
     }
 
     /** A short diagonal can disappear inside a broad coping; collapse that inset edge instead of folding it. */
@@ -3149,7 +4543,7 @@ final class BoardMultiHexBuilding {
         boolean[] collapsed = new boolean[size];
         for (int i = 0; i < size; i++) {
             lines.add(shifted(outline.get(i), outline.get((i + 1) % size),
-                  openings != null && openings.get(i) >= top - EPSILON ? 0 : BEVEL));
+                  openings.get(i) >= top - EPSILON ? 0 : BEVEL));
             roof.add(outline.get(i));
         }
         for (int remaining = size; remaining >= 3; remaining--) {
@@ -3311,66 +4705,64 @@ final class BoardMultiHexBuilding {
         return new OffsetOutline(result, heights);
     }
 
-    /** The same framed habitat facade on corridors and dome rings. Roof equipment is placed by the editor. */
-    private static List<Cap> facadeDetails(GeneratedMesh mesh, List<float[]> hex, float[] a, float[] b, float bottom, float top,
-          float phase, boolean startCorner, boolean endCorner, boolean majorPosts) {
+    /**
+     * The same framed habitat facade on corridors and dome rings: window bays of equal width between its ends or, at a
+     * corner, the post there, so no window is cut, and a pier on every other joint. Hex shares of a wall meet on a joint.
+     */
+    private static void facadeDetails(GeneratedMesh mesh, List<float[]> hex, float[] a, float[] b, float bottom, float top,
+          boolean startCorner, boolean endCorner) {
         float length = (float) Math.hypot(b[0] - a[0], b[1] - a[1]);
-        if (length < 1 || top - bottom < 2) { return List.of(); }
-        List<Cap> caps = new ArrayList<>();
+        float first = startCorner ? WALL_POST : 0, last = length - (endCorner ? WALL_POST : 0);
+        if (last - first < 1 || top - bottom < 2) { return; }
         float tx = (b[0] - a[0]) / length, ty = (b[1] - a[1]) / length;
-        float first = startCorner ? 1.7f : 0, last = length - (endCorner ? 1.7f : 0), pitch = LEVEL / 2;
+        int bays = Math.max(1, Math.round((last - first) / WALL_BAY));
+        float width = (last - first) / bays;
         for (float floor = (float) Math.floor(bottom / LEVEL) * LEVEL; floor < top; floor += LEVEL) {
             float low = Math.max(bottom, floor), high = Math.min(top, floor + LEVEL);
             if (high - low < 1) { continue; }
-            facadeStrip(mesh, hex, PIER, a, tx, ty, 0, length, .55f, 1.1f, low, low + .8f);
-            facadeStrip(mesh, hex, PIER, a, tx, ty, 0, length, .55f, 1.1f, high - .9f, high);
-            facadeStrip(mesh, hex, HARDWARE, a, tx, ty, 0, length, 1.06f, .08f, low + .6f, low + .76f);
-            if (high - low < 7 || length < 8) { continue; }
-            float sill = high - 5.2f, lintel = high - 2;
-            // Glass sits back from the deep sill and lintel, on a dark gasket. Its bounded UVs sample a complete
-            // pressure window from the habitat material rather than tiling its entire wall over each pane.
-            facadeStrip(mesh, hex, PIER, a, tx, ty, first, last, .2f, .45f, sill - .35f, lintel + .35f);
-            facadeStrip(mesh, hex, PIER, a, tx, ty, first, last, .5f, .7f, sill - .6f, sill);
-            facadeStrip(mesh, hex, PIER, a, tx, ty, first, last, .5f, .7f, lintel, lintel + .6f);
-            facadeStrip(mesh, hex, HARDWARE, a, tx, ty, first, last, .88f, .08f, sill - .22f, sill - .08f);
-            if (mesh.lod == LODS - 1) {
-                // From farthest the windows are one band, a window a bay.
-                window(mesh, hex, a, tx, ty, first, last, (phase + first) / pitch, (phase + last) / pitch, sill, lintel);
-                continue;
-            }
-            for (int bay = (int) Math.floor((phase + first) / pitch); bay * pitch < phase + last; bay++) {
-                float from = bay * pitch - phase + .8f, to = (bay + 1) * pitch - phase - .8f;
-                float lo = Math.max(first, from), hi = Math.min(last, to);
-                if (hi - lo < .1f) { continue; }
-                window(mesh, hex, a, tx, ty, lo, hi, (lo - from) / (to - from), (hi - from) / (to - from), sill, lintel);
-                float panelLow = low + .95f, panelHigh = sill - .85f;
-                if (panelHigh - panelLow > 2) {
-                    // Small physical lips and fasteners frame the neutral panel beneath each pressure window.
-                    for (float edge : new float[] { lo, hi }) {
-                        facadeStrip(mesh, hex, PIER, a, tx, ty, edge - .09f, edge + .09f, .16f, .18f, panelLow, panelHigh);
-                    }
-                    for (float z : new float[] { panelLow, panelHigh - .13f }) {
-                        facadeStrip(mesh, hex, HARDWARE, a, tx, ty, lo, hi, .21f, .10f, z, z + .13f);
-                        for (float edge : new float[] { lo + .35f, hi - .35f }) {
-                            fastener(mesh, hex, new Vector3(a[0] + tx * edge + ty * .28f,
-                                  a[1] + ty * edge - tx * .28f, z + .07f), new Vector3(ty, -tx, 0), .12f);
-                        }
-                    }
-                }
+            // From farthest a storey is a few triangles however long.
+            if (mesh.lod == LODS - 1) { storey(mesh, hex, a, tx, ty, first, last, bays, low, high, true); continue; }
+            for (int bay = 0; bay < bays; bay++) {
+                float middle = first + (bay + .5f) * width;
+                panel(mesh, hex, false, a[0] + tx * middle, a[1] + ty * middle, tx, ty, width, low, high);
             }
         }
-        // Positions come from the complete facade's phase, so a clipped hex share does not restart the bays.
-        for (int bay = (int) Math.floor((phase - .5f) / LEVEL); bay * LEVEL < phase + length + .5f; bay++) {
-            float at = bay * LEVEL - phase;
-            if (startCorner && at < 1.5f || endCorner && at > length - 1.5f) { continue; }
-            if (majorPosts && Math.floorMod(bay, 4) == 0 && (!startCorner || at > 4) && (!endCorner || at < length - 4)) {
-                caps.addAll(facadePost(mesh, hex, new float[] { a[0] + tx * at, a[1] + ty * at }, tx, ty, bottom, top, 1.3f, false));
-                continue;
-            }
+        for (int joint = startCorner ? 2 : 0; joint < (endCorner ? bays : bays + 2); joint += 2) {
+            float at = first + Math.min(joint, bays) * width;
             facadeStrip(mesh, hex, PIER, a, tx, ty, Math.max(0, at - .6f), Math.min(length, at + .6f),
                   .35f, 1.1f, bottom, top);
         }
-        return caps;
+    }
+
+    /**
+     * A facade's storey from {@code low} to {@code high}: its floor bands from {@code from} to {@code to} along the wall
+     * and the windows of its {@code bays} over their panels. {@code framed}: whether these are.
+     */
+    private static void storey(GeneratedMesh mesh, List<float[]> hex, float[] a, float tx, float ty, float from, float to,
+          int bays, float low, float high, boolean framed) {
+        facadeStrip(mesh, hex, PIER, a, tx, ty, from, to, .55f, 1.1f, low, low + .8f);
+        facadeStrip(mesh, hex, PIER, a, tx, ty, from, to, .55f, 1.1f, high - .9f, high);
+        facadeStrip(mesh, hex, HARDWARE, a, tx, ty, from, to, 1.06f, .08f, low + .6f, low + .76f);
+        float width = (to - from) / bays;
+        if (high - low < 7 || width < 3 * WALL_GAP) { return; }
+        float sill = high - 5.2f, lintel = high - 2;
+        // Glass sits back from the deep sill and lintel, on a dark gasket. Its bounded UVs sample a complete
+        // pressure window from the habitat material rather than tiling its entire wall over each pane.
+        facadeStrip(mesh, hex, PIER, a, tx, ty, from, to, .2f, .45f, sill - .35f, lintel + .35f);
+        facadeStrip(mesh, hex, PIER, a, tx, ty, from, to, .5f, .7f, sill - .6f, sill);
+        facadeStrip(mesh, hex, PIER, a, tx, ty, from, to, .5f, .7f, lintel, lintel + .6f);
+        facadeStrip(mesh, hex, HARDWARE, a, tx, ty, from, to, .88f, .08f, sill - .22f, sill - .08f);
+        if (mesh.lod == LODS - 1) {
+            // From farthest the windows are one band, a window a bay.
+            window(mesh, hex, a, tx, ty, from, to, 0, bays, sill, lintel);
+            return;
+        }
+        for (int bay = 0; bay < bays; bay++) {
+            float open = from + bay * width + WALL_GAP, close = open + width - 2 * WALL_GAP;
+            window(mesh, hex, a, tx, ty, open, close, 0, 1, sill, lintel);
+            // The panel's frame is under a third of a pixel wide where the middle level starts.
+            if (framed && mesh.lod == 0 && sill - low > 3.8f) { frame(mesh, hex, a, tx, ty, open, close, low + .95f, sill - .85f); }
+        }
     }
 
     /** Window glass on a facade from {@code from} to {@code to} along it, between sill and lintel; its texture from u0 to u1. */
@@ -3392,23 +4784,19 @@ final class BoardMultiHexBuilding {
               tx, ty, (to - from) / 2, depth / 2, bottom, top, true);
     }
 
-    /** One substantial pillar faces the corner's open space, including concave corners and raised-height steps. */
-    private static List<Cap> cornerPosts(GeneratedMesh mesh, List<float[]> hex, List<float[]> outline, List<Float> openings,
+    /** Small physical lips and fasteners frame the neutral panel beneath each pressure window. */
+    private static void frame(GeneratedMesh mesh, List<float[]> hex, float[] a, float tx, float ty, float from, float to,
           float bottom, float top) {
-        List<Cap> caps = new ArrayList<>();
-        for (int i = 0; i < outline.size(); i++) {
-            int before = (i + outline.size() - 1) % outline.size();
-            if (openings != null && (openings.get(before) >= top || openings.get(i) >= top)) { continue; }
-            float[] a = outline.get(before), b = outline.get(i), c = outline.get((i + 1) % outline.size());
-            Vector3 incoming = new Vector3(b[0] - a[0], b[1] - a[1], 0).nor();
-            Vector3 outgoing = new Vector3(c[0] - b[0], c[1] - b[1], 0).nor();
-            float turn = incoming.x * outgoing.y - incoming.y * outgoing.x;
-            if (Math.abs(turn) < .01f) { continue; }
-            float low = openings == null ? bottom : Math.max(bottom, Math.min(openings.get(before), openings.get(i)));
-            caps.addAll(cornerPost(mesh, hex, b, new Point(incoming.y, -incoming.x), new Point(outgoing.y, -outgoing.x),
-                  low, top, turn > 0));
+        for (float edge : new float[] { from, to }) {
+            facadeStrip(mesh, hex, PIER, a, tx, ty, edge - .09f, edge + .09f, .16f, .18f, bottom, top);
         }
-        return caps;
+        for (float z : new float[] { bottom, top - .13f }) {
+            facadeStrip(mesh, hex, HARDWARE, a, tx, ty, from, to, .21f, .10f, z, z + .13f);
+            for (float edge : new float[] { from + .35f, to - .35f }) {
+                fastener(mesh, hex, new Vector3(a[0] + tx * edge + ty * .28f, a[1] + ty * edge - tx * .28f, z + .07f),
+                      new Vector3(ty, -tx, 0), .12f);
+            }
+        }
     }
 
     private record Stem(List<float[]> outline, Point normal, float[] from, float[] to, float bottom) { }
@@ -3722,24 +5110,8 @@ final class BoardMultiHexBuilding {
             if (high - low < 6) { continue; }
             float panelLow = low + (footLamp && low <= bottom + EPSILON ? 2.1f : .75f);
             float panelHigh = high - (headLamp && high >= top - EPSILON ? 3.2f : .8f);
-            facadeStrip(mesh, hex, HARDWARE, a, tx, ty, at - half * .50f, at + half * .50f,
-                  front + .025f, .04f, panelLow, panelHigh);
-            for (float side : new float[] { -.60f, .60f }) {
-                facadeStrip(mesh, hex, PIER, a, tx, ty, at + half * (side - .075f), at + half * (side + .075f),
-                      front + .23f, .35f, panelLow, panelHigh);
-                facadeStrip(mesh, hex, HARDWARE, a, tx, ty, at + half * (side - .025f), at + half * (side + .025f),
-                      front + .405f, .025f, panelLow + .35f, panelHigh - .35f);
-            }
-            for (float end : new float[] { panelLow, panelHigh - .35f }) {
-                facadeStrip(mesh, hex, PIER, a, tx, ty, at - half * .675f, at + half * .675f,
-                      front + .23f, .35f, end, end + .35f);
-            }
-            for (float z : new float[] { low + .4f, high - .5f }) {
-                for (float offset : new float[] { -half * .7f, half * .7f }) {
-                    fastener(mesh, hex, new Vector3(a[0] + tx * (at + offset) + ty * (front + .08f),
-                          a[1] + ty * (at + offset) - tx * (front + .08f), z), new Vector3(ty, -tx, 0), .18f);
-                }
-            }
+            if (mesh.lod == LODS - 1) { inset(mesh, hex, a, tx, ty, at, panelLow, panelHigh, front, half); }
+            else { panel(mesh, hex, true, a[0] + tx * at + ty * front, a[1] + ty * at - tx * front, tx, ty, 2 * half, panelLow, panelHigh); }
         }
         if (top - bottom < 5) { return; }
         // Each exposed face has one head lamp and one small foot lamp, never another lamp at every storey.
@@ -3768,6 +5140,27 @@ final class BoardMultiHexBuilding {
         }
     }
 
+    /** The panel set into a storey of a post between its rails, with a bolt off each corner. */
+    private static void inset(GeneratedMesh mesh, List<float[]> hex, float[] a, float tx, float ty, float at,
+          float low, float high, float front, float half) {
+        facadeStrip(mesh, hex, HARDWARE, a, tx, ty, at - half * .50f, at + half * .50f, front + .025f, .04f, low, high);
+        for (float side : new float[] { -.60f, .60f }) {
+            facadeStrip(mesh, hex, PIER, a, tx, ty, at + half * (side - .075f), at + half * (side + .075f),
+                  front + .23f, .35f, low, high);
+            facadeStrip(mesh, hex, HARDWARE, a, tx, ty, at + half * (side - .025f), at + half * (side + .025f),
+                  front + .405f, .025f, low + .35f, high - .35f);
+        }
+        for (float end : new float[] { low, high - .35f }) {
+            facadeStrip(mesh, hex, PIER, a, tx, ty, at - half * .675f, at + half * .675f, front + .23f, .35f, end, end + .35f);
+        }
+        for (float z : new float[] { low - .35f, high + .3f }) {
+            for (float offset : new float[] { -half * .7f, half * .7f }) {
+                fastener(mesh, hex, new Vector3(a[0] + tx * (at + offset) + ty * (front + .08f),
+                      a[1] + ty * (at + offset) - tx * (front + .08f), z), new Vector3(ty, -tx, 0), .18f);
+            }
+        }
+    }
+
     private static void surfacePlate(GeneratedMesh mesh, List<float[]> hex, String material, Vector3 centre,
           Vector3 right, Vector3 up, float halfWidth, float halfHeight) {
         if (mesh.lod > 0) { return; }
@@ -3783,8 +5176,17 @@ final class BoardMultiHexBuilding {
         outward(mesh, material, hex, corners[0], corners[2], corners[3]);
     }
 
+    /** A bolt belongs whole to the hex its centre lies in. */
     private static void fastener(GeneratedMesh mesh, List<float[]> hex, Vector3 centre, Vector3 normal, float radius) {
-        if (mesh.lod > 0) { return; }
+        if (mesh.lod > 0 || hex != null && !GeneratedMesh.inside(hex, centre.x, centre.y)) { return; }
+        boolean up = normal.z > .9999f;
+        // An instance only turns about the upright axis, so those on a sloping shoulder stay in the mesh.
+        if (!up && Math.abs(normal.z) > .0001f) { bolt(mesh, centre, normal, radius); return; }
+        mesh.bolts.add(new GeneratedMesh.Bolt(new Vector3(centre), up ? 0 : (float) Math.atan2(normal.y, normal.x),
+              new GeneratedMesh.Head(radius, up)));
+    }
+
+    private static void bolt(GeneratedMesh mesh, Vector3 centre, Vector3 normal, float radius) {
         Vector3 right = new Vector3(normal).crs(Math.abs(normal.z) < .9f ? Vector3.Z : Vector3.X).nor();
         Vector3 up = new Vector3(normal).crs(right).nor();
         Vector3 head = new Vector3(centre).mulAdd(normal, radius * .45f);
@@ -3804,7 +5206,7 @@ final class BoardMultiHexBuilding {
                 edge[j] = vertex(p.x, p.y, p.z, normal.x, normal.y, normal.z, 1,
                       (float) Math.cos(angle) * radius / 12, (float) Math.sin(angle) * radius / 12);
             }
-            outward(mesh, HARDWARE, hex, washer, rim[0], rim[1]);
+            outward(mesh, HARDWARE, null, washer, rim[0], rim[1]);
             Vector3 bevel = new Vector3(base[1]).sub(base[0]).crs(new Vector3(raised[1]).sub(base[0])).nor();
             float[][] side = new float[4][];
             Vector3[] points = { base[0], base[1], raised[1], raised[0] };
@@ -3812,9 +5214,9 @@ final class BoardMultiHexBuilding {
                 Vector3 p = points[j];
                 side[j] = vertex(p.x, p.y, p.z, bevel.x, bevel.y, bevel.z, 1, 0, 0);
             }
-            outward(mesh, HARDWARE, hex, side[0], side[1], side[2]);
-            outward(mesh, HARDWARE, hex, side[0], side[2], side[3]);
-            outward(mesh, HARDWARE, hex, middle, edge[0], edge[1]);
+            outward(mesh, HARDWARE, null, side[0], side[1], side[2]);
+            outward(mesh, HARDWARE, null, side[0], side[2], side[3]);
+            outward(mesh, HARDWARE, null, middle, edge[0], edge[1]);
         }
     }
 
@@ -3856,12 +5258,12 @@ final class BoardMultiHexBuilding {
     }
 
     /** A strut standing proud of the glass: its outer face and, but at the farthest level, its two sides. */
-    private static void strut(GeneratedMesh mesh, List<float[]> hex, Vector3 a, Vector3 b, Vector3 centre, int lod) {
+    private static void strut(GeneratedMesh mesh, List<float[]> hex, Dome dome, Vector3 a, Vector3 b, float gauge, int lod) {
         Vector3 along = new Vector3(b).sub(a);
         float length = along.len();
         along.scl(1 / length);
-        Vector3 out = new Vector3(a).add(b).scl(.5f).sub(centre).nor();
-        Vector3 side = new Vector3(along).crs(out).nor().scl(STRUT_WIDTH / 2);
+        Vector3 out = dome.normal(new Vector3(a).add(b).scl(.5f));
+        Vector3 side = new Vector3(along).crs(out).nor().scl(STRUT_WIDTH * gauge / 2);
         Vector3 rise = new Vector3(out).scl(STRUT_OUT), sink = new Vector3(out).scl(-STRUT_IN);
         quad(mesh, hex, a, b, new Vector3(side).add(rise), new Vector3(side).scl(-1).add(rise), out, length);
         if (lod == LODS - 1) { return; }
@@ -3914,20 +5316,6 @@ final class BoardMultiHexBuilding {
             float[] td = vertex(x + inner * ca, y + inner * sa, top, 0, 0, 1, 1, u0, .2f);
             mesh.clipped(FRAME, hex, ta, tb, tc);
             mesh.clipped(FRAME, hex, ta, tc, td);
-            // A concrete collar round the ring beam, lower than it: the foot's stepped base.
-            float collar = (dome.radius() + 4.6f) * grow, step = dome.foot() + 1.6f;
-            mesh.clipped(PLINTH_MATERIAL, hex, vertex(x + collar * ca, y + collar * sa, bottom, ca, sa, 0, .75f, u0, 0),
-                  vertex(x + collar * cb, y + collar * sb, bottom, cb, sb, 0, .75f, u1, 0),
-                  vertex(x + collar * cb, y + collar * sb, step, cb, sb, 0, .95f, u1, .13f));
-            mesh.clipped(PLINTH_MATERIAL, hex, vertex(x + collar * ca, y + collar * sa, bottom, ca, sa, 0, .75f, u0, 0),
-                  vertex(x + collar * cb, y + collar * sb, step, cb, sb, 0, .95f, u1, .13f),
-                  vertex(x + collar * ca, y + collar * sa, step, ca, sa, 0, .95f, u0, .13f));
-            mesh.clipped(PLINTH_MATERIAL, hex, vertex(x + collar * ca, y + collar * sa, step, 0, 0, 1, 1, u0, 0),
-                  vertex(x + collar * cb, y + collar * sb, step, 0, 0, 1, 1, u1, 0),
-                  vertex(x + outer * cb, y + outer * sb, step, 0, 0, 1, 1, u1, .27f));
-            mesh.clipped(PLINTH_MATERIAL, hex, vertex(x + collar * ca, y + collar * sa, step, 0, 0, 1, 1, u0, 0),
-                  vertex(x + outer * cb, y + outer * sb, step, 0, 0, 1, 1, u1, .27f),
-                  vertex(x + outer * ca, y + outer * sa, step, 0, 0, 1, 1, u0, .27f));
             // Its inner face, seen through the glass, but at the farthest level.
             if (lod == LODS - 1) { continue; }
             float[] ia0 = vertex(x + inner * ca, y + inner * sa, bottom, -ca, -sa, 0, .8f, u0, 0);
@@ -3939,22 +5327,73 @@ final class BoardMultiHexBuilding {
         }
     }
 
-    /** A biodome's garden floor: just above the plinth's deck. */
-    private static float floor(Dome dome) { return dome.foot() + .4f; }
+    /** A dome's floor: just below its glass, where the sun reaches it. */
+    private static float floor(Dome dome) { return Math.max(dome.foot() + .4f, dome.ring() - 6); }
 
-    /** A biodome's planted floor inside its ring. */
-    private static void garden(GeneratedMesh mesh, Dome dome) {
-        int segments = Math.max(24, dome.frequency() * 10);
+    /** A dome's floor inside its ring: paved, its plots a step above the streets. */
+    private static void floor(GeneratedMesh mesh, List<float[]> hex, Design design, Dome dome) {
         float radius = dome.radius() - 1.4f, z = floor(dome);
-        float[] middle = vertex(dome.x(), dome.y(), z, 0, 0, 1, 1, 0, 0);
-        List<float[]> hex = hex();
-        for (int segment = 0; segment < segments; segment++) {
-            double a = 2 * Math.PI * segment / segments, b = 2 * Math.PI * (segment + 1) / segments;
-            float ax = radius * (float) Math.cos(a), ay = radius * (float) Math.sin(a);
-            float bx = radius * (float) Math.cos(b), by = radius * (float) Math.sin(b);
-            mesh.clipped(GARDEN, hex, middle, vertex(dome.x() + ax, dome.y() + ay, z, 0, 0, 1, 1, ax / 24, ay / 24),
-                  vertex(dome.x() + bx, dome.y() + by, z, 0, 0, 1, 1, bx / 24, by / 24));
+        sector(mesh, hex, dome, PAVING, design == Design.BIODOME ? new float[] { .66f, .84f, .72f } : new float[] { .8f, .9f, .92f }, z, 0, radius, 0, 2 * Math.PI, 0);
+        for (Plot plot : plots(design, dome)) {
+            switch (plot.use()) {
+                case LAWN, WATER -> plot(mesh, hex, dome, plot, LAWN, new float[] { 2, 3.3f, 1.2f }, z);
+                case FARM -> {
+                    // A park's beds stand on turf, a colony's on earth.
+                    if (design == Design.BIODOME) { plot(mesh, hex, dome, plot, LAWN, new float[] { 1.7f, 2.4f, 1.3f }, z); }
+                    else { plot(mesh, hex, dome, plot, PLINTH_MATERIAL, new float[] { .72f, .57f, .36f }, z); }
+                }
+                case HOMES, WORKS -> plot(mesh, hex, dome, plot, DECK, new float[] { 1.6f, 1.6f, 1.55f }, z);
+            }
+            if (plot.use() == Use.WATER) {
+                pond(mesh, hex, dome, plot, PLINTH_MATERIAL, new float[] { 1.25f, 1.15f, .95f }, z + .45f, 1.16f);
+                pond(mesh, hex, dome, plot, WATER, new float[] { .75f, 1.3f, 1.3f }, z + .6f, 1);
+            }
         }
+    }
+
+    private static void pond(GeneratedMesh mesh, List<float[]> hex, Dome dome, Plot plot, String material, float[] colour, float z, float size) {
+        float[] middle = null, before = null;
+        for (int step = 0; step <= 36; step++) {
+            double turn = Math.PI / 18 * step;
+            float reach = plot.pond(turn) * size, x = plot.pondX() + reach * (float) Math.cos(turn), y = plot.pondY() + reach * (float) Math.sin(turn);
+            float[] at = paved(dome, x, y, z, colour);
+            if (middle == null) { middle = paved(dome, plot.pondX(), plot.pondY(), z, colour); }
+            else { mesh.clipped(material, hex, middle, before, at); }
+            before = at;
+        }
+    }
+
+    private static void plot(GeneratedMesh mesh, List<float[]> hex, Dome dome, Plot plot, String material, float[] colour, float floor) {
+        sector(mesh, hex, dome, material, colour, floor + .3f, plot.inner(), plot.outer(), plot.from(), plot.to(), plot.verge());
+    }
+
+    /** A flat ring sector about a dome's centre, its sides {@code verge} inside the angles' lines, cut to the hex. */
+    private static void sector(GeneratedMesh mesh, List<float[]> hex, Dome dome, String material, float[] colour, float z, float inner,
+          float outer, double from, double to, float verge) {
+        double low = inner > 0 ? Math.asin(Math.min(1, verge / inner)) : 0, high = Math.asin(Math.min(1, verge / outer));
+        int steps = Math.max(1, (int) Math.ceil((to - from) / Math.toRadians(8)));
+        float[][] before = null;
+        for (int step = 0; step <= steps; step++) {
+            double share = (double) step / steps;
+            // A narrow plot's inner sides meet before its inner edge: it ends in a point.
+            double a = low * 2 >= to - from ? (from + to) / 2 : from + low + (to - from - 2 * low) * share;
+            double b = from + high + (to - from - 2 * high) * share;
+            float start = low * 2 >= to - from && inner > 0 ? (float) Math.max(inner, verge / Math.sin((to - from) / 2)) : inner;
+            float[][] at = { paved(dome, start, a, z, colour), paved(dome, outer, b, z, colour) };
+            if (before != null) {
+                mesh.clipped(material, hex, before[0], before[1], at[1]);
+                if (start > 0) { mesh.clipped(material, hex, before[0], at[1], at[0]); }
+            }
+            before = at;
+        }
+    }
+
+    private static float[] paved(Dome dome, float from, double angle, float z, float[] colour) {
+        return paved(dome, from * (float) Math.cos(angle), from * (float) Math.sin(angle), z, colour);
+    }
+
+    private static float[] paved(Dome dome, float x, float y, float z, float[] colour) {
+        return new float[] { dome.x() + x, dome.y() + y, z, 0, 0, 1, colour[0], colour[1], colour[2], 1, x / 24, y / 24 };
     }
 
     /** A vertex in RigidGlb's layout: position, normal, colour (grey shade, opaque), UV. */

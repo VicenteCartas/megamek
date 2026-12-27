@@ -13,8 +13,6 @@ vec3 towardEye(vec3 point) {
     return normalize(orthographicView() ? axis : u_eye - point);
 }
 
-vec2 shadowOffset = vec2(0.0);
-
 // Compare four adjacent 2x2 gathers on the receiver plane. Distance is measured in units
 // of two shadow texels along the light axis. Only XY is cropped in the near map.
 vec2 receiverGradient = vec2(0.0);
@@ -23,6 +21,20 @@ vec2 receiverPlane(vec3 face, vec3 light) {
     vec2 axis = vec2(dot(face, u_light[0].xyz), -dot(face, u_light[1].xyz));
     return axis * (.5 / (length(u_light[0].xyz) * max(facing, .12)));
 }
+
+// The smooth normal of sculpted ground, zero on everything else. Some of its facets stand edge-on to the sun although the
+// slope as a whole is lit. Look their shadow up beside the surface, or each would print its own depth steps on itself.
+// The shift follows the smooth normal: chosen by facet, it would cut the shade along their edges.
+vec3 terrainSlope = vec3(0.0);
+vec2 edgeOnShift() {
+    float edgeOn = 1.0 - smoothstep(.15, .60, dot(terrainSlope, -normalize(u_light[2].xyz)));
+    vec2 aside = vec2(dot(terrainSlope, u_light[0].xyz), -dot(terrainSlope, u_light[1].xyz));
+    return aside * (3.0 * edgeOn / length(u_light[0].xyz));
+}
+
+// Metres of ground toward the sun which the receiver sees past. A facet turned away from the sun on a slope which is lit as
+// a whole would lie in its own shade, a dark patch with straight edges.
+float ownShade = 0.0;
 
 vec4 tent(vec4 distance, float width) {
     return max(width - distance, vec4(0.0));
@@ -63,27 +75,18 @@ float filteredShadow(sampler2D map, vec2 p, float ref, float texels) {
     float separation = dot(probe, distances) / max(count, .25);
     // The close map can resolve subpixel twigs. Integrate their coverage over a scene
     // pixel as the camera turns, using the depths already gathered for the blocker search.
-    float support = texels > size ? 1.72 : 1.15;
-    float width = clamp(.5 + .0093 * separation, support, 2.0);
+    // On the wide map the same width hides the texel steps along a slanting edge.
+    float width = clamp(.5 + .0093 * separation, 1.72, 2.0);
     vec4 x = tent(abs(dx), width);
     vec4 y = tent(abs(dy), width);
     return dot(x, lit * y) / (dot(x, vec4(1.0)) * dot(y, vec4(1.0)));
-}
-
-// At grazing incidence the depth difference across a single shadow texel can exceed
-// the depth bias. Move the lookup along the projected face normal by at most the
-// filter's diagonal, in texels of each shadow map. Both light axes have equal scale.
-vec2 terrainShadowOffset(vec3 face) {
-    float grazing = 1.0 - smoothstep(0.0, .45, abs(dot(face, normalize(u_light[2].xyz))));
-    vec2 projected = vec2(dot(face, u_light[0].xyz), -dot(face, u_light[1].xyz));
-    return projected * (1.35 * grazing / length(u_light[0].xyz));
 }
 
 // Four depth comparisons combined using the subtexel position, including on portability devices.
 float shadowVisibility(sampler2D depthsMap, vec3 q, float bias, float scale) {
     float size = float(textureSize(depthsMap, 0).x);
     float ref = q.z - bias / size;
-    vec2 p = q.xy * size - 0.5 + shadowOffset;
+    vec2 p = q.xy * size - 0.5 + edgeOnShift();
     if (u_filters >= 2.0) { return filteredShadow(depthsMap, p, ref, size * scale); }
     vec2 f = fract(p);
     // Gather the footprint at its centre. Using q.xy directly can round across a texel before fract(p) does.
@@ -96,6 +99,7 @@ float visibilityAt(vec3 lightClip, float NoL) {
     vec3 q = lightClip * 0.5 + 0.5;
     q.y = 1.0 - q.y;
     if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) { return 1.0; }
+    q.z -= ownShade * .5 * u_boardScale.z * length(u_light[2].xyz);
     float bias = 0.35 + (1.0 - NoL) * 1.3;
     if (u_shadowCrop.w > 0.0) {
         vec2 scaled = lightClip.xy * u_shadowCrop.z;

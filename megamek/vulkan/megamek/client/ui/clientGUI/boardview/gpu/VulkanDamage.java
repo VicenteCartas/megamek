@@ -76,7 +76,7 @@ final class VulkanDamage implements AutoCloseable {
 
     private record Model(int owner, VulkanBuildingPick part, VulkanBuildingPick.Faces faces)
           implements GpuScarPainter.Triangles {
-        @Override public int size() { return faces.indices().length; }
+        @Override public int size() { return faces.size(); }
         @Override public Vector3 point(int index, Vector3 out) {
             return faces.vertex(index, out).mul(part.transform());
         }

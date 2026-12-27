@@ -79,7 +79,7 @@ record PreparedTerrain(Map<Coords, BoardSurface> surfaces, WaterField water, Wat
         chunkTiles.parallelStream().forEach(tile -> settings.run(() -> obstacles.run(() -> {
             check.run();
             BoardSurface surface = surfaces.get(tile.coords());
-            if (!surface.farHex() && (surface.relief.sculpted() || BoardGeometry.tuning().stepsBetweenTops())) {
+            if (!surface.farHex() && (surface.relief.sculpted() || BoardGeometry.tuning().transitions())) {
                 surface.walls(scene, floor, surfaces);
             }
             progress.advance();
@@ -92,6 +92,10 @@ record PreparedTerrain(Map<Coords, BoardSurface> surfaces, WaterField water, Wat
             check.run();
             BoardSurface surface = surfaces.get(tile.coords());
             topography.put(surface.tile.coords(), BoardTacticalGeometry.Surface.of(surface, scene, floor));
+            // The packing thread places the loose stones and shrubs after this section's shared footprints are gone.
+            if (tile.features().stream().anyMatch(feature -> feature.kind() == BoardScene.FeatureKind.SCATTER)) {
+                surface.relief.prepareObstacles();
+            }
             if (surface.relief.sculpted()) {
                 sculpts.put(surface.tile.coords(), TerrainSculpt.prepare(scene, surface.tile, surface, floor, lod, surfaces));
             } else {

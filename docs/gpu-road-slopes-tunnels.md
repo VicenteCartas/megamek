@@ -27,6 +27,10 @@ Two connected carriageways meet at one height on their shared edge (`BoardRoadGr
 
 - A junction (three or more exits) keeps its level; the road beyond it carries the whole ramp.
 - Two junctions, or two ordinary roads, meet halfway.
+- The ground under a building or a fuel tank keeps its level, with or without a road of its own, so no ramp is cut into
+  it: the road beyond its edge carries the whole ramp, and the fitted paving keeps to the hex's edge there
+  (`BoardRoadGrade.openings`). Between two such hexes on concrete the step stays, closed by its cast wall; on natural
+  ground they share the ramp, as a natural road coming down to a building does.
 - A road ending at unpaved dry ground within two levels carries the whole ramp to that ground's level; the
   unpaved hex keeps its shape. A roadless concrete apron within two levels is graded like a road.
 - `BoardSurface.roadEdgeElevation` answers the same question for any caller, with a connected deck's height first.
@@ -34,7 +38,8 @@ Two connected carriageways meet at one height on their shared edge (`BoardRoadGr
 
 Where two hexes share a ramp, each climbs over its outer `SHARED_RAMP` (30%) of the hex width and keeps the middle
 40% level. A road carrying a whole ramp starts at its centre. A climbing return turn runs straight in to the centre
-and out again, and the wedge between its two ramps is reserved with them. A junction keeps its core
+and out again. In Classic the wedge between its two ramps is reserved with them, as it is on Enhanced's concrete where
+both ramps reach one level; Enhanced's natural ground banks to both instead. A junction keeps its core
 (`BoardRoad.CORRIDOR`, 55% of each arm's run; 75% for roundabouts) and ramps on its straight arms. A bridge approach
 keeps the deck's plane over the inset half of the hex, as `BoardBridgeFooting` builds it.
 
@@ -71,7 +76,10 @@ and use the column's wall art. A neighbour's wide corridor reserves its sliver o
   wall's top recedes, so the wall stays low. The relief decides where (`BoardRelief.walled`): only where the wall
   saves the slope at least a verge of ground, along runs of at least `WALL_PANELS` panels through the steps' corners;
   shorter stretches, ramps through the road's own hex and taller cliffs recede as without walls. The bank keeps the
-  walled slopes standing up to the wall's top, and each run of panels continues one panel past either end.
+  walled slopes standing up to the wall's top, also one grid cell inside the road's edge, where the reserved ground is
+  cut away afterwards: the slope meets the backs of the panels in one line. Every hex builds the panels on its own
+  ground, along the whole walled run, so a wall goes on across hex borders without a gap or a second wall. Round a bend
+  each panel reaches half way to the next.
   Rounding-width seams between adjoining road mouths produce no soil cut faces and do not split the wall run;
   panels keep the same five-centimetre joints through those mouths.
 - Concrete is cut vertically. A road ramping across the edge of concrete, and not also between natural hexes, is

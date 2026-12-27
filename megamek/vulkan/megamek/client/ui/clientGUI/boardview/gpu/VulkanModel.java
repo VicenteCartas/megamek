@@ -22,7 +22,11 @@ import org.megamek.render.math.Vector3;
 /**
  * Welded model-space geometry. Each range owns the vertices first introduced by its material.
  */
-record VulkanModel(float[] vertices, int[] indices, float[] bounds, BoundingBox box, List<Range> ranges) {
+record VulkanModel(VulkanPackedMesh mesh, float[] bounds, BoundingBox box, List<Range> ranges) {
+    VulkanModel(float[] vertices, int[] indices, float[] bounds, BoundingBox box, List<Range> ranges) {
+        this(new VulkanPackedMesh(vertices, vertices.length, RigidGlb.STRIDE, indices, indices.length), bounds, box, ranges);
+    }
+
     record Range(int first, int end, Material material, float[] facets) { }
 
     /** Model-space geometry only. Glass follows the frame's placements in a separate pass. */
@@ -34,6 +38,14 @@ record VulkanModel(float[] vertices, int[] indices, float[] bounds, BoundingBox 
             var panes = source.blends.isEmpty() ? null : new Builder();
             var solid = VulkanModel.from(source, frame, panes);
             return new Parts(solid, panes == null || panes.empty() ? null : panes.build());
+        }
+
+        /** As {@link VulkanModel#baked}, with the panes apart. */
+        static Parts baked(RigidGlb.Data data) {
+            var solid = new Builder();
+            var panes = new Builder();
+            solid.add(data, Vector3.Zero, panes);
+            return new Parts(solid.empty() ? null : solid.build(), panes.empty() ? null : panes.build());
         }
 
         /** Cut walls are already in kit space. Group the original streams without welding a temporary indexed kit. */
@@ -64,7 +76,7 @@ record VulkanModel(float[] vertices, int[] indices, float[] bounds, BoundingBox 
     }
 
     long bytes() {
-        long size = 192L + 4L * (vertices.length + indices.length);
+        long size = 256L + mesh.bytes();
         for (var range : ranges) { size += 256L + (range.facets() == null ? 0 : 4L * range.facets().length); }
         return size;
     }
@@ -409,7 +421,7 @@ record VulkanModel(float[] vertices, int[] indices, float[] bounds, BoundingBox 
         Vector3 center = box.getCenter(new Vector3());
         float radius = center.dst(box.max);
         if (!(radius > 0 && Float.isFinite(radius))) { throw new IllegalStateException("Invalid kit bounds"); }
-        return new VulkanModel(packed.shrink(), indices.shrink(),
+        return new VulkanModel(new VulkanPackedMesh(packed.items, packed.size, RigidGlb.STRIDE, indices.items, indices.size),
               new float[] { center.x, center.y, center.z, radius }, box, List.copyOf(ranges));
     }
 
@@ -430,13 +442,16 @@ record VulkanModel(float[] vertices, int[] indices, float[] bounds, BoundingBox 
         return ranges.size() == 1 && VulkanTextures.impostor(ranges.getFirst().material().id());
     }
 
-    int packedSize() { return Math.multiplyExact(vertices.length / RigidGlb.STRIDE, 16); }
+    int corners() { return mesh.order().size(); }
+
+    int packedSize() { return Math.multiplyExact(mesh.floats() / RigidGlb.STRIDE, 16); }
 
     /** Return whether any packed material references the paint and emission table. */
     boolean appendTo(VulkanTextures textures, FloatArray stream, boolean projected, int treeLevel) {
         boolean usesTable = false;
         int offset = stream.size;
         int count = packedSize();
+        float[] vertices = mesh.unpack();
         float[] result = stream.ensureCapacity(count);
         stream.size = Math.addExact(offset, count);
         for (var range : ranges) {

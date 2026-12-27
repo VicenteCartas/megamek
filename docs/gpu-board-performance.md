@@ -21,6 +21,17 @@ of a terrain given none in that JVM, for tests. Quality leaves the render resolu
 share their programs, so a switch between them links nothing; a change of a define or program switch rebuilds the
 shaders behind the loading stage.
 
+Medium shows the same ground as High. Which materials lie on a hex belongs to the board, not to its quality, so the
+second ground layer is on in both: a desert keeps its stony flats, a meadow its worn patches, a river its gravel. With
+the layer off, as Medium had it before, Desert Mountain 1 was one flat colour, 7% lighter; its mean difference from High
+fell from 11.1 (isometric) and 12.6 (top view) of 255 to 1.9 and 1.2. Only Low still leaves the layer out. It costs
+Medium about 0.6 ms a frame on Desert Mountain 1 and 2 to 3 ms on Grassland 2 (3840x2160, RTX 4070 Laptop, frame times
+of 17 to 34 ms with a synchronous readback and other programs on the GPU); High takes another 2.5 to 4 ms on Grassland 2.
+Medium saves on shadows, ambient occlusion, sky and water reflections, terrain detail, filtering and grass blades.
+
+The rest of this section was measured on the former OpenGL renderer. The switches kept their meaning; its shader shortcuts
+in the list below are gone.
+
 High enables high shadows, specular anti-aliasing, terrain parallax and ambient occlusion (AO). Tessellation stays
 off in all three presets. Medium and Low have cheaper shading and the relief pre-pass on, detail scale 3, terrain filtering
 x2. Medium draws 60% of the meadow's blades, Low none and 75% of a field's plants, each survivor wider
@@ -437,6 +448,41 @@ Tried on the same board and not kept (2026-11-10):
 - Six or eight sections in flight for four: terrain build 14.8 against 14.8 s over six alternating loads each. The
   render thread waits for workers mostly before the first sections arrive, which more sections at once do not hasten.
 
+## Board loading in Vulkan, buildings and industry (2026-12-27)
+
+Building the scene of a city or a base in the Vulkan view was limited by the thread that packs the meshes and by memory.
+What changed:
+
+- **Meshes at rest are packed** (`VulkanPackedMesh`): each vertex keeps only the words that differ from the one before,
+  bit for bit. Every ground section and model is held twice while the board is packed for the device.
+- **Picking keeps plain numbers** (`BoardTacticalGeometry.Surface`): a hex's faces stay packed until something reads them,
+  and its boulders' faces are not made before then.
+- **Domes and industry share models**: their bolts, window bays, valves and pipe joints are instances of one model instead
+  of triangles in every hex.
+- **A placed object's models are read on every core** before the packing thread places them (`VulkanProps.readObjects`),
+  and a texture's place inside the data folder is checked once a session, not once a model (`RigidGlb.imagePath`).
+- **Loose stones and shrubs** check what stands in their way with their section's shared footprints
+  (`BoardRelief.prepareObstacles`), not with their own copy.
+- **The pipeline cache drops itself when it is full** (`VulkanPipelineCache`). The driver never forgets a pipeline, so the
+  file filled up with shaders of older versions and new ones were no longer saved. The start after that compiles again.
+
+Building the scene, two alternating runs each, 4 GB heap, RTX 4070 Laptop, High. The old Koryo load runs short of memory,
+so its time varies widely (39 s on average in earlier rounds).
+
+| Board | Committed version | With all of it |
+| --- | --- | --- |
+| `Derv_Maps/35x35 Koryo` (city and maglev) | 26.0 and 45.9 s | 20.9 and 21.6 s |
+| `Alien Worlds/32x17 Lunar Base` | 12.5 and 12.8 s | 6.1 and 6.6 s |
+
+Measured before the objects were read on every core: `16x17 Red Base` 6.7 to 4.5 s, and `Map Set 5/16x17 Large Mountain 1`
+4.1 to 4.8 s, within the runs' spread. A small board without buildings gains nothing. `152x176 Tian-Tan Industrial Center`
+ran out of memory before and now loads in 71 s with a fresh pipeline cache.
+
+What Koryo still spends (profiled): the main thread waits 8 s for the ground sections and 3 s for the building kits, then
+packs buildings and ground for about 5 s and textures for about 1 s. The workers' time has no single large item left. The
+fitted concrete outline (`BoardConcrete`) is built once by one worker while the others wait, about 1.5 s, and the Java
+compiler keeps about four cores busy through the first load of a session.
+
 ## Preparation and replacement
 
 `BoardSource` publishes immutable scene/frame data. `GpuTerrain` captures that
@@ -507,6 +553,22 @@ models and mesh uploads have separate labels. Each job owns its progress and
 publishes immutable snapshots; superseded jobs cannot overwrite a newer build's
 status. Display updates occur between frames, so a single synchronous GL operation
 can still pause the display until it returns.
+
+## Relief on cliffs and scree (2026-12-26)
+
+Bare rock and fallen stone march through their height maps ([parallax](gpu-board-materials.md#parallax)). Median frame
+times on Large Mountain 1, High, 3840x2160, RTX 4070 Laptop, with a synchronous readback, two runs each, the shaders
+without and with the march (the rest of that day's cliff changes included):
+
+| View | Without | With |
+| --- | --- | --- |
+| Close to a cliff that fills the picture | 26.8 to 27.6 ms | 30.9 to 32.0 ms |
+| About 200 m across | 31.7 to 32.3 ms | 35.9 to 37.7 ms |
+| Whole map | 18.6 to 19.4 ms | about 20.2 ms |
+
+On the Moon calibration board the difference stayed within the runs' spread. Fewer steps, or no shade inside the relief,
+were not measurably faster, so both stayed. At Low the same three views took 25.4, 23.1 and 18.6 ms with the march and
+23.9, 21.7 and 17.0 ms without. The quality switch **Relief on rock** (`BoardSwitch.ROCK_RELIEF`) is therefore off in Low.
 
 ## Coverage stencil flags near water (2026-10-08)
 
@@ -964,7 +1026,7 @@ a 1080p window. A chunk replacement adds 3-6 ms there, the shadow map
 The figures below describe the previous atlas implementation with one far level. The current building models have two,
 below 80 and below 24 pixels a hex, of selected geometry that shares the near materials (`gpu-modular-buildings.md` has
 their triangle counts). See the
-[material guide](gpu-board-materials.md) and `mm-data/tools/materials/AUDIT.md` for the
+[material guide](gpu-board-materials.md) for the
 comparison and the current costs.
 
 Every bays kit but the placeholders draws a closed outer hull below 80 pixels a hex (`TreeLod.PROPS`; the kit README's
@@ -1096,14 +1158,23 @@ frames under the loading stage still switch at once.
 
 The Lunar Base (`Alien Worlds/32x17 Lunar Base.board2`: 21 glass-dome, 29 biodome and 48 habitat hexes). A dome share
 (`BoardMultiHexBuilding`) has three levels (gpu-board.md, "Multi-hex domes"); triangles a share, without its glass
-(42 a glass dome's, 24 a biodome's, one level; `work/far-domes/.../ZzDomeStats`):
+(42 a glass dome's, 24 a biodome's, one level; `work/far-domes/.../ZzDomeStats`), as measured in October:
 
 | Design | Near | Far before (one level) | 80-24 pixels a hex | Below 24 |
 | --- | --- | --- | --- | --- |
 | glass dome | 9,525 | 8,926 | 2,049 | 996 |
 | biodome | 9,093 | 8,861 | 1,857 | 915 |
 
-The near level's vertices are unchanged (digests of every share's near level and glass). Of its 463,729 triangles,
+The domes were rebuilt in December 2026 after the printed Lunar Base map, with equipment on their roofs and a furnished
+floor. Bolts (96 a biodome share, 159 a glass dome's) and equipment are now instances of shared models. Triangles a share
+on the same board (now 29 biodome and 21 glass-dome hexes), without the glass (81 and 76) and the bolts:
+
+| Design | Shell near / 80-24 / below 24 | Equipment near / 80-24 / below 24 |
+| --- | --- | --- |
+| glass dome | 4,482 / 2,214 / 1,071 | 4,097 / 646 / 302 |
+| biodome | 2,788 / 1,564 / 631 | 1,897 / 314 / 141 |
+
+The October changes in detail: the near level's vertices stayed the same (digests of every share's near level and glass). Of its 463,729 triangles,
 310,181 were fasteners and trim plates. The first far level keeps the struts whole and the facades' relief as lines:
 those were its largest pops. The lunar habitat kit (`HabitatKit`) draws, a hex of four storeys and the roof, Angled lone /
 in a run / inside a block, 3,976 / 1,092 / 180 triangles near and 1,104 / 468 / 90 far (its far level before: 3,304 /

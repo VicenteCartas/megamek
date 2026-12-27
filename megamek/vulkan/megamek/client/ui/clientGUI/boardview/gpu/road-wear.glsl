@@ -104,7 +104,7 @@ float asphaltWear(vec2 m, float pixel, vec2 heading, float lane, float hub, vec2
     float grit = smoothstep(.82, .99, lane) * smoothstep(.3, .7, fine) * .55 * marks;
     albedo = mix(albedo, toLinear(vec3(.44, .41, .36)) * (.8 + .4 * grain), grit);
     surface.g = mix(surface.g, .95, grit);
-    float crack = 0.0, sealant = 0.0, fresh = 0.0, seam = 0.0, cut = 0.0, pit = 0.0, skid = 0.0, stain = 0.0;
+    float crack = 0.0, sealant = 0.0, fresh = 0.0, seam = 0.0, pit = 0.0, skid = 0.0, stain = 0.0;
     if (pixel < .35) {
         // The longitudinal joint between the lanes opens in stretches (the lane edge also runs along the kerb).
         float joint = wearLine((1.0 - lane) * LANE_METRES, .008 + .01 * decay, pixel);
@@ -132,15 +132,15 @@ float asphaltWear(vec2 m, float pixel, vec2 heading, float lane, float hub, vec2
                       * smoothstep(-7.0, -5.5, -(abs(v) + k.y * 3.0)) * marks * (1.0 - seamed(r, heading, border, .2));
                 if (k.x < .45) sealant = max(sealant, line); else crack = max(crack, line);
             } else if (kind < .78) {
-                // A repair (a rectangle of newer asphalt) or a trench across the road, refilled with asphalt or
-                // concrete; their saw cuts are sealed.
+                // A repair (a rectangle of newer asphalt) or a refilled trench across the road; their saw cuts are
+                // sealed.
                 vec2 extent = kind < .75 ? vec2(.7 + 2.2 * k.y, .6 + 1.6 * k.z) : vec2(.3 + .25 * k.y, 7.0);
                 float inside = min(extent.x - abs(u), extent.y - abs(v));
                 if (inside < -.05) continue;
                 // A trench along a hex border is not dug (seamed).
                 float keep = kind < .75 ? 1.0 : 1.0 - seamed(r, heading, border, extent.x);
                 float area = clamp(inside / pixel + .5, 0.0, 1.0) * keep;
-                if (kind > .75 && k.w < .5) cut = max(cut, area); else fresh = max(fresh, area);
+                fresh = max(fresh, area);
                 seam = max(seam, wearLine(inside, .025, pixel) * keep);
             } else if (kind < .78 + .1 * decay) {
                 // The largest irregular pit reaches .92 m. Its centre is at least 1.6 m from the cell edge.
@@ -179,10 +179,9 @@ float asphaltWear(vec2 m, float pixel, vec2 heading, float lane, float hub, vec2
         crack = max(crack, wearLine(crackBorder(q) * .32, .004, pixel) * fatigue);
     }
     albedo *= mix(1.0, .9, fatigue);
-    // Repairs and trenches: newer binder, smoother and darker; some trenches are filled with concrete.
+    // Repairs and trenches: newer binder, smoother and darker.
     vec3 newer = mix(albedo, vec3(dot(albedo, vec3(.2126, .7152, .0722))), .3) * .6;
     albedo = mix(albedo, newer, fresh);
-    albedo = mix(albedo, toLinear(vec3(.47, .46, .43)) * (.8 + .4 * grain), cut * .8);
     // Open cracks are dark slits; sealed ones, and the saw cuts round repairs, black bands.
     sealant = max(sealant, seam);
     albedo = mix(albedo, albedo * .15, crack);

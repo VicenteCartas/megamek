@@ -122,6 +122,19 @@ final class VulkanElevators {
         index(revision, paint, paint + revision.paintDraws(), true);
     }
 
+    /** A moving platform leaves the sphere it was built with. */
+    void unbound(float[] spheres) {
+        for (var lift : lifts.values()) {
+            for (var part : lift.platform) { unbound(spheres, part); }
+            if (lift.table != null) { unbound(spheres, lift.table); }
+        }
+    }
+
+    private static void unbound(float[] spheres, Draw part) {
+        int radius = 4 * part.draw + 3;
+        if (radius < spheres.length) { spheres[radius] = Float.POSITIVE_INFINITY; }
+    }
+
     private void index(VulkanScene.Revision revision, int from, int end, boolean rigid) {
         var mesh = revision.batch();
         for (int draw = from; draw < end; draw++) {

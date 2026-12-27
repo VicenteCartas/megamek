@@ -21,7 +21,7 @@ final class BoardIce {
             boolean level = other.elevation() == tile.elevation();
             if (level && paved && other.blackIce()) { return 5; }
             if (!other.frozen()) { continue; }
-            if (level || (other.elevation() < tile.elevation() && BoardGeometry.tuning().stepsBetweenTops())) {
+            if (level || (other.elevation() < tile.elevation() && BoardGeometry.tuning().transitions())) {
                 return paved ? 5 : 4;
             }
         }

@@ -220,20 +220,15 @@ final class VulkanEditorGhosts implements AutoCloseable {
             }
         }
 
-        private Vector3 point(Vector3 p, VulkanModel mesh, int i, Matrix4 pose) {
-            int j = mesh.indices()[i] * RigidGlb.STRIDE;
-            var xyz = mesh.vertices();
-            return p.set(xyz[j], xyz[j + 1], xyz[j + 2]).mul(pose);
-        }
-
         private void emit(Coords at, VulkanModel mesh, Matrix4 pose) {
             emitted.add(at);
             if (brush.erase() && erase) { outline(new BoundingBox(mesh.box()).mul(pose)); }
             var colour = colour(at);
-            for (int i = 0; i < mesh.indices().length; i += 3) {
-                point(a, mesh, i, pose);
-                point(b, mesh, i + 1, pose);
-                point(c, mesh, i + 2, pose);
+            var faces = VulkanBuildingPick.Faces.of(mesh);
+            for (int i = 0; i < faces.size(); i += 3) {
+                faces.vertex(i, a).mul(pose);
+                faces.vertex(i + 1, b).mul(pose);
+                faces.vertex(i + 2, c).mul(pose);
                 normal.set(b).sub(a).crs(c.x - a.x, c.y - a.y, c.z - a.z).nor();
                 float light = .48f + .52f * Math.max(0, normal.dot(-.4f, .3f, .84f));
                 triangle(target, a, b, c, tint.set(colour).mul(light), .4f);
@@ -252,12 +247,7 @@ final class VulkanEditorGhosts implements AutoCloseable {
         @Override public BoundingBox localBounds(RigidGlb.Data data) {
             return models.computeIfAbsent(data, VulkanModel::from).box();
         }
-        @Override public VulkanModel unique(Coords at, RigidGlb.Data data, Matrix4 pose, int mask) {
-            if ((mask & VulkanLod.display(VulkanLod.NEAR)) == 0) { return null; }
-            var mesh = VulkanModel.baked(data);
-            emit(at, mesh, pose);
-            return mesh;
-        }
+        @Override public void unique(Coords at, VulkanModel.Parts mesh, Matrix4 pose, int mask) { add(at, mesh, pose, mask); }
         @Override public void flag(Coords at, BoardDecoration object, Matrix4 pose,
               Map<Coords, BoardTacticalGeometry.Surface> terrain) {
             add(at, VulkanEditorPreviews.flag(), pose, false, 0);
@@ -265,7 +255,7 @@ final class VulkanEditorGhosts implements AutoCloseable {
         @Override public void tree(Coords at, String species, VulkanModel[] levels, Matrix4 pose, BoundingBox bounds) {
             emit(at, levels[0], pose);
         }
-        @Override public void glass(Coords at, RigidGlb.Data data, Matrix4 pose) { add(at, data, pose, true, 0); }
+        @Override public void glass(Coords at, VulkanModel panes, Matrix4 pose) { emit(at, panes, pose); }
         @Override public void authored(GpuAuthoredBuilding.Layout layout, Matrix4 pose, VulkanModel shell,
               List<Vector3> roof, VulkanModel floors) { }
         @Override public void beginObjects() { }

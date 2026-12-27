@@ -131,7 +131,7 @@ class BoardUltraSublevelTest {
                     int edge = Math.floorMod(1 - tile.coords().direction(PIT), 6);
                     var surface = new BoardSurface(scene, tile, lod);
                     var land = surface.faces.stream().filter(face -> face.finish() == BoardSurface.Finish.TOP).toList();
-                    var rimRocks = surface.faces.stream().filter(face -> face.landEdge() == edge
+                    var rimRocks = surface.solid().stream().filter(face -> face.landEdge() == edge
                           && face.finish() == BoardSurface.Finish.OUTCROP).toList();
                     rocks += rimRocks.size();
                     for (var face : rimRocks) {

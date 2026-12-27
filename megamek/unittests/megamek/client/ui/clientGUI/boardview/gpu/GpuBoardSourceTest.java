@@ -1078,9 +1078,9 @@ class GpuBoardSourceTest {
                   .allMatch(feature -> feature.asset().startsWith("building") && feature.height() == 3));
             assertTrue(scene.tile(woods).features().size() >= 4);
             assertTrue(scene.tile(woods).features().stream()
-                  .allMatch(feature -> feature.height() >= 2 && feature.height() <= 2.2f
+                  .allMatch(feature -> feature.height() >= 1.8f && feature.height() <= 2.0501f
                         && feature.kind() == BoardScene.FeatureKind.TREE),
-                  "Trees reach the board's foliage height, with a small variation above it");
+                  "Trees grow about the board's foliage height");
         }
     }
 

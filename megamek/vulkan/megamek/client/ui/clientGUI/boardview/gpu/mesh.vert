@@ -122,7 +122,10 @@ void main() {
             }
         } else {
             float kind = ceil(tag * 2.0) * .5;
-            bankProfile.xyz = vec3(material.y, kind, (kind - tag) * 256.0);
+            // As on level ground, the distance to the foot and the height of that step (VulkanScene.shoreTag).
+            float packed = (kind - tag) * 2048.0;
+            lowerCover.x = floor(packed / 128.0);
+            bankProfile.xyz = vec3(material.y, kind, packed - 128.0 * lowerCover.x);
         }
     }
     surface = terrainMaterial(material, uv.x);
@@ -149,7 +152,9 @@ void main() {
 #else
     world = p.xyz;
     // Scatter carries a signed brightness variation derived once from the plant's turn.
+    // A boulder's pose fills its record, so where it lies gives the variation of its stone.
     if (!fullPose(recordData)) { tint.rgb *= 1.0 + recordData.z; }
+    else if (material.x < 0.0) { tint.rgb *= .85 + .3 * fract(dot(place.xy, vec2(.754878, .569840))); }
 #ifdef CROWN_WIND
     if (material.y == -2.0 && material.x >= 0.0 && material.z > 0.0) { tint.rgb *= crownPigment(turn.xy); }
 #endif
@@ -176,13 +181,13 @@ void main() {
     structure = vec2(structureInk(recordData), 0.0);
 #ifdef CROWN_WIND
     // Static walls borrow the wind lane. Tumbling walls need it for their matrix and have no LOD group.
-    if (recordData.x < 0.0) { structure.y = fullPose(recordData) ? recordData.w : crownWavesData.w; }
+    if (structure.x < 0.0) { structure.y = fullPose(recordData) ? recordData.w : crownWavesData.w; }
 #endif
 #endif
     objectID = uint(recordData.y);
 #if !defined(SOIL_PASS) && !defined(CRYSTAL_PASS)
     // Decode the sub-tag fraction before interpolation (VulkanRoads.portalOffset).
-    stoneTurn = turn.xy;
+    stoneTurn = fullPose(recordData) ? normalize(vec2(place.w, turn.x)) : turn.xy;
     portalDepth = -96.0;
     if (material.x >= 0.0 && material.w >= 0.0) {
         if (material.z < 0.0) { portalDepth = fract(-64.0 * material.z) * 512.0 - 96.0; }

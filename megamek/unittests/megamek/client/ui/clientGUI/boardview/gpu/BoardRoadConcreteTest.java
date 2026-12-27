@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
+import megamek.common.board.ConcreteFit;
 import megamek.common.board.Coords;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -85,6 +86,16 @@ class BoardRoadConcreteTest {
               "The fitted concrete edge must end the approaching asphalt, shoulder and centre line");
         assertFalse(BoardRoad.nearbyWays(scene, concrete.tile).isEmpty(),
               "Paint ownership must not remove the approaching carriageway from placement clearance");
+    }
+
+    /** Paving fitted to its building leaves the hex beside a road the corner that road's lane crosses. */
+    @ParameterizedTest
+    @EnumSource(TerrainLod.class)
+    void aLaneOntoFittedPavingLeavesNoHoleInTheCornerItCrosses(TerrainLod lod) {
+        var scene = BoardScenes.scene(new File(
+              "data/boards/unofficial/SimonLandmine/32x34/32x34 Coastal A Swamp.board"));
+        BoardRoadSlopeTest.assertClosed(scene, new Coords(12, 6), lod);
+        BoardRoadSlopeTest.assertClosed(scene, new Coords(13, 6), lod);
     }
 
     private static void assertMeetsConcrete(BoardScene scene, Coords at, int direction, TerrainLod lod) {
@@ -193,6 +204,95 @@ class BoardRoadConcreteTest {
             }
             assertTrue(entrance > 50, "Exercise the full mouth rather than a single paint gap");
             assertTrue(retained > 5, "Markings remain beyond the apron entrance");
+        }
+    }
+
+    @Test
+    void aRampMeetsABuildingOnSolidGround() throws Exception {
+        // From a level below, the road at 1509 turns back up to the junction at 1508 and to the building at 1408.
+        var scene = BoardScenes.installedScene("Map Pack City/City Districts/16x17 Business District.board");
+        var at = new Coords(13, 7);
+        var tile = scene.tile(at);
+        float[] floor = BoardConcrete.pad(scene, tile);
+        float scale = BoardGeometry.hexScale();
+        assertEquals(tile.elevation(), BoardSurface.roadEdgeElevation(scene.neighbor(tile, 2), tile, 5));
+        for (var lod : List.of(TerrainLod.FULL, TerrainLod.DISTANT)) {
+            var ground = new ArrayList<BoardSurface.Face>();
+            for (var near : at.allAtDistanceOrLess(1)) {
+                ground.addAll(new BoardSurface(scene, scene.tile(near), lod).foundation());
+            }
+            int inside = 0;
+            for (float dx = -60; dx <= 60; dx++) {
+                for (float dy = -60; dy <= 60; dy++) {
+                    float x = BoardGeometry.centerX(at) + dx * scale, y = BoardGeometry.centerY(at) + dy * scale;
+                    if (BoardConcrete.signed(floor, x, y) > 0) { continue; }
+                    // Its corner stands past the hex, between the ends of the two ramps.
+                    assertEquals(BoardGeometry.groundZ(tile), BoardSurface.sampleHeight(ground, x, y, Float.NaN),
+                          .05f * BoardGeometry.level(), () -> lod + " no ground under the building at " + x + "," + y);
+                    inside++;
+                }
+            }
+            assertTrue(inside > 1000, "Exercise the whole floor: " + inside);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { -2, -1, 1, 2 })
+    void aRoadThroughABuildingRampsOutsideItsGround(int rise) {
+        // Beyond the building the road runs on to the north, and to the south into another building, both off its level.
+        var at = BoardScenes.CENTER;
+        var other = at.translated(3);
+        var structure = List.of(new BoardScene.Feature("building", 0, 0, 0, 1, 3, 0, BoardScene.FeatureKind.BUILDING));
+        var scene = BoardScenes.scene(c -> {
+            boolean road = c.equals(at) || c.equals(at.translated(0)) || c.equals(other);
+            return BoardScenes.newTile(c, c.equals(at) ? 0 : rise, -1, false, road ? 9 : 0, BoardScene.Surface.CONCRETE,
+                  c.equals(at) || c.equals(other) ? structure : List.of(), List.of(), BoardLiquid.NONE, null,
+                  road ? BoardRoad.Kind.PAVED : BoardRoad.Kind.NONE);
+        });
+        for (var hex : List.of(at, other)) {
+            var tile = scene.tile(hex);
+            for (var surface : List.of(new BoardSurface(scene, tile), BoardSurface.columns(scene, tile, TerrainLod.FULL))) {
+                for (var face : surface.groundFaces()) {
+                    if (face.finish() != BoardSurface.Finish.TOP) { continue; }
+                    for (var p : List.of(face.a(), face.b(), face.c())) {
+                        assertEquals(BoardGeometry.groundZ(tile), p.z, .001f, "Level ground under " + hex.getBoardNum());
+                    }
+                }
+            }
+        }
+        assertEquals(0, BoardSurface.roadEdgeElevation(scene.tile(at.translated(0)), scene.tile(at), 3),
+              "The road beyond carries the whole ramp");
+        // Natural ground has no cast wall to close a step across the road.
+        var soil = BoardScenes.newTile(at, 0, -1, false, 9, BoardScene.Surface.GRASS, structure, List.of(), BoardLiquid.NONE,
+              null, BoardRoad.Kind.PAVED);
+        var beyond = BoardScenes.newTile(other, rise, -1, false, 9, BoardScene.Surface.GRASS, structure, List.of(),
+              BoardLiquid.NONE, null, BoardRoad.Kind.PAVED);
+        assertEquals(rise / 2f, BoardRoadGrade.edgeLevel(soil, beyond, 3), "Two buildings on natural ground share the ramp");
+    }
+
+    @Test
+    void aRampFromNaturalGroundEndsAtTheBuildingsWall() throws Exception {
+        // The road at 2121 climbs two levels to the building at 2021, whose straightened wall stood off their edge.
+        var scene = BoardScenes.installedScene("unofficial/Derv_Maps/60x60 Sandhurst.board");
+        var at = new Coords(19, 20);
+        assertEquals(2, BoardSurface.roadEdgeElevation(scene.tile(20, 20), scene.tile(at), 4));
+        var corners = BoardConcrete.of(scene).corners(at);
+        for (int k : new int[] { 0, 1 }) { assertEquals(ConcreteFit.Shift.ZERO, corners.get(k), "Corner " + k); }
+    }
+
+    @Test
+    void aReturnTurnToABuildingKeepsItsOtherRampClear() throws Exception {
+        // The road at 1409 climbs to the building at 1410 by itself, and shares its ramp to 1510 with the road there.
+        var scene = BoardScenes.installedScene("Map Pack City/City Districts/16x17 Shopping District.board");
+        var next = scene.tile(new Coords(14, 9));
+        var grade = BoardRoadGrade.of(scene, next, true);
+        float limit = .02f * BoardGeometry.level();
+        for (var face : new BoardSurface(scene, next).walls(scene, BoardGeometry.floor(scene))) {
+            for (float t : new float[] { .1f, .3f, .5f, .7f, .9f }) {
+                var p = new Vector3(face.a()).lerp(face.b(), t).lerp(face.c(), .1f);
+                assertTrue(!grade.onCarriageway(p.x, p.y) || p.z <= grade.height(p.x, p.y) + limit,
+                      () -> "A wall stands on the road at " + p);
+            }
         }
     }
 

@@ -28,7 +28,7 @@ final class VulkanUnitSizeCheck {
         var g = BoardGeometry.tuning();
         try {
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale(), g.unitScale() * .75f, g.unitHeightScale(),
-                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions(), g.padding()));
+                  g.levelHeight(), g.gridShade(), g.multiHexUnitScale(), g.transitions()));
             if (original.current(BoardSwitches.BASE) || !without.current(BoardSwitches.BASE)) {
                 throw new AssertionError("Only the terrain with a limb needs a new build");
             }
@@ -51,14 +51,14 @@ final class VulkanUnitSizeCheck {
                 throw new AssertionError("Resizing a limb discarded an unrelated surface");
             }
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale(), g.unitScale() * .75f, g.unitHeightScale() * .8f,
-                  g.levelHeight(), g.gridShade() * .8f, g.multiHexUnitScale() * .8f, g.transitions(), g.padding()));
+                  g.levelHeight(), g.gridShade() * .8f, g.multiHexUnitScale() * .8f, g.transitions()));
             if (!resized.current(BoardSwitches.BASE)
                   || new VulkanScene.Load(scene, camera, day, state, false).build(cache)
                         .picking().surfaces().get(other) != surface) {
                 throw new AssertionError("Unit height, multi-hex size or grid shade discarded terrain");
             }
             BoardGeometry.tune(new BoardGeometry.Tuning(g.hexScale(), g.unitScale(), g.unitHeightScale(),
-                  g.levelHeight() + 1, g.gridShade(), g.multiHexUnitScale(), g.transitions(), g.padding()));
+                  g.levelHeight() + 1, g.gridShade(), g.multiHexUnitScale(), g.transitions()));
             if (without.current(BoardSwitches.BASE)
                   || new VulkanScene.Load(scene, camera, day, state, false).build(cache)
                         .picking().surfaces().get(other) == surface) {

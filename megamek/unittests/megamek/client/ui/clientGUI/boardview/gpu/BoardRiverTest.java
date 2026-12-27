@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import megamek.common.Configuration;
 import megamek.common.board.BoardFile;
@@ -578,7 +579,9 @@ class BoardRiverTest {
             if (face.finish() != BoardSurface.Finish.BED) { continue; }
             WaterField.waterline(edges, depth, face);
             for (Vector3 p : List.of(face.a(), face.b(), face.c())) {
-                if (p.z <= water + .1f || surface.outline.stream().noneMatch(q -> Math.hypot(p.x - q.x, p.y - q.y) < .001f)) {
+                if (p.z <= water + .1f || surface.outline.stream()
+                      .noneMatch(q -> Math.hypot(p.x - q.x, p.y - q.y) < .001f)
+                      || onHexEdge(p, center, 0) || onHexEdge(p, center, 3)) {
                     continue;
                 }
                 assertEquals(p.z, BoardSurface.sampleHeight(bank, p.x, p.y, Float.NaN), .002f,
@@ -594,6 +597,33 @@ class BoardRiverTest {
             assertEquals(water, surface.height(edges.get(i), edges.get(i + 1)), .003f,
                   "Foam follows the ground's actual intersection with water");
         }
+    }
+
+    @Test
+    void sandBarsRunOnAcrossTheMouthBetweenShallows() {
+        Coords center = new Coords(3, 3);
+        Map<Coords, Integer> water = new HashMap<>(Map.of(center, 0));
+        for (int direction = 0; direction < 6; direction++) { water.put(center.translated(direction), 0); }
+        BoardScene scene = scene(water);
+        BoardSurface surface = new BoardSurface(scene, scene.tile(center));
+        float rise = 0;
+        for (int edge = 0; edge < 6; edge++) {
+            BoardSurface other = new BoardSurface(scene,
+                  scene.tile(center.translated(BoardGeometry.edgeDirection(edge))));
+            Vector3 a = BoardGeometry.corner(center, 0, edge), b = BoardGeometry.corner(center, 0, edge + 1);
+            List<Vector3> mouth = bedAlong(surface, a, b), neighbor = bedAlong(other, a, b);
+            assertFalse(mouth.isEmpty(), "The bed reaches the mouth");
+            assertTrue(mouth.stream().allMatch(p -> neighbor.stream().anyMatch(n -> n.epsilonEquals(p, .01f))),
+                  "Both shallows meet at the same bed height");
+            rise = Math.max(rise, (float) (mouth.stream().mapToDouble(p -> p.z).max().orElseThrow()
+                  - mouth.stream().mapToDouble(p -> p.z).min().orElseThrow()));
+        }
+        assertTrue(rise > .2f, "Bars cross the hex edge instead of dying at it: " + rise);
+    }
+
+    private static List<Vector3> bedAlong(BoardSurface surface, Vector3 a, Vector3 b) {
+        return surface.faces.stream().filter(f -> f.finish() == BoardSurface.Finish.BED)
+              .flatMap(f -> Stream.of(f.a(), f.b(), f.c())).filter(p -> onEdge(p, a, b)).toList();
     }
 
     private static BoardScene scene(Map<Coords, Integer> water) {
@@ -625,6 +655,16 @@ class BoardRiverTest {
         assertEquals(mouth.size(), neighbor.size());
         assertTrue(mouth.stream().allMatch(p -> neighbor.stream().anyMatch(n -> n.epsilonEquals(p, 0.01f))));
         assertTrue(first.water.stream().anyMatch(p -> p.dst2(BoardGeometry.corner(BoardScenes.FIRST, 0, 3)) > 1));
+    }
+
+    /** On the mouth towards the neighbour in {@code direction}, where a bar runs on into its bed. */
+    private static boolean onHexEdge(Vector3 p, Coords hex, int direction) {
+        for (int edge = 0; edge < 6; edge++) {
+            if (BoardGeometry.edgeDirection(edge) == direction) {
+                return onEdge(p, BoardGeometry.corner(hex, 0, edge), BoardGeometry.corner(hex, 0, edge + 1));
+            }
+        }
+        return false;
     }
 
     private static boolean onEdge(Vector3 p, Vector3 a, Vector3 b) {

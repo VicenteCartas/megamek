@@ -634,8 +634,11 @@ record BoardBridgeFooting(BoardBridge.Shape shape, List<Float> lengths, int bare
             boolean firm = true;
             for (int i = -4; i <= 4; i++) {
                 var p = new Vector3(gate).mulAdd(along, reach).mulAdd(across, width * i / 4);
-                firm &= (bank.columns() || bank.relief.clearance(p.x, p.y) >= BoardRelief.metres(.5f))
-                      && Float.isFinite(BoardSurface.sampleHeight(ground, p.x, p.y, Float.NaN));
+                float z = BoardSurface.sampleHeight(ground, p.x, p.y, Float.NaN);
+                // Free-form ground is one surface down its cliffs too: there it is firm where it lies at its level.
+                firm &= Float.isFinite(z) && (bank.columns() || (bank.relief.freeForm()
+                      ? Math.abs(z - BoardGeometry.groundZ(bank.tile)) < BoardRelief.metres(.5f)
+                      : bank.relief.clearance(p.x, p.y) >= BoardRelief.metres(.5f)));
             }
             if (firm) { break; }
         }

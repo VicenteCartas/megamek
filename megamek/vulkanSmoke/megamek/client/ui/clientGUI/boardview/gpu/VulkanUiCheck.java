@@ -626,7 +626,7 @@ record VulkanUiCheck(VulkanBoardSession view, VulkanBuffer readback, ByteBuffer 
         return frame.withScene(new BoardScene(s.boardId(), s.width(), s.height(), s.tiles(), s.units(),
               s.plannedPath(), s.selectedId(), s.phase(), s.commands(), s.light(), s.firingLines(), s.rangeBorders(),
               s.markers(), s.tactical(), s.rangeLabels(), s.fieldOfView(), s.electronicWarfare(), tags, shells,
-              s.ground(), s.workGhosts()));
+              s.ground(), s.workGhosts(), s.tint()));
     }
 
     /** A master link and a peer network both follow the visibility switch. TAG remains until the scene drops it. */

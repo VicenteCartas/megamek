@@ -230,24 +230,40 @@ body under the roof's deck (but under a parapet's, the roof's foot), the round f
 `lod1`), its corners and piers as near.
 Multi-hex domes (`BoardMultiHexBuilding`) generate one design over a whole building: the glass dome and biodome looks
 (`buildings/multihex/<design>`). Each hex draws only its own share, so picking, clearance, chunking and a collapsed hex
-stay per hex, and neighbouring shares meet exactly on their hexsides. A domed building's heights shape its domes: one over each
+stay per hex, and neighbouring shares meet exactly on their hexsides. What the shares have in common (the members and
+their outline, the domes, the passages, and the terraces and posts at each roof height) is worked out once for a building
+and kept with its board (`Building`), so a complex of a thousand hexes costs as much a hex as a small one. A passage
+that ends without a neighbour ends in a flat wall. A domed building's heights shape its domes, after the printed Lunar Base map: one over each
 peak (hexes of one top that no neighbour of the building rises above), centred where the footprint leaves it most
-room; its apex is the peak's top, and the cap that best passes through the tops of the hexes nearest it sets where
-the glass meets its podium's roof, so raising a hex in the editor raises or adds a dome. Each dome stands on the
-plinth inside a podium on the largest circle the footprint holds round it (a collapsed hex its neighbours still
-name counts, so a collapse leaves a hole), podiums of neighbouring domes shrinking so they never meet: a ring
-building on a twelve-sided outline with pylon blocks at its six hexside-facing corners (heavier on a big dome),
-yellow buttress fins and a service unit over each side; the dome, a geodesic cap of struts and glass on a ring
-beam and a concrete collar; a biodome grows grown trees under its glass, where they clear it. Support pieces from
-`data/models/buildings/multihex/lunar-equipment.glb` stand where they fit: plant and tanks on a dome's plinth and under a glass dome, and an airlock at
-each closed hexside a corridor (a ground rail) reaches; on a dome's plinth an entrance wing joins it to the
-podium. A domed building's hex wholly outside every podium is an annex, rectangular blocks at its own height (the
-printed lunar map's level 1 and 2 structures round the biodome); towards a hex under the domes to its north or south,
-a wing as wide as its core runs straight on into the podium's ring, else it meets the plinth. The glass is a transparent board material: its `.tres`
+room; its apex is the peak's top. The glass is half an ellipsoid, a geodesic net of struts, and meets the podium's
+roof where it best passes through the tops of the hexes under it, so a unit on any of them stands near the glass and raising a hex in the editor raises or adds a
+dome. The podium is a ring building on a twelve-sided outline round the glass, of weathered grey armor (`PAINT` sets how
+light each pale material stands; the building's stored colour tints armor, trim and roofs, olive in the Lunar Base
+file, and leaves glass, frames and piers) with a pier at each corner, storeys of small windows, a yellow docking clamp or a cooling
+unit on its sides, a gatehouse over each entrance and vents, hatches and service lines along its rim. It reaches a
+little over level, empty hexes beside the building, as the print draws it, but leaves 20 units free round such a hex's
+middle for a unit (`Member.open`, `UNIT_ROOM`); podiums of neighbouring domes shrink so they never meet. A collapsed hex
+its neighbours still name counts for the fit, so a collapse leaves a hole.
+
+The building's hexes beside a podium and no higher than it are its wings (`Wing`): a straight-edged deck along the
+lowest roofs of a run of hexes, and a tower for each higher hex, standing through the deck and facing outward, with cut
+front corners. A tower carries a stencilled number between a loading bay and skylights, or a turret; a deck rails,
+flush cooling grilles, turrets and machinery wells. Only grilles and skylights, a hand high, lie where a unit stands. A
+higher annex, or a chain of hexes leading away, is a corridor at its own height.
+
+Streets divide the floor under the glass into plots round a plaza (`plots`): a biodome is a park with a pond, lawns with
+grown trees and a field in the fork of its two paths; a glass dome houses a colony of pods, colony blocks, farms, lawns
+and works. The pieces come from `data/models/buildings/multihex/lunar-equipment.glb`
+(`mm-data/tools/buildings/lunar_equipment.py`), drawn as instances. A piece within 12 units of an object placed by hand is
+left out, so the object stands there instead (`clearOfObjects`). Vehicle gates stand where roads arrive, just inside the hexside,
+and an airlock where a corridor (a ground rail) reaches a closed hexside. The glass is a transparent board material: its `.tres`
 says so (Godot's `transparency`, and `blend_mode` 4, premultiplied alpha, so its reflections stay whole), and it
 draws last among the scene's surfaces, over the water and the faded edges of the plants it shelters, without depth writes or shadows.
+A wall between two posts or ends is divided into whole, equal bays, so its windows are never cut; a wing's wall without
+posts ends in a flat pier. A bay is an instance too: `GeneratedMesh.Form` names its shape and `Panel` places one, with a
+stretch along the wall that makes the bays fit. The farthest level keeps its walls in the share's own mesh.
 The glass has one level; the rest of a share three (`BoardMultiHexBuilding.LODS`, one a `TreeLod.PROPS` band): the near
-one; from 80 pixels a hex the same shapes without what shows under a third of a pixel (`detail`), fasteners, the sides
+one, whose bolts are instances of one shared model; from 80 pixels a hex the same shapes without what shows under a third of a pixel (`detail`), fasteners, the sides
 of facade relief, cap shoulders and plate joints; from 24 pixels besides the struts as their outer faces, the ring beam
 in half its segments round the nearer one's, passages without hoops, coarser tubes and a storey's windows as one band.
 Facades keep their backing at every level: where a corridor meets a podium or a passage cuts a facade, it closes the
@@ -255,8 +271,6 @@ shell. Shares draw packed, so they switch level at once (no dissolve). A
 legacy board's lunar-theme buildings take these designs at conversion (`BoardSceneryLayouts`): a building
 glazed over half its hexes (skylights, glass roofs) with a full ring of hexes holding most of it becomes a
 glass dome, two full rings a biodome, any other a habitat; a dome's own glazing objects go.
-The dome annexes use plain riveted roof plating, with complete hatch and grille fittings in separate clear bays;
-short gatehouses omit fittings that cannot fit inside the bevel. Wall panels divide each storey into smaller bays.
 Sloping entrance roofs measure texture repeats along the slope. A connector too wide for its bend transitions
 between its opening cross-sections, with its rear collar recessed inside the building; texture distances and
 normals follow the drawn surface. Bevels, ribs and rims keep their local texture alignment across hex cuts.

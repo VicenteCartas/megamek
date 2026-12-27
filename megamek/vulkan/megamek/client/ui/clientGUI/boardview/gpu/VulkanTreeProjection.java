@@ -36,8 +36,8 @@ final class VulkanTreeProjection {
     private final float[] red = new float[SIDE * SIDE], green = new float[SIDE * SIDE], blue = new float[SIDE * SIDE];
 
     VulkanTreeProjection(VulkanModel mesh, VulkanModel quad, BiFunction<VulkanModel.Material, Integer, ByteBuffer> cutout) {
-        vertices = mesh.vertices().clone();
-        indices = mesh.indices();
+        vertices = mesh.mesh().unpack();
+        indices = mesh.mesh().order().unpack();
         int count = vertices.length / STRIDE;
         x = new float[count];
         y = new float[count];
@@ -48,8 +48,8 @@ final class VulkanTreeProjection {
         opacity = new ByteBuffer[finishes];
         threshold = new int[finishes];
         mip = new int[finishes];
-        float radius = Math.abs(quad.vertices()[0]);
-        float centre = quad.vertices()[2];
+        float radius = Math.abs(quad.mesh().positions()[0]);
+        float centre = quad.mesh().positions()[2];
         for (int i = 0; i < finishes; i++) {
             var range = mesh.ranges().get(i);
             var material = range.material();

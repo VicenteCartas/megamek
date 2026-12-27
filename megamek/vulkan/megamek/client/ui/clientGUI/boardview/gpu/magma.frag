@@ -75,6 +75,8 @@ void main() {
     vec3 skin = boardSurface(material.albedo, N, geometric, V, rough, 0.0, material.surface.b, 0.0);
     vec3 radiance = skin + magmaRadiance(material, bank, 1.0);
     if (!blendStreams) radiance = mix(skin, radiance, coverage);
+    // The usual line would drown in the glare.
+    if (surface.x != 1.0) { radiance *= pow(terrainGrid(world.xy / u_boardScale.x), 4.0); }
     outColor = vec4(toDisplay(exposed(radiance)), blendStreams ? coverage : 1.0);
     outID = objectID;
 }

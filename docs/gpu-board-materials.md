@@ -63,7 +63,7 @@ all a change needs: grass that glows, metallic sand or shrubs that scatter light
 | Emission | Only where enabled: (`emission` + map) × energy under the add operator (Godot's default), `emission` × map × energy under multiply. `emission` is an sRGB colour, black by default. A uniform map counts as a constant. |
 | Ambient occlusion | The occlusion map's channel. |
 | Normal | The normal map with its height rebuilt from X and Y, then `normalize(mix(N, map, normal_scale))`. |
-| Height | Parallax ([below](#parallax)): Godot's whole algorithm on models and roads, one step on the sculpted terrain. |
+| Height | Parallax ([below](#parallax)): Godot's whole algorithm on models and roads, a march of its own on the sculpted terrain's bare rock and fallen stone. |
 
 Covers that bury a material keep none of its metal, scattering or glow: churned and charred
 ground, scorch deposits, mud, marsh peat and tundra mats (which bring their own finish). A
@@ -127,10 +127,9 @@ Godot's heightmap parallax: the view moves every map read of a material by up to
 surface had that relief. `heightmap_flip_tangent` and `heightmap_flip_binormal` reverse it along U
 and V, and `heightmap_flip_texture` inverts the map. A relief that would move less than half a
 pixel moves nothing visible, so its reads are skipped: at board distances most ground costs
-nothing, and only deep reliefs (rock and granite cliffs, scree, caps) still move. The GPU tuning
-panel's **Normal maps** switch turns models' and roads' parallax off with the normal maps;
-**Terrain Parallax**, a switch of its own, turns the sculpted terrain's off, so it can be compared
-on its own.
+nothing. The GPU tuning panel's **Normal maps** switch turns models' and roads' parallax off with
+the normal maps; **Relief on rock**, a quality switch that Low leaves off, turns the sculpted
+terrain's off.
 
 - Models (`model-surface.glsl`) and roads (`terrain-road.frag`) draw one material through its own
   UVs and take Godot's whole algorithm: with `heightmap_deep_parallax` it marches from
@@ -138,15 +137,15 @@ on its own.
   crossing, otherwise it takes one step. Plants (`terrain-foliage.frag`), scenery drawn with the
   ground (geysers, rubble, fortifications: `terrain-normal.frag`) and road coats that paint a
   sculpted material take none.
-- The sculpted terrain blends up to four materials in a pixel, each read in several projections,
-  so it takes one step per material, whatever the deep settings say (`relievedProjection` in
-  `terrain-materials.glsl`): each projection is the plane it is read in, a top the ground's and a
-  side the wall's, and the height is the colour map's, read once more at the unmoved coordinates.
-  Natural ground, banks and cliffs of every family, volcanic ground, pavement and its rubble, and
-  the rock kit's walls take it; tundra mats, mud, scorch, field earth, tree pits and concrete
-  slabs keep their maps in place. A move under half a pixel reads nothing. Its height read is one
-  trilinear sample, without the colour's anisotropic filtering. On llvmpipe it adds about 1% to a
-  grass board's frame at tactical zoom and 6% to a rock board's, 2–20% close up.
+- On the sculpted terrain only bare rock and fallen stone take it: cliffs, steep banks and their scree. Level ground
+  and boulders keep their maps in place. A pixel blends several materials in several projections, so the march
+  (`enterHollow`, `board-fields.glsl`) follows the height of the one that covers most of it, in the projection that
+  shows it best, and moves all of them by the result. It takes 8 steps head-on to 20 at a grazing view, then halves the
+  last one. The relief is as deep as 5% of a repeat for blocks and 10% for a wall, whatever `heightmap_scale` says. Six
+  more reads towards the sun let a block shade the hollow behind it, and the sheer side of a block is darkened, because
+  the photograph holds no picture of it. The heights are read softer than the colours, or a sheer side would show one
+  stretched row of pixels. The march fades out before the relief falls under a pixel's size. See
+  [its cost](gpu-board-performance.md#relief-on-cliffs-and-scree-2026-12-26).
 
 ### ShaderMaterials
 
@@ -218,6 +217,10 @@ reads its material's finish with the same projection as its colour, and so do tu
 mats, turf and meadow blades (their ground's or their grass's), road coats, pavement,
 tree pits and rock kits, at every distance. The surface layers' mips widen the roughness by the
 normals' spread ([material detail at distance](gpu-terrain-materials.md#material-detail-at-distance)).
+A ground's normal map that leans as a whole (a scan that was not levelled) is levelled while it is
+packed (`GpuMaterialMaps.lean`): the shaders turn a ground's patches four ways, and each would face the sun differently.
+The files stay as supplied.
+
 Mud and scorch also keep their roughness in their own normal maps, which their shaders read.
 
 ### Avoiding repeated ground details
@@ -229,7 +232,8 @@ while the maps keep their physical scale. The shader raises the weights to the t
 normalizes them to keep one patch dominant. Sample gradients turn with the UVs. Normal
 slopes rotate back to the receiving surface. Colour, relief and finish sample the same positions.
 Mud uses the same height for puddles and cover. Its wet finish mixes squared roughness and keeps
-the full cavity shadow. Scorch spans the road coat, pavement and surrounding soil in one projection.
+the full cavity shadow. Once a pixel covers more than a few centimetres its relief eases to under half and
+its finish turns duller, so a distant field stays wet ground instead of a sheet of glints. Scorch spans the road coat, pavement and surrounding soil in one projection.
 Magma applies the same method in its flowing coordinates. Road markings and fitted model UVs
 remain directional.
 
@@ -300,6 +304,10 @@ have their own filters. Mesh cutoffs change the packed draw threshold for the cu
 The quad keeps its own glTF threshold. Snow uses leaf brightness and the upward normal for the same
 frost response at both distances.
 
+Sunlight scatters from leaf to leaf and fills a crown (`crownLight`, `board-lighting.glsl`): without it the side turned
+away from the sun has only sky light and reads black. Branch cards, their distant pictures and the leaves of field bushes
+share it. The bushes' leaf materials pass light to their far side (`VulkanModel.LEAF_TRANSMISSION`).
+
 `VulkanMineralGroundCheck` compares local contrast along both axes at 6, 12 and 24 metres on grassland,
 sunken dirt, volcanic and Martian terrain. It also checks mud and scorch at 64 metres. Earthwork
 colour uses the same tinted albedo as the board before computing the ratio to ordinary dirt.
@@ -309,8 +317,7 @@ colour uses the same tinted albedo as the board before computing the ratio to or
 Use the customized Material Maker's native MCP to edit the graph under
 `mm-data/tools/materials/<folder>/<name>/<name>.ptex`. Its Original Maps target has no image outputs.
 From the data root, `python tools/materials/export.py relative/path.ptex` chooses the graph's target and
-checks the output. Use **Reload assets** in the Tuning panel to pick up changes. See
-`mm-data/tools/materials/README.md` and `mm-data/tools/materials/AUDIT.md` for checks and sources.
+checks the output. Use **Reload assets** in the Tuning panel to pick up changes.
 
 `GpuBoardMaterialsTest` checks that every shipped material reads, that its maps exist,
 and that it is catalogued exactly once, with square maps if it is loose. A `ShaderMaterial`

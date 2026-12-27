@@ -115,9 +115,43 @@ vec3 concreteNormal(vec3 tangent, vec3 face, vec3 detail) {
 }
 
 #ifdef SOIL_PASS
+float biomeNoise(vec2 p); // terrain-hexes.glsl follows with the soil's surface.
+
+// Years of rain and traffic on a yard: broad damp stains and darker spills, visible from the farthest zoom.
+// Slabs keep their joints where they are, but no two cured or wore alike, and a few have cracked.
+void yardAge(vec2 p, inout vec3 color, inout vec3 orm) {
+    float broad = puddleNoise(p / 143.0 + .31), patchy = puddleNoise(p / 37.0 + .67), fine = puddleNoise(p / 9.0);
+    float stain = smoothstep(.40, .78, .48 * broad + .34 * patchy + .18 * fine);
+    float spill = smoothstep(.66, .86, .72 * patchy + .28 * fine);
+    // Each pour covers a few slabs, and later repairs are paler or darker than the first.
+    vec2 pour = floor((p + YARD_ORIGIN) / (3.0 * PANEL_METRES));
+    float age = hash(vec3(pour, 61.0)), patched = hash(vec3(floor((p + YARD_ORIGIN) / PANEL_METRES), 71.0));
+    color *= 1.0 + .17 * (age - .5) + (patched > .93 ? .15 : patched < .06 ? -.17 : 0.0);
+    color *= vec3(.86, .85, .83) * (1.0 - vec3(.25, .26, .29) * stain) * (1.0 - .25 * spill);
+    orm.g = mix(orm.g, .72, .5 * spill);
+    float detail = 1.0 - smoothstep(.05, .20, pixelMetres);
+    if (detail > 0.0) {
+        vec2 bay = floor((p + YARD_ORIGIN) / PANEL_METRES);
+        if (hash(vec3(bay, 83.0)) > .82) {
+            // One crack crosses the slab from joint to joint. It wanders with the aggregate and closes in places.
+            float turn = 6.2831853 * hash(vec3(bay, 29.0));
+            vec2 across = vec2(cos(turn), sin(turn));
+            vec2 q = p + YARD_ORIGIN - (bay + .5) * PANEL_METRES;
+            float along = dot(q, vec2(-across.y, across.x));
+            float wander = .62 * (biomeNoise(vec2(along / 1.3, bay.x)) - .5)
+                  + .19 * (biomeNoise(vec2(along / .27, bay.y)) - .5);
+            float open = smoothstep(.25, .6, biomeNoise(vec2(along / .9 + 3.0, bay.x + bay.y)));
+            float crack = joint(abs(dot(q, across) + 1.6 * (hash(vec3(bay, 57.0)) - .5) + wander), .004 + .010 * open);
+            color *= 1.0 - .62 * detail * crack;
+            orm.r *= 1.0 - .4 * detail * crack;
+        }
+    }
+}
+
 // Expansion cuts in a poured yard line up across hex borders. The joint is filled with
 // dark sealant, with pitted lips and a trace of fine sediment on either side.
 void concreteYard(vec2 p, float setback, float reach, vec2 inward, inout vec3 color, inout vec3 orm, inout vec3 normal) {
+    yardAge(p, color, orm);
     float detail = 1.0 - smoothstep(.14, .44, pixelMetres);
     if (detail <= 0.0) { return; }
     vec2 grid = (p + YARD_ORIGIN) / PANEL_METRES;
@@ -148,6 +182,12 @@ void concreteYard(vec2 p, float setback, float reach, vec2 inward, inout vec3 co
     color *= 1.0 + detail * ((batch - .5) * vec3(.090, .074, .060)
           - vec3(.64 * cut) - silt * vec3(.83, .91, 1.0));
     orm.r *= 1.0 - .38 * detail * cut;
+    // Weeds and moss root in the opened joints.
+    float roots = smoothstep(.55, .86, puddleNoise(p / 23.0 + .13) + .3 * (weather - .5));
+    float weeds = u_coverParams.w < 0.0 ? 0.0 : detail * roots
+          * (1.0 - smoothstep(.02, .06 + .32 * grit * roots, d + .10 * (biomeNoise(p / .23) - .4)));
+    color = mix(color, toLinear(vec3(.31, .33, .18)) * (.6 + .8 * biomeNoise(p / .11)), .8 * weeds);
+    orm.g = mix(orm.g, 1.0, weeds);
     if (u_normalMaps > .5 && d < .18) {
         float lip = joint(abs(d - .026), .010) * (.48 + .52 * weather);
         vec2 face = edge.x < edge.y ? vec2(1, 0) : vec2(0, 1);

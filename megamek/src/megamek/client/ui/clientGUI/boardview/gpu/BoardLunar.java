@@ -61,13 +61,13 @@ record BoardLunar(TerrainLod detail, Vector3 centre, List<BoardSurface.Face> top
         int seed = 703 * x + 2039 * y;
         List<Impact> pits = new ArrayList<>(4);
         float age = BoardRelief.noise(x * .31f + 14.1f, y * .31f + 6.7f);
-        int count = Math.min(5, (int) (.19f + age * age * 3.71f + BoardRelief.hash(seed, 13) * 1.48f));
+        int count = Math.min(9, (int) (age * age * 9 + BoardRelief.hash(seed, 13) * 3.6f));
         for (int i = 0; i < count; i++) {
             float size = BoardRelief.hash(seed + i, 5);
             float radius = i == 0 && BoardRelief.hash(seed, 48) < .76f
-                  ? 1.44f + 1.81f * size : .56f + 1.06f * size * size;
+                  ? 1.44f + 1.81f * size : .5f + 1.8f * size * size;
             float extent = radius * DUST.radius;
-            for (int attempt = 0; attempt < 5; attempt++) {
+            for (int attempt = 0; attempt < 8; attempt++) {
                 if (i == 0 && attempt == 3) { radius *= .72f; extent = radius * DUST.radius; }
                 int key = 7 * i + attempt;
                 double angle = Math.PI * 2 * BoardRelief.hash(seed + 18, key);

@@ -43,7 +43,7 @@ class BoardRoadControlTest {
             return null;
         }).when(sink).feature(any(), any());
         var props = new VulkanProps(sink, null);
-        props.collect(scene, terrain, List.of(AT), new VulkanProps.Planting(scene, planting), new GpuAssets(), null);
+        props.collect(scene, terrain, new VulkanProps.Fabric(), List.of(AT), new VulkanProps.Planting(scene, planting), new GpuAssets(), null);
         return shown;
     }
 

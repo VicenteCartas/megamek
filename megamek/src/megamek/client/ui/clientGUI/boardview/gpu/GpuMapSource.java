@@ -431,7 +431,7 @@ final class GpuMapSource implements BoardSource {
 
     private BoardScene mapScene(BoardTactical tactical) {
         return new BoardScene(0, board.getWidth(), board.getHeight(), tiles, List.of(), List.of(),
-              Entity.NONE, "", List.of(), null, List.of(), List.of(), List.of(), tactical);
+              Entity.NONE, "", List.of(), null, List.of(), List.of(), List.of(), tactical).withTint(board.getTint());
     }
 
     /** Captures print labels from the board without changing any view preference or its published tiles. */

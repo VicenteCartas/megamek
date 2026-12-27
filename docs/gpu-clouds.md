@@ -44,7 +44,11 @@ frozen surfaces and existing water do not receive that wet-ground coat.
 `rain-surface.glsl` darkens albedo and adds normal-aware sheen, respecting
 geometry and cloud shadows. Concrete and rock respond more strongly than porous
 soil. `GpuTerrain` owns the reusable noise inputs. There is no accumulation or
-drying simulation, and no separate wetness pass.
+drying simulation, and no separate wetness pass. Turf drinks the rain: puddles stand on bare ground and paving only,
+and a wet blade gleams half as much as a wet stone. Around a puddle the ground soaks dark first; its water then fills
+the material's hollows, closes over the bumps last and hides the bottom with the local soil's silt (`siltyWater`, shared
+with mud). A thin film levels the finest grain of wet asphalt and stone. A drop's ring spreads to some 70 cm (`rainRippleField`) and fades
+out where that is only a few pixels.
 
 ## Light and shafts
 
@@ -52,6 +56,10 @@ Terrain and units sample the atlas at their world positions. It attenuates direc
 diffuse/specular light and sunlit-ground bounce, while preserving sky ambient and
 emission. Cloud cover must not also dim the global light, which would count the
 same shade twice.
+
+`cloudLight` also reads how much of the sun still comes as a beam. The rest is diffuse: under a dense cloud cast
+shadows keep 40 % of their contrast (`directLight`), and the sun reflects as a broad bright patch of sky rather than a
+disc (`sunSpread`, a roughness of up to 0.6).
 
 With ordinary world lighting the projection stays fixed as the camera moves.
 Fixed sun/moon resolves a camera-relative direction that must be shared by

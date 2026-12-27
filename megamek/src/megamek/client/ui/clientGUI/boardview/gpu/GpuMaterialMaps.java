@@ -17,9 +17,10 @@ import megamek.logging.MMLogger;
 /**
  * The renderer's GPU layouts of a board material, packed on the CPU from its Godot 4 Standard maps
  * ({@link GodotMaterial}). Files keep Godot's layout; the shaders keep their compact one: height beside colour,
- * occlusion beside the normal, one surface map per material. Packing moves bytes between channels unchanged, with two
- * exceptions: a normal's green turns from Godot and glTF's "up the image" to the board's "down the image" (+V), and
- * Godot's material factors (albedo colour, roughness, metallic, normal scale, subsurface strength) apply.
+ * occlusion beside the normal, one surface map per material. Packing moves bytes between channels unchanged, with three
+ * exceptions: a normal's green turns from Godot and glTF's "up the image" to the board's "down the image" (+V),
+ * Godot's material factors (albedo colour, roughness, metallic, normal scale, subsurface strength) apply, and a ground
+ * scan that leans as a whole is levelled ({@link #lean}).
  */
 final class GpuMaterialMaps {
     private static final MMLogger LOGGER = MMLogger.create(GpuMaterialMaps.class);
@@ -53,18 +54,28 @@ final class GpuMaterialMaps {
     }
 
     /** Mud and scorch keep roughness in their normal map's blue channel; their shaders rebuild the normal's Z. */
-    static final Set<String> PACKED_ROUGHNESS = Set.of("terrain/surfaces/biome-mud", "terrain/surfaces/ground-scorch");
+    static final Set<String> PACKED_ROUGHNESS = Set.of("terrain/surfaces/mud-ground", "terrain/surfaces/ground-scorch");
+    /** Below this mean slope a ground's normal map counts as level and keeps its bytes. */
+    private static final float LEVEL = .02f;
+
     private GpuMaterialMaps() { }
 
     /** The board's material folder: {@code <name>.tres} resources, their maps and materials.json. */
     static File boardTextures() { return new File(Configuration.dataDir(), "models/board/textures"); }
 
+    /** A board build asks for the same few definitions for thousands of generated meshes. */
+    private static final Map<File, GodotMaterial> BOARD = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** A board material's definition, for renderers outside an asset owner that compose their own textures. */
     static GodotMaterial board(String name) {
-        File file = new File(boardTextures(), name + ".tres");
-        if (!file.isFile()) { throw new IllegalArgumentException("Missing required Enhanced terrain asset: " + file); }
-        return read(file, boardTextures());
+        return BOARD.computeIfAbsent(new File(boardTextures(), name + ".tres"), file -> {
+            if (!file.isFile()) { throw new IllegalArgumentException("Missing required Enhanced terrain asset: " + file); }
+            return read(file, boardTextures());
+        });
     }
+
+    /** Read the definitions again, as every new board does: an author may have changed one. */
+    static void refresh() { BOARD.clear(); }
 
     /** Sculpted terrain keeps height beside its colour and occlusion beside its normal. */
     static boolean sculpted(String name) { return name.startsWith("terrain/surfaces/"); }
@@ -441,13 +452,22 @@ final class GpuMaterialMaps {
                 case NORMAL, NORMAL_OCCLUSION, NORMAL_ROUGHNESS -> {
                     Surface surface = new Surface(this);
                     float scale = material.normalScale();
+                    float[] lean = layout == Layout.NORMAL ? null : lean(primary);
                     for (int pixel = 0, at = 0; pixel < width * height; pixel++, at += 4) {
                         int x = primary.value(pixel, 0), y = 255 - primary.value(pixel, 1), z = primary.value(pixel, 2);
-                        if (scale != 1) {
+                        if (scale != 1 || lean != null) {
                             // Godot rebuilds the map's height from X and Y, then takes normalize(mix(N, mapped,
                             // normal_scale)): in tangent space N is +Z.
                             float mx = x / 255f * 2 - 1, my = y / 255f * 2 - 1;
                             float mz = (float) Math.sqrt(Math.max(0, 1 - mx * mx - my * my));
+                            if (lean != null) {
+                                mx -= lean[0] * mz;
+                                my -= lean[1] * mz;
+                                float unit = (float) Math.sqrt(mx * mx + my * my + mz * mz);
+                                mx /= unit;
+                                my /= unit;
+                                mz /= unit;
+                            }
                             float nx = mx * scale, ny = my * scale, nz = 1 + (mz - 1) * scale;
                             float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
                             if (length > 1e-6f) {
@@ -589,6 +609,24 @@ final class GpuMaterialMaps {
             int value = map.value(pixel, channel);
             return factor == 1 ? value : Math.clamp(Math.round(value * factor), 0, 255);
         }
+    }
+
+    /**
+     * The slope a ground scan leans by as a whole, or null when it lies level. A repeating ground cannot climb, and the
+     * shaders turn its patches four ways (terrain-patches.glsl): each would face the sun differently, with a seam
+     * between.
+     */
+    private static float[] lean(MaterialPixels normals) {
+        long x = 0, y = 0, z = 0;
+        int count = normals.width() * normals.height();
+        for (int pixel = 0; pixel < count; pixel++) {
+            x += normals.value(pixel, 0);
+            y += 255 - normals.value(pixel, 1);
+            z += normals.value(pixel, 2);
+        }
+        double half = 127.5 * count;
+        float leanX = (float) ((x - half) / (z - half)), leanY = (float) ((y - half) / (z - half));
+        return z <= half || Math.hypot(leanX, leanY) < LEVEL ? null : new float[] { leanX, leanY };
     }
 
     private static int encode(float component) { return Math.clamp(Math.round((component * .5f + .5f) * 255), 0, 255); }

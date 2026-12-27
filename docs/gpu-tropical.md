@@ -27,9 +27,12 @@ existing interpolation. Contacts between neighboring themes use the
 shared wider, softened gradient. The tropical exception fades with its actual
 material contribution, rather than switching on for an entire triangle palette.
 
+A worn tropical bank opens onto the wet leaves of `tropical-floor`; the meadow's bank soil is twice as bright as the
+forest floor and read as pale smears on it.
+
 Tropical terrain shares meadow soil-bank and granite-bedrock geometry. Its
 forest-floor albedo/height and normal/AO maps are layers of the shared sculpt
-texture array, alongside the dirt, soil mantle and bedrock maps it reuses. It has
+texture array, alongside the dirt and bedrock maps it reuses. It has
 no separate renderer, animation timeline or picking geometry.
 
 ## Assets in mm-data

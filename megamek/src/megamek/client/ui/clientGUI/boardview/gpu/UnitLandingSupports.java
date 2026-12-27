@@ -125,7 +125,7 @@ final class UnitLandingSupports {
     private static float floor;
 
     /**
-     * A hex's own ground at (x, y). With hex transitions or padding the slope or talus of a step can lie over the
+     * A hex's own ground at (x, y). With hex transitions the slope or talus of a step can lie over the
      * hex's footprint instead of its top; it belongs to the walls of the higher hex, this one or a neighbour.
      */
     private static float ground(BoardScene scene, BoardScene.Tile tile, float x, float y, BoardSurface.Cache surfaces,
@@ -135,7 +135,7 @@ final class UnitLandingSupports {
         // A neighbour's faces can reach over this footprint, as a water hex's shore does over a corner this land gives
         // up; a step's slope lying over it counts too, and the higher of them is what is drawn.
         float beside = beside(scene, tile, x, y, surfaces, liquid, rough);
-        if (!BoardGeometry.tuning().stepsBetweenTops()) {
+        if (!BoardGeometry.tuning().transitions()) {
             return Float.isNaN(beside) ? BoardGeometry.groundZ(tile) : beside;
         }
         if (floorTiles != scene.tiles() || floorRevision != BoardGeometry.revision()) {
@@ -186,7 +186,7 @@ final class UnitLandingSupports {
         var installed = surfaces == null ? null : surfaces.installed(tile.coords());
         if (installed != null) { return rough ? installed.faces() : installed.ground(); }
         var surface = surfaces == null ? new BoardSurface(scene, tile) : surfaces.get(scene, tile);
-        return rough ? surface.faces : surface.groundFaces();
+        return rough ? surface.solid() : surface.groundFaces();
     }
 
     private static float waterHeight(BoardScene scene, BoardScene.Tile tile, BoardSurface.Cache surfaces, float x, float y) {

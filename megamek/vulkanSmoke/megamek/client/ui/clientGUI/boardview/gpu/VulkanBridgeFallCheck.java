@@ -80,11 +80,11 @@ final class VulkanBridgeFallCheck {
         var reversed = ruin == null ? null : BoardBridge.shape(ruin.surface(), ruin.level(), ruin.facets().stream()
               .map(f -> new BoardBridge.Facet(f.c(), f.b(), f.a(), f.normal(), f.part(), f.finish())).toList());
         var mesh = VulkanBridgeFall.span(scene, at, source, reversed, assets);
-        if (mesh == null || mesh.indices().length != count * 3
+        if (mesh == null || mesh.corners() != count * 3
               || VulkanBridgeFall.span(scene, at, source, source, assets) != null) {
             throw new AssertionError("Expected " + count + " lost facets at " + at);
         }
-        for (int i = 0; i < mesh.indices().length; i += 3) {
+        for (int i = 0; i < mesh.corners(); i += 3) {
             if (!lost.contains(List.of(point(mesh, i), point(mesh, i + 1), point(mesh, i + 2)))) {
                 throw new AssertionError("Moved a support or changed a falling triangle at " + at);
             }
@@ -95,7 +95,7 @@ final class VulkanBridgeFallCheck {
             var expected = TerrainPanels.bridgePanel(face)[0];
             int first = mesh.ranges().stream().filter(r -> r.material().id().equals(TerrainPanels.BRIDGE_STEEL))
                   .findFirst().orElseThrow().first() * STRIDE;
-            var p = mesh.vertices();
+            var p = mesh.mesh().unpack();
             if (p[first + 6] != expected.color.r || p[first + 7] != expected.color.g || p[first + 8] != expected.color.b
                   || p[first + 10] != expected.uv.x || p[first + 11] != expected.uv.y) {
                 throw new AssertionError("Lost truss paint or steel UVs");
@@ -104,8 +104,8 @@ final class VulkanBridgeFallCheck {
     }
 
     private static Vector3 point(VulkanModel mesh, int i) {
-        var p = mesh.vertices();
-        int at = mesh.indices()[i] * STRIDE;
+        var p = mesh.mesh().positions();
+        int at = mesh.mesh().order().get(i) * 3;
         return new Vector3(p[at], p[at + 1], p[at + 2]);
     }
 }

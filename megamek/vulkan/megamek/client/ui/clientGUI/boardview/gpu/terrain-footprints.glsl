@@ -25,6 +25,30 @@ float foundationDistance(uint owner, vec2 p) {
     return sqrt(nearest);
 }
 
+// The share of the ground beside a slab that creeps over its rim, that ground's slot in u_terrain and its family, then
+// the thin dust or dirt that traffic and wind carry further in. Lobes a few metres wide reach in over a metre and leave
+// a ragged seam between them.
+vec4 kerbCreep(uint owner, vec2 p) {
+    if (u_kerbDirectory < 0.0 || owner == 0u) { return vec4(0.0); }
+    ivec2 range = groundRange(u_kerbDirectory, owner);
+    float nearest = 81.0;
+    vec2 ground = vec2(0.0);
+    for (int i = range.x; i < range.y; i += 8) {
+        vec4 edge = groundRecord(i);
+        vec2 q = p - edge.xy, span = edge.zw - edge.xy;
+        q -= span * clamp(dot(q, span) / dot(span, span), 0.0, 1.0);
+        float d2 = dot(q, q);
+        if (d2 < nearest) { nearest = d2; ground = groundRecord(i + 4).xy; }
+    }
+    if (nearest >= 81.0) { return vec4(0.0); }
+    float lobes = .56 * biomeNoise(p / 3.7 + 11.0) + .29 * biomeNoise(p / 1.1 - 5.0) + .15 * biomeNoise(p / .31);
+    float reach = 2.6 * smoothstep(.30, .82, lobes) + .7 * biomeNoise(p / .83 + 2.0);
+    float far = sqrt(nearest);
+    float drift = .46 * biomeNoise(p / 5.7 - 3.0) + .32 * biomeNoise(p / 1.7 + 19.0) + .22 * biomeNoise(p / .29);
+    float dust = (1.0 - smoothstep(0.0, 9.0, far)) * smoothstep(.27 + .045 * far, .57 + .045 * far, drift);
+    return vec4(1.0 - smoothstep(.72 * reach, reach + .08, far), ground, dust);
+}
+
 float foundationWear(float distanceToWall, vec2 p) {
     if (distanceToWall >= 1.65) { return 0.0; }
     float wear = .58 * biomeNoise(p / 2.4) + .42 * biomeNoise(p / .45);

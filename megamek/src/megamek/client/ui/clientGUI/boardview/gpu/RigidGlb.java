@@ -18,6 +18,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.javagl.jgltf.model.AccessorByteData;
@@ -795,11 +796,17 @@ final class RigidGlb {
               card, board.fittings());
     }
 
+    /** Textures found inside their root. Hundreds of models share a few, and resolving a file's links is slow. */
+    private static final Map<List<Path>, Path> CONTAINED = new ConcurrentHashMap<>();
+
     private static Path imagePath(File file, Path root, String value) throws IOException {
         var uri = URI.create(value);
         require(!uri.isAbsolute() && uri.getAuthority() == null && uri.getQuery() == null
               && uri.getFragment() == null, "Textures must use local relative paths");
-        return UnitModelDescriptor.contained(root, file.toPath().toAbsolutePath().getParent().resolve(uri.getPath()));
+        var key = List.of(root, file.toPath().toAbsolutePath().getParent().resolve(uri.getPath()).normalize());
+        var known = CONTAINED.get(key);
+        if (known == null) { CONTAINED.put(key, known = UnitModelDescriptor.contained(root, key.getLast())); }
+        return known;
     }
 
     /**

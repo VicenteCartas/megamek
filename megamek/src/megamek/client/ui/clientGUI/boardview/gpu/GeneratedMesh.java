@@ -40,6 +40,10 @@ final class GeneratedMesh {
     private static final int MESH_VERTICES = 65_536;
     static final int MAX_PART_VERTICES = MESH_VERTICES / 3 * 3;
     final Map<String, FloatArray> parts = new LinkedHashMap<>();
+    /** The bolts on it, each drawn as an instance of one shared model rather than as triangles here. */
+    final List<Bolt> bolts = new ArrayList<>(0);
+    /** The window bays of its walls and the inset panels of its posts, a storey each, instances like the bolts. */
+    final List<Panel> panels = new ArrayList<>(0);
     /** The level of detail it is generated for, 0 the near one: a generator lays at a far level only what shows there. */
     final int lod;
 
@@ -54,6 +58,18 @@ final class GeneratedMesh {
         this.lod = lod;
         this.scratch = scratch;
     }
+
+    /** A bolt's place on the mesh, facing up or, else, the level way {@code angle} (radians from +x). */
+    record Bolt(Vector3 at, float angle, Head head) { }
+
+    /** What bolts share a model by. */
+    record Head(float radius, boolean up) { }
+
+    /** A shared piece of facade by the middle of its foot, facing the way {@code angle}; {@code stretch} fits its width. */
+    record Panel(Vector3 at, float angle, float stretch, Form form) { }
+
+    /** What panels share a model by: a storey of a post or, else, of a wall one window wide. */
+    record Form(boolean post, float width, float height) { }
 
     /** A half plane: the side where {@code at(x, y) >= 0} is kept. */
     interface Keep {
@@ -304,8 +320,18 @@ final class GeneratedMesh {
         return index;
     }
 
-    /** The part of a triangle over the hex (its outline about the centre), attributes interpolated. */
+    /** Whether the hex (its outline about the centre, or another convex one) holds a point, one on its very edge too. */
+    static boolean inside(List<float[]> hex, float x, float y) {
+        for (int corner = 0; corner < hex.size(); corner++) {
+            float[] p = hex.get(corner), q = hex.get((corner + 1) % hex.size());
+            if ((q[1] - p[1]) * (x - p[0]) - (q[0] - p[0]) * (y - p[1]) > .01f) { return false; }
+        }
+        return true;
+    }
+
+    /** The part of a triangle over the hex (its outline about the centre), attributes interpolated; whole without a hex. */
     void clipped(String material, List<float[]> hex, float[] a, float[] b, float[] c) {
+        if (hex == null) { triangle(material, a, b, c); return; }
         List<float[]> polygon = clipToHex(List.of(a, b, c), hex);
         for (int i = 1; i < polygon.size() - 1; i++) {
             triangle(material, normalised(polygon.get(0)), normalised(polygon.get(i)), normalised(polygon.get(i + 1)));
@@ -313,8 +339,8 @@ final class GeneratedMesh {
     }
 
     static List<float[]> clipToHex(List<float[]> polygon, List<float[]> hex) {
-        for (int corner = 0; corner < 6 && !polygon.isEmpty(); corner++) {
-            float[] p = hex.get(corner), q = hex.get((corner + 1) % 6);
+        for (int corner = 0; corner < hex.size() && !polygon.isEmpty(); corner++) {
+            float[] p = hex.get(corner), q = hex.get((corner + 1) % hex.size());
             float length = (float) Math.hypot(q[0] - p[0], q[1] - p[1]);
             float nx = (q[1] - p[1]) / length, ny = -(q[0] - p[0]) / length;
             polygon = clip(polygon, nx, ny, nx * p[0] + ny * p[1], false);

@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 
 import org.megamek.render.math.Matrix4;
-import org.megamek.render.math.Quaternion;
 import org.megamek.render.math.Vector3;
 
 /**
@@ -55,7 +54,7 @@ final class HabitatKit {
                 Fittings fittings, boolean aviationLights, KitDoors.Style largeDoor, BayKit.Vault vault, boolean hull) {
         /** The roof that spans the hall ({@code vault}; null: the flat roof), in the roof's material. */
         BayKit.Slab hall() {
-            return vault == null ? null : new BayKit.Slab(materials.get("roof"), 18, 0, new double[] { 0 }, false, aviationLights, vault);
+            return vault == null ? null : new BayKit.Slab(materials.get("roof"), 18, 0, new double[] { 0 }, false, aviationLights, vault, null);
         }
     }
 
@@ -77,8 +76,8 @@ final class HabitatKit {
     record Storey(String windows, double shift) { }
 
     /**
-     * The roofs' fittings by footprint: the layouts a roof comes in, each naming pieces of the pieces GLB and where each
-     * stands on the roof about the hex's middle (x, y and a turn in degrees, none without).
+     * The roofs' fittings by footprint: the layouts a hex picks from, each naming pieces of the pieces GLB and where each
+     * stands on the roof about the hex's middle (x, y and a turn in degrees, none without), y along the building.
      */
     record Fittings(List<Map<String, List<double[]>>> square, List<Map<String, List<double[]>>> angled) {
         List<Map<String, List<double[]>>> of(boolean isSquare) { return isSquare ? square : angled; }
@@ -111,12 +110,10 @@ final class HabitatKit {
         }
         List<KitOutline.Piece> pieces = KitOutline.footprint(square, spec.lone().bandEnd(), false, footprintScale).stream()
               .map(piece -> KitOutline.rounded(piece, spec.cornerRadius(), spec.cornerSegments())).toList();
-        // A roof for each layout of its fittings; one bare roof without any.
-        List<Map<String, List<double[]>>> roofs = spec.fittings() == null ? List.of(Map.of()) : spec.fittings().of(square);
         List<String> roles = new ArrayList<>();
         roles.add("base0");
         for (int k = 0; k < spec.storeys().size(); k++) { roles.add("floor" + k); }
-        for (int k = 0; k < roofs.size(); k++) { roles.add("roof" + k); }
+        roles.add("roof0");
         var levels = GeneratedKit.lods(name, square, modelled, roles, pieces, Map.of(), (role, piece, lod, node) -> {
             boolean roof = role.startsWith("roof");
             // The deck must be inset along the same walls as its rim. A separate cap would sit under the open deck.
@@ -143,8 +140,7 @@ final class HabitatKit {
                 Plating plating = square ? new Plating(0, 0, null) : plating(outline, twin.getKey().equals("-bend"));
                 Laid laid;
                 if (roof) {
-                    laid = roof(spec, modelled, outline, z0, lod, roofs.get(Integer.parseInt(role.substring(4))),
-                          square, plating, footprintScale);
+                    laid = roof(spec, outline, z0, lod, square, plating);
                 } else {
                     Storey storey = role.equals("base0") ? new Storey("lit", 0)
                           : spec.storeys().get(Integer.parseInt(role.substring(5)));
@@ -168,7 +164,8 @@ final class HabitatKit {
                 }
             }
             return result;
-        }, spec.aviationLights() ? lod -> lightDeck(spec) : null);
+        }, spec.aviationLights() ? lod -> lightDeck(spec) : null, GeneratedKit.Equipment.of(spec.fittings(), square,
+              lod -> 2 * LEVEL + deck(spec), footprintScale, spec.lone().halfLength()));
         for (var level : levels) {
             level.buildingPaint.add(spec.materials().get("wall"));
         }
@@ -383,23 +380,20 @@ final class HabitatKit {
 
     /**
      * A piece's roof at z0: plating and parapet caps laid out as {@code plating}, a parapet along every wall (its outer
-     * top edge rounded by the eave), or without one the eave's rim from the wall onto the plating; the piers' tops, and
-     * the fittings of its layout about the hex's middle.
+     * top edge rounded by the eave), or without one the eave's rim from the wall onto the plating; and the piers' tops.
      */
-    private static Laid roof(Spec spec, List<ModelData> modelled, KitOutline.Piece piece, double z0, int lod,
-          Map<String, List<double[]>> layout, boolean square, Plating plating, float footprintScale) {
+    private static Laid roof(Spec spec, KitOutline.Piece piece, double z0, int lod, boolean square, Plating plating) {
         var geometry = new GeneratedMesh();
         List<Pier> piers = new ArrayList<>();
         if (spec.vault() != null) {
-            // A hall's roof spans it: no plating, rim, pier tops or fittings.
+            // A hall's roof spans it: no plating, rim or pier tops.
             BayKit.hall(geometry, spec.hall(), piece, square, z0, lod);
             return new Laid(geometry, piers);
         }
         String roof = material(spec, "roof"), wallMaterial = material(spec, "wall");
         double radius = eave(spec);
         int segments = spec.eave() == null ? 0 : spec.eave().segments(lod);
-        // Without a parapet the plating stands on the rim's top, set in to meet it.
-        double deck = z0 + (spec.parapet() != null ? 0 : radius);
+        double deck = z0 + deck(spec);
         for (var polygon : piece.polygons()) {
             var laid = spec.parapet() != null || radius == 0 ? List.of(polygon)
                   : KitOutline.inset(polygon, piece.walls(), ROOF_INSET + radius);
@@ -438,27 +432,11 @@ final class HabitatKit {
                 piers.add(pierAt(wall, piece.walls()));
             }
         }
-        fittings(geometry, modelled, lod, layout, piece, deck, spec.lone().halfLength(), footprintScale);
         return new Laid(geometry, piers);
     }
 
-    /**
-     * A roof's fittings of {@code layout} about the hex's middle, on the deck at {@code deck}: they move in with a compact
-     * isolated roof (its outline's half length against the lone hex's {@code halfLength}), keeping their own size.
-     */
-    static void fittings(GeneratedMesh geometry, List<ModelData> modelled, int lod, Map<String, List<double[]>> layout,
-          KitOutline.Piece piece, double deck, double halfLength, float footprintScale) {
-        boolean isolated = piece.direction() == null && !piece.tags().contains("-link-");
-        double across = isolated ? footprintScale : 1;
-        double along = isolated
-              ? piece.polygons().stream().flatMap(List::stream).mapToDouble(p -> Math.abs(p[1])).max().orElse(0) / halfLength : 1;
-        layout.forEach((name, places) -> places.forEach(at -> GeneratedKit.piece(geometry, modelled, lod, name,
-              turned(on(at, deck, across, along), at.length > 2 ? (float) at[2] : 0), 0)));
-    }
-
-    private static Matrix4 turned(Matrix4 frame, float degrees) {
-        return degrees == 0 ? frame : frame.rotate(new Quaternion(Vector3.Z, degrees));
-    }
+    /** The plating over the roof's foot: without a parapet it stands on the rim's top, set in to meet it. */
+    private static double deck(Spec spec) { return spec.parapet() != null ? 0 : eave(spec); }
 
     /**
      * A rounded edge along a wall: a quarter round of {@code radius} from the band p-q (its ends' outward directions a
@@ -486,11 +464,6 @@ final class HabitatKit {
     /** A band along {@code wall} (skirt, parapet, eave), mitred where the wall turns to another wall of its piece. */
     private static GeneratedMesh mitred(GeneratedMesh band, KitOutline.Wall wall) {
         return wall.keeps().isEmpty() ? band : band.clipped(wall.keeps());
-    }
-
-    /** A fitting's place on the roof at (x, y). */
-    private static Matrix4 on(double[] at, double deck, double across, double along) {
-        return new Matrix4().setToTranslation((float) (at[0] * across), (float) (at[1] * along), (float) deck);
     }
 
     private static String material(Spec spec, String role) {

@@ -66,16 +66,18 @@ final class VulkanRailCheck {
     private static void checkMesh(BoardRail.Layout layout) {
         var source = BoardRail.model(layout);
         var mesh = source.meshes.getFirst();
-        var baked = VulkanModel.baked(source);
-        if (baked.indices().length != mesh.parts[0].indices.length) {
+        var baked = VulkanModel.baked(source).mesh();
+        var vertices = baked.unpack();
+        int[] order = baked.order().unpack();
+        if (order.length != mesh.parts[0].indices.length) {
             throw new AssertionError("Missing triangles on " + layout.kind());
         }
         // Compare each indexed corner after welding to catch seams, changes of winding or a second sRGB decode.
-        for (int i = 0; i < baked.indices().length; i++) {
+        for (int i = 0; i < order.length; i++) {
             int src = Short.toUnsignedInt(mesh.parts[0].indices[i]) * RigidGlb.STRIDE;
-            int dst = baked.indices()[i] * RigidGlb.STRIDE;
+            int dst = order[i] * RigidGlb.STRIDE;
             for (int j = 0; j < RigidGlb.STRIDE; j++) {
-                if (Math.abs(mesh.vertices[src + j] - baked.vertices()[dst + j]) > .00001f) {
+                if (Math.abs(mesh.vertices[src + j] - vertices[dst + j]) > .00001f) {
                     throw new AssertionError("Changed rail vertex " + i + " on " + layout.kind());
                 }
             }

@@ -49,13 +49,14 @@ class BoardFeaturesTest {
 
     /**
      * Fungal stands may retain one shorter plant in light woods and two in heavier woods (a shorter one at
-     * least .7 of it); the rest stand from their woods' height to a tenth above it.
+     * least .7 of it); the rest grow from a tenth under their woods' height to a hair over it, one of them the full height.
      */
     static void assertWoodsHeights(List<BoardScene.Feature> plants, float height, int density) {
-        long shorter = plants.stream().filter(plant -> plant.height() < height).count();
+        long shorter = plants.stream().filter(plant -> plant.height() < height * .9f).count();
         assertTrue(shorter <= (density == 1 ? 1 : 2), "At most one shorter plant in light woods, two in heavier woods");
-        assertTrue(plants.stream().allMatch(plant -> plant.height() >= height * .7f && plant.height() <= height * 1.1f),
+        assertTrue(plants.stream().allMatch(plant -> plant.height() >= height * .7f && plant.height() <= height * 1.0251f),
               "Plants stand about their woods' height");
+        assertTrue(plants.stream().anyMatch(plant -> plant.height() >= height), "One plant shows the full height");
     }
 
     @Test

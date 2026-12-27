@@ -44,6 +44,13 @@ float waterOffshore(vec2 world) {
     return smoothstep(60.0, 180.0, textureLod(u_waterExposure, uv, 0.0).r * WATER_OFFSHORE);
 }
 
+// Whether the water here is a sea's or a large lake's (1) or a river's or a pond's (0): TerrainShore.sea, blended over
+// about a hex where the two meet.
+float waterSea(vec2 world) {
+    vec2 uv = world * u_waterExposureMap.xy + u_waterExposureMap.zw + vec2(0.0, .5);
+    return textureLod(u_waterExposure, uv, 0.0).a;
+}
+
 // A river carries its own small ripples, even in a shallow film. Use the routed
 // velocity before bottom drag to distinguish this from a still lake. Waves travelling
 // against the current steepen and break into short chop instead of driving a long swell.

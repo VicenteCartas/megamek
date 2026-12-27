@@ -6,7 +6,7 @@ layout(location=0) in vec3 world;
 layout(location=1) in vec2 v_diffuseUV;
 layout(location=2) flat in vec4 v_color;
 layout(location=3) flat in float palette;
-layout(location=4) flat in float against;
+layout(location=4) flat in vec3 sunward;
 layout(location=6) in vec3 lightPosition;
 layout(binding=7) uniform sampler2DArray u_surfaceNoise;
 layout(input_attachment_index=0, set=1, binding=0) uniform subpassInput sceneDepth;
@@ -16,12 +16,6 @@ layout(input_attachment_index=0, set=1, binding=0) uniform subpassInput sceneDep
 void main() {
     waterCoast = 0.0;
     vec4 mixture = waterPalette(palette);
-    vec3 sky = u_illumination[1].rgb;
-    vec3 sunlight = sunlightAt(world);
-    float incidence = max(0.0, -normalize(u_light[2].xyz).z);
-    vec3 sun = directLight(sunlight, incidence);
-    vec3 whiteLight = sky + max(sun, sunlight * .4) * incidence;
-    vec3 mistLight = whiteLight * 1.15 + sun * (against * against * .5);
     vec3 dx = dFdx(world / u_boardScale.x), dy = dFdy(world / u_boardScale.x);
     float pixels = inversesqrt(max(1e-10, max(dot(dx, dx), dot(dy, dy))));
     float effects = 1.0, detail = clamp((pixels - 28.0) / 60.0, 0.0, 1.0);
@@ -37,23 +31,40 @@ void main() {
     // Puffs and mist are ragged and soft; a droplet is a small, crisp streak along its flight.
     float radius = length(corner);
     float soft = 1.0 - smoothstep(mix(0.15, 0.0, mist), 1.0, radius + (ragged - 0.5) * 0.9);
-    soft *= 1.0 - smoothstep(.72, 1.0, radius);
+    soft *= 1.0 - smoothstep(mix(.72, .30, mist), 1.0, radius);
     float bead = (1.0 - smoothstep(0.1, 1.0, radius)) * (0.45 + 0.55 * smoothstep(-1.0, 0.6, corner.y));
     float shape = mix(soft, bead, droplet);
     // Puffs burst out dense and thin as they scatter; droplets stay bright until they drop back; mist swells and
     // fades away.
-    float fade = smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(mix(mix(0.55, 0.8, droplet), 0.3, mist), 1.0, age))
+    float fade = smoothstep(0.0, mix(.06, .22, mist), age) * (1.0 - smoothstep(mix(mix(0.55, 0.8, droplet), 0.6, mist), 1.0, age))
           * v_color.b;
-    float density = mix(mix(.76 * mix(.48, 1.0, grain), .97, droplet), .21, mist);
+    float density = mix(mix(.86 * mix(.48, 1.0, grain), .97, droplet), .74, mist);
     alpha = shape * fade * density * mix(0.6, 1.0, detail) * effects;
-    // Spray scatters sunlight forward: it glows when seen against the sun.
-    vec3 froth = waterFroth(mixture, .51 + .19 * droplet - .31 * mist);
-    vec3 color = froth * mistLight * mix(mix(1.1, 1.25, droplet), 1.0, mist);
     // Fade into the actual receiving pool or rock in metres. A hard depth cut
     // across a camera-facing puff otherwise draws a horizontal step in the mist.
     float z = subpassLoad(sceneDepth).r;
     float gap = (gl_FragCoord.z - z) / length(waterDepthGradient(z));
-    float softness = mix(mix(.50, .06, droplet), 1.6, mist) * u_boardScale.z;
+    float softness = mix(mix(.9 + 3.0 * age, .06, droplet), 8.0, mist) * u_boardScale.z;
     alpha *= smoothstep(0.0, softness, gap);
+    // A billow is round: the side away from the sun lies in its own shade. Spray scatters sunlight forward,
+    // so it glows when seen against the sun.
+    vec2 at = v_diffuseUV * .8 + v_color.g * 5.7 + age * .1;
+    float relief = texture(u_surfaceNoise, vec3(at, WATER_DETAIL)).b - texture(u_surfaceNoise, vec3(at + .05 * sunward.xy, WATER_DETAIL)).b;
+    float lit = clamp(.5 + .5 * dot(vec3(corner, sqrt(max(0.0, 1.0 - dot(corner, corner)))), sunward) + 1.6 * relief, 0.0, 1.0);
+    // Large sprites overlap in the mist. Light only what shows of them.
+    if (alpha < .004) discard;
+    vec3 sky = u_illumination[1].rgb;
+    vec3 sunlight = sunlightAt(world);
+    float incidence = max(0.0, -normalize(u_light[2].xyz).z);
+    vec3 sun = directLight(sunlight, incidence);
+    vec3 whiteLight = sky + max(sun, sunlight * .5) * incidence;
+    float against = max(0.0, -sunward.z);
+    // Mist in the shade gathers light from all sides and still stands out against dark rock.
+    vec3 mistLight = sky * mix(1.1, 1.45, mist) + (whiteLight - sky) * mix(mix(.20, 1.04, lit), 1.15, droplet)
+          + sunlight * (mix(.10, .24, mist) * incidence) + sun * (against * against * .5);
+    // Bursts stand at different depths in the spray, some in the shade of others.
+    mistLight *= mix(mix(.66, 1.06, smoothstep(.1, .8, fract(v_color.g * 7.0))), 1.0, max(droplet, mist));
+    vec3 froth = waterFroth(mixture, .51 + .19 * droplet - .31 * mist);
+    vec3 color = froth * mistLight * mix(mix(mix(.86, 1.06, grain), 1.25, droplet), mix(.84, 1.06, smoothstep(.15, .75, ragged)), mist);
     fragColor = vec4(exposed(color) * alpha, alpha);
 }

@@ -12,7 +12,7 @@
 #define ICE_MAPS u_fullSizeData
 // FULL_SIZE_ICE_LAYERS
 const float ICE_FLOE_REPEAT = 102.0;
-const float ICE_SNOW_LINE = .435;
+const float ICE_SNOW_BIAS = .07;
 // Turned so that neither the wind's streaks nor the repeat run along the board's axes.
 const mat2 ICE_FLOE_TURN = mat2(.94, -.34, .34, .94);
 // The ground that shows through land ice's bare interior, where its own shader does not run.
@@ -273,7 +273,7 @@ vec3 iceFinish(vec3 underlying, vec3 worldDx, vec3 worldDy, vec3 border, bool me
         vec3 lit, reflection, sheen;
         float fresnel;
         iceOptics(face, geometric, MIN_ROUGHNESS, vec3(.02037), lit, reflection, sheen, fresnel);
-        float slush = .056 + .42 * smoothstep(.34, .79, properties.a * .59 + floes.g * .41);
+        float slush = .34 + .56 * smoothstep(.30, .72, properties.a * .59 + floes.g * .41);
         vec3 water = mix(ICE_DEEP * lit, ICE_BARE * lit * .8, slush);
         float alpha = mix(.86, .95, slush);
         fragColor.a = alpha;
@@ -297,12 +297,20 @@ vec3 iceFinish(vec3 underlying, vec3 worldDx, vec3 worldDy, vec3 border, bool me
         // The packed height and cloudy inclusions break up the feathered tips of the drifts. The same
         // mip footprint as the cracks keeps the snow still as the camera moves away.
         float crust = (.56 * properties.r + .44 * properties.a - .465) * detail;
-        float line = ICE_SNOW_LINE + .006 + (broad.x - .5) * .20 + .39 * crust + .095 * grain.z;
-        float spread = .056 + min(.077, .036 * pixel);
-        snow = (1.0 - .6 * margin) * mix(.3, 1.0, thickness) * smoothstep(line - spread, line + spread, floes.g);
-        depth = clamp(.68 + (floes.g - ICE_SNOW_LINE) * 1.18 + (broad.y - .5) * .25 + .45 * crust, .35, 1.0);
-        // Snow partly buries the joints; toward open water they open.
-        joint = floes.r * (1.0 - .38 * snow * smoothstep(.6, .9, depth));
+        // The wind lays the snow in long drifts across the plates and scours the ice between them. A plate only holds
+        // a little more or less than its neighbour. Each drift thins out through a dusting that the ice shows through.
+        vec2 wind = ICE_FLOE_TURN * drift;
+        vec3 banks = iceNoise(wind * vec2(.36, 1.0), 9.5, vec2(3.7, 22.1)) - .5;
+        vec3 tails = iceNoise(wind * vec2(.27, 1.0) + 1.6 * banks.yz, 2.1, vec2(13.9, 36.3)) - .5;
+        vec3 ripples = (iceNoise(wind * vec2(.34, 1.0) + .5 * tails.yz, .46, vec2(29.4, 8.6)) - .5)
+              * (1.0 - smoothstep(.10, .32, pixel));
+        float pile = ICE_SNOW_BIAS + .50 * banks.x + .27 * tails.x + .15 * ripples.x + .46 * (broad.x - .5)
+              + .34 * (floes.g - .48) - .42 * crust - .09 * grain.z;
+        snow = (1.0 - .6 * margin) * mix(.3, 1.0, thickness)
+              * (.34 * smoothstep(-.24, .04, pile) + .66 * smoothstep(-.01, .11, pile));
+        depth = clamp(.66 + .75 * pile + .20 * tails.y + .16 * ripples.y + .45 * crust, .35, 1.0);
+        // Snow buries the joints; toward open water they open.
+        joint = floes.r * (1.0 - .8 * snow) * smoothstep(-.42, .12, tails.z);
         joint = max(joint, margin * floes.r);
         joint *= .72 + .42 * broad.z;
     }

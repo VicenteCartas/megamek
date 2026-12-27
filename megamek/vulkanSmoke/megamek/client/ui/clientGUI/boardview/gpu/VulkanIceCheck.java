@@ -160,8 +160,9 @@ final class VulkanIceCheck {
             count[x]++;
             depth[x] += pixels.getFloat(4 * (2 * WIDTH * HEIGHT + i));
             int red = pixels.get(i * 4) & 255;
-            int b = pixels.get(i * 4 + 2) & 255;
-            boolean ice = b >= 145 && red >= 110 && b + 5 >= red;
+            int blue = pixels.get(i * 4 + 2) & 255;
+            // Sunlit lunar rock can be as bright as the ice. Only the ice has a blue cast here.
+            boolean ice = blue >= 145 && red >= 110 && blue > red;
             if (ice) { bright[x]++; }
             // The picking ID belongs to the uphill mesh even inside the downhill hex's footprint.
             if (owner.elevation() > 0) {

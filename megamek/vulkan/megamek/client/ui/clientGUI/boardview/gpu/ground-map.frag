@@ -29,7 +29,7 @@ vec4 groundGrowth(vec3 world, vec3 normal, vec3 land) {
         return vec4(0.0);
     }
     // The turf's own thresholds: cover thins where another ground mixes in and on steep faces.
-    float up = normalize(normal).z, slope = smoothstep(.6, .95, up);
+    float up = normalize(normal).z, slope = smoothstep(.54, .72, up);
     float grass = land.x;
     // A biome's ground lies over the turf: fields, marsh and mud grow their own cover, tundra its sward.
     vec4 cover, fringe;
@@ -40,10 +40,12 @@ vec4 groundGrowth(vec3 world, vec3 normal, vec3 land) {
         meadow *= 1.0 - woodlandCover(owner, world, up).x;
         meadow *= 1.0 - foundationWear(foundationDistance(owner, world.xy), world.xy);
         loadBeach(owner);
+        // Shorter, thinner turf along the border of a hex lets its line show between the blades.
+        meadow *= mix(.45, 1.0, smoothstep(.3, 1.5, -biomeHexDistance(world.xy - boardHexCenter(hex.x, hex.y))));
     }
     float level = world.z * u_metre / u_levelHeight;
     if (meadow > 0.0 && u_beachShoreCount > 0.0) {
-        meadow *= 1.0 - beachCover(world.xy, level).x * sandOnSlope(up);
+        meadow *= 1.0 - beachCover(world.xy, level, up).x;
     }
     // Earth tundra: its carpets where no pavement lies, clear of the Snow theme's remnants.
     float earth = tundra * land.y * (1.0 - land.z * smoothstep(.55, .72, biomeNoise(world.xy / 8.0 + 29.0)));

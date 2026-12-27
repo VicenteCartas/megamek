@@ -15,7 +15,7 @@ vec2 meadowCover(vec2 metres) {
 
 // Group the warmer seed heads with the older grass. Leave open pockets between stands.
 vec3 meadowTint(vec2 meadow) {
-    return mix(vec3(.69, .90, .69), vec3(1.50, 1.19, 1.24), meadow.x) * mix(.64, 1.27, meadow.y);
+    return mix(vec3(.78, .93, .78), vec3(1.38, 1.16, 1.19), meadow.x) * mix(.73, 1.20, meadow.y);
 }
 
 float meadowVigour(float stand, float tuft) {
@@ -25,5 +25,7 @@ float meadowVigour(float stand, float tuft) {
 // Local position and vigour in the metre cells of the tall grass and the half-metre cells beneath.
 vec3 meadowTuft(ivec2 cell, bool small) {
     float seed = biomeHash(small ? cell + ivec2(71, 59) : cell);
-    return vec3(.5 + .79 * (fract(seed * vec2(23.41, 356.7)) - .5), seed);
+    // Strong clumps gather a few metres wide and leave short turf between them.
+    float company = biomeNoise(vec2(cell) * (small ? .5 : 1.0) / 3.7 + 19.0);
+    return vec3(fract(seed * vec2(23.41, 356.7)), clamp(.57 * seed + 1.25 * company - .41, 0.0, 1.0));
 }

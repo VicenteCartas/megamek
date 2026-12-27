@@ -43,6 +43,7 @@ import megamek.common.Hex;
 import megamek.common.board.Board;
 import megamek.common.board.BoardDecoration;
 import megamek.common.board.BoardEditorBlueprint;
+import megamek.common.board.BoardTint;
 import megamek.common.board.Coords;
 import megamek.common.board.HexAppearance;
 import megamek.common.game.Game;
@@ -393,6 +394,28 @@ class GpuBoardEditorHudTest {
             editor.click("editor-bridge-natural");
             assertEquals(HexAppearance.NATURAL_BRIDGE, editor.state().appearance().get("bridge"));
             assertNull(editor.actor("editor-bridge-military"), "A rock arch has no design to choose");
+        });
+    }
+
+    /** Settings → Map: a tint picked in the drop-down colours the drawn board, and its removal gives the ground its own back. */
+    @Test
+    void aTintPickedInTheSettingsReachesTheDrawnBoard() throws Exception {
+        edit(1600, 900, () -> Board.createEmptyBoard(8, 8), editor -> {
+            editor.menu(new Coords(4, 4));
+            editor.click("editor-context-settings");
+            assertNull(editor.actor("editor-settings-untint-terrain"), "An untinted board has nothing to remove");
+            editor.click("editor-settings-tint-terrain");
+            editor.click("color-preset-0");
+            editor.frame();
+            assertEquals(new BoardTint("#c48077", null), editor.state().tint());
+            assertEquals(editor.state().tint(), editor.shown.scene().tint());
+            editor.click("editor-settings-tint-water");
+            editor.click("color-preset-0");
+            editor.frame();
+            assertEquals(new BoardTint("#c48077", "#4f86c6"), editor.shown.scene().tint());
+            editor.press(Keys.ESCAPE);
+            editor.click("editor-settings-untint-terrain");
+            assertEquals(new BoardTint(null, "#4f86c6"), editor.shown.scene().tint());
         });
     }
 

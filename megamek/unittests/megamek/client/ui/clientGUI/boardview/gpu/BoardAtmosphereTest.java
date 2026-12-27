@@ -853,8 +853,12 @@ class BoardAtmosphereTest {
                 } else if (category.isFullMoonOrMoonlessOrPitchBack()) {
                     assertTrue(hour >= 20 || hour <= 4, "The night window crosses midnight");
                     assertEquals(0, daylight);
+                } else if (category.isDay()) {
+                    assertTrue((hour >= 9 && hour <= 10.5f) || (hour >= 13.5f && hour <= 15),
+                          "A day has a morning or afternoon sun, but was " + hour);
+                    assertEquals(1, daylight);
                 } else {
-                    assertTrue(hour >= 9 && hour <= 15.5f, "Daylight must use the 09:00-15:30 window, but was " + hour);
+                    assertTrue(hour >= 9 && hour <= 15.5f, "Glare must use the 09:00-15:30 window, but was " + hour);
                     assertEquals(1, daylight);
                 }
                 assertEquals(settings, BoardAtmosphere.fromScenario(conditions, false, sample),

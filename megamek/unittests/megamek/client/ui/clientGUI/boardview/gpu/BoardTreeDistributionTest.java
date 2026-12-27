@@ -137,7 +137,7 @@ class BoardTreeDistributionTest {
                     for (String marker : List.of("", ";fluff:12")) {
                         var trees = capture(new Hex(0, "woods:" + density + ";foliage_elev:2" + marker, theme, coords),
                               coords, natural);
-                        assertTrue(trees.stream().allMatch(tree -> tree.height() >= 2),
+                        assertTrue(trees.stream().allMatch(tree -> tree.height() >= 1.8f),
                               "Ordinary woods and orchards have no reserved small trees: " + theme);
                     }
                 }

@@ -72,7 +72,7 @@ class GpuMineralGroundTest {
             for (float scale : new float[] { .5f, 1, 2 }) {
                 BoardGeometry.tune(new BoardGeometry.Tuning(scale, original.unitScale(), original.unitHeightScale(),
                       original.levelHeight(), original.gridShade(), original.multiHexUnitScale(),
-                      original.transitions(), original.padding()));
+                      original.transitions()));
                 for (float x : new float[] { 18, 27 }) {
                     var deposit = new BoardScene.Feature(DEPOSIT.asset(), x, 0, 0, 9, .2f, 0,
                           BoardScene.FeatureKind.METAL);

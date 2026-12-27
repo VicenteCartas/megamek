@@ -32,7 +32,7 @@ layout(std140, binding=5) uniform Board {
     mat4 u_cloudProjection; // Zero for a clear or tactical sky.
     vec4 u_sprayPath[5]; // Pairs of XY displacements at half-second intervals.
     float boardNormals;
-    float u_parallax;
+    float u_rockRelief;
     float u_reliefLayers;
     float boardFilters; // Bit 0 filters specular highlights. Bit 1 softens shadows with caster distance.
     float u_fallTime; // Accumulated seconds at standard gravity for currents, falls, spray and foam.
@@ -54,6 +54,9 @@ layout(std140, binding=5) uniform Board {
     vec4 u_lightning; // Low end of the return stroke, exposed power.
     float u_environmentGain; // A negative gain uses the analytic sky.
     float u_detailTime; // Mesh transitions can outrun the scene clock during fast zooms.
+    float u_contrast; // A camera's deeper shades by day, zero at night and in the Tactical View.
+    vec3 u_terrainTint; // Linear gains of the board file's colours on natural ground and clear water, one for none.
+    vec3 u_waterTint;
 #if defined(COVER_PASS) || defined(SOIL_PASS)
     vec4 u_coverLight[3];
     vec4 u_coverParams;
@@ -81,6 +84,7 @@ layout(std140, binding=5) uniform Board {
     float u_beachDirectory; // Vector offset to the per-hex shore ranges in u_surfaceData.
     float u_rootDirectory;  // Matching ranges for trees in meadows, negative when absent.
     float u_wallDirectory;  // Base segments of structures and courts, negative when absent.
+    float u_kerbDirectory;  // Where paving meets natural ground on its own level, negative when absent.
 #endif
 };
 #ifdef SOIL_PASS

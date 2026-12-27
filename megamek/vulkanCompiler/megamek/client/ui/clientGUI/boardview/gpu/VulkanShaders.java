@@ -252,7 +252,7 @@ public final class VulkanShaders {
                 if (iceCoat) { prefix += "#define ICE_COAT\n"; }
                 else { lighting += "\n" + read("water-column.glsl") + "\n" + read("liquid-view.glsl"); }
                 return prefix + source.replace("MODEL_LIGHTING",
-                      String.join("\n", lighting, read("rain-surface.glsl"), biomes()))
+                      String.join("\n", lighting, read("rain-surface.glsl"), biomes(), read("terrain-patterns.glsl")))
                       .replace("ICE_SURFACE_MODEL", read("terrain-ice.glsl"));
             }
             if (file.equals("magma.frag")) {
@@ -261,7 +261,7 @@ public final class VulkanShaders {
                 String molten = read("terrain-magma.glsl").replace("// MAGMA_CONDITION", flow);
                 return prefix + source.replace("MODEL_LIGHTING",
                       String.join("\n", "#define WAVE_METRES " + GpuOcean.LAVA_PATCH, lighting,
-                            read("liquid-history.glsl"), molten));
+                            BOARD_HEX, read("terrain-patterns.glsl"), read("liquid-history.glsl"), molten));
             }
             lighting += "\n" + read("model-frame.glsl");
             if (file.equals("mesh.frag")) { lighting += "\n" + read("model-parallax.glsl"); }
@@ -529,7 +529,8 @@ public final class VulkanShaders {
             compiler.compile("effect-quads.vert", shaderc_vertex_shader, read("effect-quads.vert"));
             compiler.compile("unit-splash.frag", shaderc_fragment_shader, read("unit-splash.frag")
                   .replace("// SPLASH_LIGHTING", String.join("\n", read("color-space.glsl"), read("tone-curve.glsl"),
-                        read("water-column.glsl"), read("effect-noise.glsl"))));
+                        // Clear water's froth is white, so a splash needs no tint of the board's.
+                        "const vec3 u_waterTint = vec3(1.0);", read("water-column.glsl"), read("effect-noise.glsl"))));
             for (String name : new String[] { "particles.frag", "projectiles.frag", "beams.frag",
                   "geyser-spray.frag", "fungus-spores.frag", "starshell.frag" }) {
                 compiler.compile(name, shaderc_fragment_shader, effect(name));

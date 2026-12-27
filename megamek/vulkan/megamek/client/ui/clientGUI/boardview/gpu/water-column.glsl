@@ -26,17 +26,25 @@ const float WATER_MAX_OPACITY = 0.5;
 // the surface's gradual change of kind), so the coast's veil is the surface's own, up to this share.
 const float WATER_COAST_OPACITY = 0.75;
 
-// Clear water comes in three kinds that grade into one another, at 6 m a level. Running water (waterCoast 0) is fresh
-// and clear, inland green-teal: dissolved plant matter takes the blue as fast as the green, so a warm bed's own hue
-// shows through it, and over a quarter of its bed's light survives 6 m. Still water (waterCoast 1), a lake or a sea
-// along its coast, carries particles and dissolved matter that take the blue first: sea-green, its bed faint at 6 m
-// and gone from 12 m. Far from land (waterOpen 1) it is the open sea, blue. Whoever shades water sets both before
-// these functions: the surface by its current and its distance from land, a bed by its hex.
+// Clear water comes in three kinds that grade into one another, at 6 m a level. A river or a pond (waterCoast 0) is
+// green: dissolved plant matter takes the blue faster than the green, and its stones fade out within 6 m. A sea or a
+// large lake along its coast (waterCoast 1) is clear, turquoise over its sand and teal below. Far from land
+// (waterOpen 1) it is the open sea, blue. Whoever shades water sets both before these functions (waterSea,
+// waterOffshore).
 float waterCoast = 1.0, waterOpen = 0.0;
+
+// The board file's tint is a dye in clear water. The purer its colour, the more it replaces the water's own green and
+// blue; a grey one only lightens or darkens them.
+float waterDye() {
+    float high = max(u_waterTint.r, max(u_waterTint.g, u_waterTint.b));
+    return 1.0 - min(u_waterTint.r, min(u_waterTint.g, u_waterTint.b)) / max(high, .001);
+}
 
 // Absorption per level of optical path. Red goes first, which turns shallow water over pale gravel turquoise.
 vec4 waterPalette(float palette) {
-    return vec4(lessThan(abs(vec4(0.0, 1.0, 2.0, 3.0) - palette), vec4(.5)));
+    vec4 own = vec4(lessThan(abs(vec4(0.0, 1.0, 2.0, 3.0) - palette), vec4(.5)));
+    // A dye also takes the place of a planet's own stain. A hazardous liquid keeps its warning colour.
+    return mix(own, vec4(1.0, 0.0, 0.0, 0.0), smoothstep(0.0, .3, waterDye()) * (1.0 - own.w));
 }
 
 // Marsh, mud and quicksand affect only shallow margins. A coloured liquid retains more of its own hue.
@@ -53,8 +61,15 @@ vec3 waterSediment(vec4 habitat) {
           clamp((habitat.z + habitat.w) / max(dot(habitat.yzw, vec3(1.0)), .0001), 0.0, 1.0));
 }
 
+vec3 waterDyed(vec3 clear) {
+    return min(mix(clear, vec3(dot(clear, vec3(.2126, .7152, .0722))), waterDye()) * u_waterTint, vec3(.9));
+}
+
 vec3 waterAbsorption(vec4 weights) {
-    return weights.x * mix(vec3(3.0, .66, .66), vec3(3.5, 1.05, 1.6), waterCoast) + weights.y * vec3(.75, 1.25, 2.4)
+    vec3 clear = mix(vec3(1.9, .72, .95), vec3(2.6, .42, .34), waterCoast);
+    // A dye lets its own colour pass and takes the others.
+    clear = max(mix(clear, vec3(dot(clear, vec3(1.0 / 3.0))), waterDye()) - log(max(u_waterTint, .02)), vec3(.4));
+    return weights.x * clear + weights.y * vec3(.75, 1.25, 2.4)
           + weights.z * vec3(.7, 1.4, 2.2) + weights.w * vec3(1.8, .82, 2.8);
 }
 vec3 waterAbsorption(float palette) { return waterAbsorption(waterPalette(palette)); }
@@ -62,19 +77,18 @@ vec3 waterAbsorption(float palette) { return waterAbsorption(waterPalette(palett
 // Linear colour of light scattered back out of a deep column lit by white light. Decode the authored palette
 // before mixing its constituents; optical transmission and scattered light then share the scene's linear space.
 vec3 waterScatter(vec4 weights) {
-    vec3 clear = mix(mix(toLinear(vec3(.06, .181, .178)), toLinear(vec3(.115, .29, .263)), waterCoast),
-          toLinear(vec3(.012, .13, .26)), waterOpen);
-    return weights.x * clear + weights.y * toLinear(vec3(.46, .26, .10))
+    vec3 clear = mix(mix(toLinear(vec3(.080, .212, .150)), toLinear(vec3(.016, .300, .410)), waterCoast),
+          toLinear(vec3(.010, .170, .360)), waterOpen);
+    return weights.x * waterDyed(clear) + weights.y * toLinear(vec3(.50, .36, .20))
           + weights.z * toLinear(vec3(.40, .16, .065)) + weights.w * toLinear(vec3(.17, .30, .055));
 }
 vec3 waterScatter(float palette) { return waterScatter(waterPalette(palette)); }
 
-// Shallow water over a pale bed glows with the bed's light scattered back through it: inland water green-turquoise,
-// the open sea turquoise.
+// Shallow water over a pale bed glows with the bed's light scattered back through it.
 vec3 waterShallows(vec4 weights) {
-    vec3 clear = mix(mix(toLinear(vec3(.18, .58, .54)), toLinear(vec3(.19, .56, .495)), waterCoast),
-          toLinear(vec3(.08, .66, .62)), waterOpen);
-    return weights.x * clear + weights.y * toLinear(vec3(.66, .44, .20))
+    vec3 clear = mix(mix(toLinear(vec3(.20, .57, .54)), toLinear(vec3(.18, .58, .58)), waterCoast),
+          toLinear(vec3(.08, .62, .66)), waterOpen);
+    return weights.x * waterDyed(clear) + weights.y * toLinear(vec3(.66, .44, .20))
           + weights.z * toLinear(vec3(.64, .30, .12)) + weights.w * toLinear(vec3(.32, .50, .12));
 }
 vec3 waterShallows(float palette) { return waterShallows(waterPalette(palette)); }
@@ -91,12 +105,13 @@ vec3 waterTransmission(vec4 palette, float levels) {
     // Clear water's stronger absorption needs less of this stand-in column for the same tint.
     float optical = max(levels, 0.0)
           + (0.16 - palette.x * (0.04 + 0.04 * waterCoast)) * smoothstep(0.0, 0.05, levels);
-    // A very short path still shows warm grains through the water. Restore full colour
-    // separation deeper down, leaving the strongest transmitted channel (opacity) unchanged.
+    // Let more of the bed's warm tones through the shallow film. A coloured liquid keeps its stain.
     vec3 absorption = waterAbsorption(palette);
-    float shallow = palette.x * (1.0 - smoothstep(.04, .45, levels));
-    absorption.r -= .65 * shallow;
-    return exp(-absorption * (optical * WATER_PATH));
+    float shallow = 1.0 - smoothstep(.04, .45, levels);
+    vec3 clearer = mix(vec3(-.60, -.66, -.88), vec3(-.3, 0.0, -.55), waterCoast);
+    absorption += mix(1.7 * absorption, mix(clearer, .6 * absorption, waterDye()), palette.x) * shallow;
+    // A clear channel can pass all the incident light, especially blue over sand.
+    return exp(-max(absorption, 0.0) * (optical * WATER_PATH));
 }
 vec3 waterTransmission(float palette, float levels) { return waterTransmission(waterPalette(palette), levels); }
 

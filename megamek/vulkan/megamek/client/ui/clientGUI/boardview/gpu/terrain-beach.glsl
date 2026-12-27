@@ -1,7 +1,10 @@
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
-// VulkanScene.beachEdges: centre in metres, water level, edge slope.
+// VulkanScene.beachEdges: centre in metres, water level, and in w the edge's slope (-1, 0 or 1). 2 marks the sea's sandy
+// floor, and 4 plus the slope one of its edges against another bed (TerrainShore.appendFloor).
 int beachFirst;
 float u_beachShoreCount;
+// How far the sea's sandy floor covers the bed here, set by beachCover.
+float beachFloor;
 
 void loadBeach(uint owner) {
     u_beachShoreCount = 0.0;
@@ -11,6 +14,9 @@ void loadBeach(uint owner) {
     u_beachShoreCount = float((range.y - range.x) / 4);
 }
 
+// A beach can climb a quarter level over its 12 m reach on gentle ground: metres of reach a level of rise takes.
+const float BEACH_CLIMB = 48.0;
+
 // Offset from a shoreline segment in metres, including the rise away from its water level.
 vec3 beachOffset(vec2 point, float level, vec4 edge) {
     const float halfHeight = 7.5 * BOARD_HEX.y / BOARD_HEX.x;
@@ -19,32 +25,55 @@ vec3 beachOffset(vec2 point, float level, vec4 edge) {
     float scale = horizontal ? 1.0 / (7.5 * 7.5) : 1.0 / (3.75 * 3.75 + halfHeight * halfHeight);
     vec2 offset = point - edge.xy;
     offset -= span * clamp(dot(offset, span) * scale, -1.0, 1.0);
-    // A beach can climb a quarter level over its 12 m reach.
-    return vec3(offset, (level - edge.z) * 48.0);
-}
-
-// X is the dry margin (also for meadow roots), Y the broader fade into loose sand or river gravel.
-vec2 beachCover(vec2 point, float level) {
-    const float limit = 12.0;
-    float nearest = 1e6;
-    for (int i = 0; i < int(u_beachShoreCount + .5); i++) {
-        vec4 edge = groundRecord(beachFirst + 4 * i);
-        vec3 offset = beachOffset(point, level, edge);
-        nearest = min(nearest, dot(offset, offset));
-        if (nearest <= 1.5 * 1.5) return vec2(1.0);
-    }
-    if (nearest >= limit * limit) return vec2(0.0);
-    float distance = sqrt(nearest);
-    // Broad meanders on land. Over loose SAND the fine grain gives way to wind ripples across a wider band.
-    // The same broad fade rounds the end of the sandy shelf into the river's pebbles.
-    float reach = 4.0 + 4.0 * biomeNoise(point / 8.0) + 1.5 * biomeNoise(point / 3.0 + 17.0);
-    float margin = 1.0 - smoothstep(reach - 2.5, reach + 2.5, distance);
-    float drift = 1.0 - smoothstep(3.5, limit, distance);
-    return vec2(margin, drift);
+    return vec3(offset, (level - edge.z) * BEACH_CLIMB);
 }
 
 float sandOnSlope(float up) {
     return smoothstep(.25, .78, up);
+}
+
+// X is the dry margin (also for meadow roots), Y the broader fade into loose sand or river gravel. Z is how far a
+// steep bank behind the beach is a dune face: sand, not soil, lies bare between its turf. It covers the foot (X) and
+// thins out into the grass on the way up.
+vec3 beachCover(vec2 point, float level, float up) {
+    const float limit = 12.0;
+    float nearest = 1e6, across = 1e6, rise = 0.0, border = 1e6;
+    beachFloor = 0.0;
+    for (int i = 0; i < int(u_beachShoreCount + .5); i++) {
+        vec4 edge = groundRecord(beachFirst + 4 * i);
+        if (edge.w > 1.5) {
+            // It thins out within 11 m of an edge.
+            edge.w -= 4.0;
+            vec2 side = beachOffset(point, level, edge).xy;
+            if (edge.w > -1.5) { border = min(border, dot(side, side)); }
+            beachFloor = smoothstep(0.0, 11.0, sqrt(border));
+            continue;
+        }
+        vec3 offset = beachOffset(point, level, edge);
+        nearest = min(nearest, dot(offset, offset));
+        if (nearest <= 1.0) return vec3(1.0, 1.0, 0.0) * sandOnSlope(up);
+        float plan = dot(offset.xy, offset.xy);
+        if (plan < across) { across = plan; rise = offset.z / BEACH_CLIMB; }
+    }
+    // The rounded foot of the bank belongs to it, however gently it starts.
+    float gentle = .13 * (1.0 - smoothstep(.15, .50, rise));
+    float dune = (1.0 - smoothstep(.74 + gentle, .86 + gentle, up)) * (1.0 - smoothstep(10.0, 14.0, sqrt(across)))
+          * (1.0 - smoothstep(1.0, 1.3, rise));
+    if (nearest >= limit * limit && dune <= 0.0) return vec3(0.0);
+    float distance = sqrt(nearest);
+    // A narrow rim along some shores opens into a broad beach along others, over a few hexes, and meanders on land.
+    // Over loose SAND the fine grain gives way to wind ripples across a wider band.
+    // The same broad fade rounds the end of the sandy shelf into the river's pebbles.
+    float broad = smoothstep(.28, .72, biomeNoise(point / 75.0 + 5.0));
+    float reach = mix(1.8, 6.5, broad) + 2.0 * biomeNoise(point / 8.0) + biomeNoise(point / 3.0 + 17.0);
+    // Turf ends in tufts and tongues over the sand, with single blades of ground between them.
+    float tufts = 3.0 * (biomeNoise(point / 1.3 - 3.0) - .5) + 1.5 * (biomeNoise(point / .47 + 9.0) - .5);
+    reach += tufts;
+    float soft = mix(.45, .85, broad);
+    float margin = 1.0 - smoothstep(reach - soft, reach + soft, distance);
+    float drift = 1.0 - smoothstep(3.5, limit, distance);
+    float climb = 1.0 - smoothstep(-.3, .3, rise - mix(.18, .38, broad) - .16 * tufts);
+    return vec3(max(margin * sandOnSlope(up), climb * dune), drift * sandOnSlope(up), dune);
 }
 
 float beachShelf(float depth, vec2 fields) {

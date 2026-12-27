@@ -50,14 +50,14 @@ final class BoardAtmosphere {
     // The light model. Light is linear RGB in one unit: a white level surface in clear noon light receives
     // luminance 1. Sun and sky set the day, moon and night sky the night, and the view then adapts (ADAPTATION).
     /** Optical depth per air mass, Rayleigh scattering plus light dust: a sinking sun dims, warms and reddens. */
-    private static final float[] EXTINCTION = { 0.12f, 0.18f, 0.32f };
+    private static final float[] EXTINCTION = { 0.11f, 0.2f, 0.36f };
     /** Keeps the air mass finite: 1 with the sun overhead, about 9.3 on the horizon. */
     private static final float AIR_MASS_OFFSET = 0.12f;
     /** Sunlight against sky fill on clear noon level ground: deep shadows, as in the desert reference. */
     private static final float KEY_FILL = 4;
     static final float DEFAULT_AMBIENT_SHARE = 1 / (1 + KEY_FILL);
-    /** A neutral day sky fill, a little cooler than the sun, that falls to SKY_HORIZON as the sun sets. */
-    private static final Color SKY_TINT = rgb(0.96f, 1, 1.06f);
+    /** The day sky's fill, clearly cooler than the sun as shade is outdoors. It falls to SKY_HORIZON at sunset. */
+    private static final Color SKY_TINT = rgb(0.86f, 1, 1.22f);
     private static final float SKY_HORIZON = 0.3f;
     /** Readable moonless fill, in units of the night-sky budget; presentation light, not astronomical irradiance. */
     private static final float MOONLESS_SKY_SHARE = 1.2f;
@@ -66,10 +66,10 @@ final class BoardAtmosphere {
     /** Neutral gameplay fill relative to incident light, separate from visible sky and atmospheric scattering. */
     private static final float AIRLESS_READABILITY_SHARE = 0.075f;
     /** Around sunset the deep blue sky overhead fills the shade, cool against the golden sun. */
-    private static final Color TWILIGHT_SKY = rgb(0.68f, 0.96f, 1.32f);
+    private static final Color TWILIGHT_SKY = rgb(0.74f, 0.88f, 1.45f);
     /** Dawn and dusk warm the diffuse fill toward the glowing horizon, at constant luminance. */
     private static final Color WARM_GLOW = rgb(1, 0.78f, 0.58f);
-    private static final float WARM_SHARE = 0.25f;
+    private static final float WARM_SHARE = 0.1f;
     /** Moonlight and the night sky are cool, but only a little blue. */
     private static final Color NIGHT_TINT = rgb(0.85f, 0.93f, 1.0f);
     /** Full-moon light on level ground against clear noon, in stops, after the view's adaptation. */
@@ -80,6 +80,9 @@ final class BoardAtmosphere {
     private static final float MOON_KEY = 2.5f;
     /** The view adapts to this share of a change in light, in stops: dusk and night stay darker, but readable. */
     private static final float ADAPTATION = 0.6f;
+    /** A camera renders daylight a little brighter and with deeper shades than the light itself ({@code exposed}). */
+    private static final float DAY_GAIN = 1.35f, SNOW_GAIN = 1.05f;
+    private static final float DAY_CONTRAST = .22f;
     /** Preserve the established exposure ceiling independently of the full-moon readability target. */
     private static final float MIN_METERED_LIGHT = 1f / 112;
     /** Fog and haze scatter this share of the light that reaches level ground. */
@@ -226,6 +229,14 @@ final class BoardAtmosphere {
             return (moonlight ? .65f : .8f) * smooth(0, .6f, .6f - daylight);
         }
 
+        /** By day the picture takes a camera's response: brighter ground and deeper shades. Night stays as tuned. */
+        float contrast() { return DAY_CONTRAST * smooth(.6f, 1, daylight); }
+
+        /** Exposure that goes with {@link #contrast()}. A snowfield in the frame closes the aperture again. */
+        float dayGain(float snowShare) {
+            return MathUtils.lerp(1, MathUtils.lerp(DAY_GAIN, SNOW_GAIN, snowShare), smooth(.6f, 1, daylight));
+        }
+
         /** Local preview controls leave the visible sky and the atmospheric palette alone. */
         Lighting tuned(float shadows, float ambientShare, float skyContribution, GpuLightingEnvironment image) {
             if (shadows == 1 && ambientShare == DEFAULT_AMBIENT_SHARE && skyContribution == 1 && image == null) {
@@ -360,7 +371,11 @@ final class BoardAtmosphere {
         }
         // One visual sample per GPU window, reused by snapshots and previews. Never consume game-rule randomness.
         float hour = switch (conditions.getLight()) {
-            case DAY, GLARE, SOLAR_FLARE -> hourInWindow(9, 15.5f, timeSample);
+            // A morning or afternoon sun, 39 to 58 degrees up. Its shadows show the relief, which noon flattens, and
+            // it still reaches a one-level slope that faces away, which a lower sun turns into a black patch.
+            case DAY -> timeSample < 0.5 ? hourInWindow(9, 10.5f, timeSample * 2)
+                  : hourInWindow(13.5f, 15, (timeSample - 0.5) * 2);
+            case GLARE, SOLAR_FLARE -> hourInWindow(9, 15.5f, timeSample);
             // Twilight occurs at both ends of the day; sun altitude is mirrored across sunrise and sunset.
             case DUSK_DAWN -> timeSample < 0.5 ? hourInWindow(6f, 6.75f, timeSample * 2)
                   : hourInWindow(17.25f, 18f, (timeSample - 0.5) * 2);

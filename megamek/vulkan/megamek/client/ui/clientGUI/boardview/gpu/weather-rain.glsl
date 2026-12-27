@@ -9,8 +9,8 @@ vec2 particleDrift(vec3 seed) { return vec2(0.0); }
 
 vec2 particleSize(float projectedSpeed) {
     // The shutter sees only motion across the image. Looking straight along the fall gives a disc.
-    float radius = .026 * u_level;
-    return vec2(radius, length(vec2(radius, projectedSpeed * .024)));
+    float radius = .012 * u_level;
+    return vec2(radius, length(vec2(radius, projectedSpeed * .034)));
 }
 
 // A head-on drop briefly catches the sky. Give each fall a different focus depth, so a still camera

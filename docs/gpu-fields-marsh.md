@@ -31,13 +31,17 @@ the FIELD hexes decide only where planted ground lies. Its outer edge wanders a 
 metres either way of the hex line and ends in lobes of turf (`terrainCoverage`, `cropEarth`). Each parcel grows its own crop, wheat or maize, so
 every planted field stands full, 0.9 levels tall, with rows along one of its edges.
 Neighbouring parcels meet at a grass headland 2.4 m wide, at least a pixel at any
-zoom. The ground
+zoom. The hex lines run through a crop as dark lanes, wider than on the ground, because its leaves hide thin ones
+(`cover.frag`). The ground
 shader evaluates the parcel per fragment (`terrain-biome.glsl` mirrors
 `BoardFields`); plants are planted per parcel.
 
 Marsh uses a shared wetness field for peat, sedge hummocks, shallow pools
 and reeds. Quicksand is bare mineral silt; mud is darker wet soil without reeds.
 Hummocks change shading normals, not physical terrain or the board's water flags.
+A pool shrinks from slopes, dry neighbours and the lip it would drain over, and keeps one crisp waterline: half a
+film of water would light up as a white rim. Water stands in the mud's hollows on level ground only. On its banks the mud has drained dull, and the drained hollows
+between are slick clay.
 
 Fields and reed marshes retain their theme's natural surface family, usually
 grass. Mud and quicksand classify as dirt. Cultivation fades before a steep face;

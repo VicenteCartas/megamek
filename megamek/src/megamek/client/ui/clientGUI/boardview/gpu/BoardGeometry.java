@@ -20,21 +20,14 @@ final class BoardGeometry {
     static final float DEFAULT_MULTI_HEX_UNIT_SCALE = 1.0f;
     /** Whether steps between hexes take room on both sides of their edge; see {@link Tuning#transitions()}. */
     static final boolean DEFAULT_TRANSITIONS = true;
-    /** Metres of gap between neighbouring hex tiles; 0 keeps them joined. See {@link Tuning#padding()}. */
-    static final float DEFAULT_PADDING = 0;
-    /** Beyond this the room of a step eats so far into its hexes that their tops fold (measured with FoldProbe). */
-    static final float MAX_PADDING = 8;
 
     /**
      * Board presentation settings. {@code transitions}: each step between hexes of different levels takes room on
-     * both sides of the shared edge, a slope up to two levels and a deep cliff from three (see {@link BoardRelief}).
-     * {@code padding}: metres of gap the board opens between neighbouring hexes. The lattice spreads apart while every
-     * hex keeps its own size; where levels match the ground runs on through the gap, and where they differ the gap holds
-     * the step, a slope up to two levels and a cliff above its talus from three. Padding and transitions both lay steps
-     * out in the room beside an edge, so padding turns transitions off.
+     * both sides of the shared edge, a slope up to two levels and a deep cliff from three (see {@link BoardRelief}), so
+     * the ground at a point may be that step's face rather than a hex's top.
      */
     record Tuning(float hexScale, float unitScale, float unitHeightScale, int levelHeight, float gridShade,
-          float multiHexUnitScale, boolean transitions, float padding) {
+          float multiHexUnitScale, boolean transitions) {
         Tuning(float hexScale, float unitScale, float unitHeightScale, int levelHeight, float gridShade) {
             this(hexScale, unitScale, unitHeightScale, levelHeight, gridShade, DEFAULT_MULTI_HEX_UNIT_SCALE);
         }
@@ -44,40 +37,23 @@ final class BoardGeometry {
             this(hexScale, unitScale, unitHeightScale, levelHeight, gridShade, multiHexUnitScale, DEFAULT_TRANSITIONS);
         }
 
-        Tuning(float hexScale, float unitScale, float unitHeightScale, int levelHeight, float gridShade,
-              float multiHexUnitScale, boolean transitions) {
-            this(hexScale, unitScale, unitHeightScale, levelHeight, gridShade, multiHexUnitScale, transitions,
-                  DEFAULT_PADDING);
-        }
-
         Tuning {
             if (!Float.isFinite(hexScale) || hexScale <= 0 || !Float.isFinite(unitScale) || unitScale <= 0
                   || !Float.isFinite(unitHeightScale) || unitHeightScale <= 0 || levelHeight < 1
                   || !Float.isFinite(gridShade) || gridShade < 0 || gridShade > 1
-                  || !Float.isFinite(multiHexUnitScale) || multiHexUnitScale <= 0
-                  || !Float.isFinite(padding) || padding < 0 || padding > MAX_PADDING) {
+                  || !Float.isFinite(multiHexUnitScale) || multiHexUnitScale <= 0) {
                 throw new IllegalArgumentException("Invalid board dimensions");
             }
-            transitions &= padding == 0;
-        }
-
-        /**
-         * Whether a step's face can lie back into the room beside its edge, so the ground at a point may be that face
-         * rather than a hex's top: with hex transitions or padding.
-         */
-        boolean stepsBetweenTops() {
-            return transitions || padding > 0;
         }
 
         /** Only these controls change the board mesh. Fallen limbs additionally depend on unit scale. */
         boolean sameTerrain(Tuning other) {
             return hexScale == other.hexScale && levelHeight == other.levelHeight
-                  && transitions == other.transitions && padding == other.padding;
+                  && transitions == other.transitions;
         }
 
         Tuning withGridShade(float shade) {
-            return new Tuning(hexScale, unitScale, unitHeightScale, levelHeight, shade, multiHexUnitScale, transitions,
-                  padding);
+            return new Tuning(hexScale, unitScale, unitHeightScale, levelHeight, shade, multiHexUnitScale, transitions);
         }
     }
 
@@ -386,8 +362,8 @@ final class BoardGeometry {
     }
 
     /**
-     * The lower neighbour for a hit on the talus inside its footprint; otherwise the cliff's owner. With transitions or
-     * padding a step's lower half lies in the lower hex's footprint, and a hit there belongs to it.
+     * The lower neighbour for a hit on the talus inside its footprint; otherwise the cliff's owner. With transitions
+     * a step's lower half lies in the lower hex's footprint, and a hit there belongs to it.
      */
     private static Coords foot(BoardScene scene, BoardScene.Tile high, Vector3 hit) {
         Coords owner = high.coords();
@@ -396,7 +372,7 @@ final class BoardGeometry {
             BoardScene.Tile neighbor = scene.neighbor(high, direction);
             if (neighbor == null || !contains(neighbor.coords(), hit.x, hit.y)) { continue; }
             float talus = level() * .3f;
-            if (tuning().stepsBetweenTops()) {
+            if (tuning().transitions()) {
                 talus = Math.max(talus, (high.elevation() * level() - surfaceZ(neighbor)) * .5f);
             }
             if (hit.z < surfaceZ(neighbor) + talus) { return neighbor.coords(); }
@@ -448,8 +424,10 @@ final class BoardGeometry {
             for (int direction = 0; direction < 6; direction++) {
                 BoardScene.Tile neighbor = scene.neighbor(tile, direction);
                 high = Math.max(high, BoardRoadGrade.edgeLevel(tile, neighbor, direction) * level());
-                // A neighbour's wide carriageway can reserve a sliver of this hex at its own grade.
-                if (neighbor != null && BoardRoad.carriageway(neighbor)) {
+                // A neighbour's wide carriageway can reserve a sliver of this hex at its own grade, and its free-form
+                // hill can start in it.
+                if (neighbor != null && (BoardRoad.carriageway(neighbor)
+                      || BoardRelief.tuning().stepOutline() == BoardRelief.StepOutline.REALISTIC)) {
                     high = Math.max(high, neighbor.elevation() * level());
                 }
             }
@@ -468,7 +446,7 @@ final class BoardGeometry {
             BoardSurface surface = surfaces != null ? null
                   : cache == null ? new BoardSurface(scene, tile) : cache.get(scene, tile);
             BoardTacticalGeometry.Surface finished = surfaces == null ? null : surfaces.apply(tile.coords());
-            for (BoardSurface.Face face : under(finished == null ? surface.faces : finished.faces(), ray, vertical)) {
+            for (BoardSurface.Face face : under(finished == null ? surface.solid() : finished.faces(), ray, vertical)) {
                 if (crosses(ray, vertical, face, hit)
                       && nearer(ray.origin.dst2(hit), nearest, candidate.order(), nearestOrder)) {
                     nearest = ray.origin.dst2(hit);
