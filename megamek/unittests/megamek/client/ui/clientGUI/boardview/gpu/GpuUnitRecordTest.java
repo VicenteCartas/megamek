@@ -263,15 +263,16 @@ class GpuUnitRecordTest {
         try (GpuBoardFixture fixture = GpuBoardFixture.create(); Session session = new Session(fixture)) {
             Entity own = fixture.entity;
             Entity other = session.addEnemy(fixture);
-            UnitDisplayState display = mock(UnitDisplayState.class);
-            when(display.getCurrentEntity()).thenReturn(other);
-            when(session.gui.getUnitDisplayState()).thenReturn(display);
+            // The Swing thread already asks this gui, so only that thread may teach it answers.
             CommonMenuBar menu = GpuTestSupport.onSwing(() -> {
+                UnitDisplayState display = mock(UnitDisplayState.class);
+                when(display.getCurrentEntity()).thenReturn(other);
+                when(session.gui.getUnitDisplayState()).thenReturn(display);
                 CommonMenuBar bar = CommonMenuBar.getMenuBarForGame();
                 bar.setPhase(GamePhase.FIRING);
+                when(session.gui.getMenuBar()).thenReturn(bar);
                 return bar;
             });
-            when(session.gui.getMenuBar()).thenReturn(menu);
             var handler = GpuTestSupport.onSwing(() -> mockStatic(WeaponOrderHandler.class));
             try {
                 int first = own.getEquipmentNum(WeaponDisplayData.listedWeapons(own).getFirst());
