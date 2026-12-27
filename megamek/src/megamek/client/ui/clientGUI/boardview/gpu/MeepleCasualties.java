@@ -99,10 +99,11 @@ final class MeepleCasualties {
 
     /**
      * A fallen soldier: its node's local transform when it fell, its visible surface vertices and bounds' centre, the
-     * ground under it, its height, the way it is knocked and the turn that makes it face the hit.
+     * ground under it and the heights around there, its height, the way it is knocked and the turn that makes it face
+     * the hit.
      */
-    private record Soldier(UnitPose.Joint node, Matrix4 rest, Vector3[] points, Vector3 center, float floor, float height,
-          Vector3 away, float turn) { }
+    private record Soldier(UnitPose.Joint node, Matrix4 rest, Vector3[] points, Vector3 center, float floor,
+          MeepleDebris.Heights ground, float height, Vector3 away, float turn) { }
 
     /**
      * A node to break whose cut is still being made on the cutter threads: {@code shown}, the casualty's node that draws
@@ -329,7 +330,9 @@ final class MeepleCasualties {
         var knocked = away == null ? new Vector3(front).scl(-1) : new Vector3(away);
         float turn = MathUtils.atan2(front.x * -knocked.y - front.y * -knocked.x, front.x * -knocked.x + front.y * -knocked.y)
               * MathUtils.radiansToDegrees;
-        return new Soldier(node, rest, points, center, bounds.min.z, bounds.getDepth(), knocked, turn);
+        // It lands on its own ground, wherever it falls: a building's floor, not the roof over it.
+        var ground = new MeepleDebris.Heights(bounds.min.z + MeepleDebris.CELL, center, Float.POSITIVE_INFINITY);
+        return new Soldier(node, rest, points, center, bounds.min.z, ground, bounds.getDepth(), knocked, turn);
     }
 
     /**
@@ -380,8 +383,8 @@ final class MeepleCasualties {
         for (Vector3 vertex : soldier.points()) {
             pose.transform(point.set(vertex).sub(soldier.center()));
             lowest = Math.min(lowest, point.z);
-            float floor = ground.height(at.x + point.x, at.y + point.y, soldier.floor() + MeepleDebris.CELL, true);
-            if (Float.isFinite(floor)) { support = Math.max(support, floor - point.z); }
+            float floor = soldier.ground().at(ground, at.x + point.x, at.y + point.y);
+            if (floor > MeepleDebris.NOWHERE) { support = Math.max(support, floor - point.z); }
         }
         // The captured pose can be hopping or standing on a slope. Land on the surface under the fallen figure;
         // its original height only anchors the start of the fall, never the final resting position.

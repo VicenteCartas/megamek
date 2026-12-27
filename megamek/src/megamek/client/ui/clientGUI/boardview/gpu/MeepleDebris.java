@@ -43,7 +43,7 @@ final class MeepleDebris {
     /** The height field's spacing, and how far above the meeple's ground its pieces look for what they land on. */
     static final float CELL = 2;
     /** The ground's height where the board gives none, past its edge: nothing to land on. */
-    private static final float NOWHERE = -1e6f;
+    static final float NOWHERE = -1e6f;
     /**
      * A rise across one cell steeper than this, 45 degrees, is a step, not a slope: interpolated, the crest of a steeper
      * slope would cut its corner, and pieces resting there would sink into it.
@@ -87,7 +87,7 @@ final class MeepleDebris {
     record WaterEntry(Vector3 origin, float start, float radius) { }
 
     /**
-     * Heights sampled from a {@link Ground}, by the column and row of a square grid ({@link MeepleDebris#key}): an
+     * Heights sampled from a {@link Ground}, by the column and row of a square grid ({@link Heights#key}): an
      * open-addressed table of primitives, which a lookup neither boxes nor allocates. A sample is never NaN, which marks
      * a free slot.
      */
@@ -135,6 +135,59 @@ final class MeepleDebris {
         }
     }
 
+    /**
+     * The heights of the ground around what falls onto it, sampled from a {@link Ground}: bilinear between samples taken
+     * the first time a piece comes near; across a step (a cliff, a wall, a deck's edge) the nearest of samples four
+     * times as fine, which keep the step sharp and its line in place instead of a ramp or a band a piece would sink into.
+     */
+    static final class Heights {
+        /**
+         * What falls looks for its ground from this height, just above the ground it stood on, and past the building
+         * over its own ground, out to {@code reach} from {@code middle} ({@link Ground}).
+         */
+        private final float from, reach;
+        private final Vector3 middle;
+        private final Samples heights = new Samples(), steps = new Samples();
+
+        Heights(float from, Vector3 middle, float reach) {
+            this.from = from;
+            this.middle = middle;
+            this.reach = reach;
+        }
+
+        float at(Ground ground, float x, float y) {
+            float column = x / CELL, row = y / CELL;
+            // Not MathUtils.floor: it is exact only above -16384, and a tall board's y runs far below.
+            int left = (int) Math.floor(column), bottom = (int) Math.floor(row);
+            float across = column - left, up = row - bottom;
+            float lowLeft = sample(ground, heights, CELL, left, bottom);
+            float lowRight = sample(ground, heights, CELL, left + 1, bottom);
+            float highLeft = sample(ground, heights, CELL, left, bottom + 1);
+            float highRight = sample(ground, heights, CELL, left + 1, bottom + 1);
+            float rise = Math.max(Math.max(lowLeft, lowRight), Math.max(highLeft, highRight))
+                  - Math.min(Math.min(lowLeft, lowRight), Math.min(highLeft, highRight));
+            if (rise > CLIFF) {
+                return sample(ground, steps, FINE, Math.round(x / FINE), Math.round(y / FINE));
+            }
+            return MathUtils.lerp(MathUtils.lerp(lowLeft, lowRight, across), MathUtils.lerp(highLeft, highRight, across), up);
+        }
+
+        private float sample(Ground ground, Samples cache, float spacing, int column, int row) {
+            long key = key(column, row);
+            float height = cache.get(key);
+            if (!Float.isNaN(height)) { return height; }
+            float x = column * spacing, y = row * spacing;
+            height = ground.height(x, y, from, Vector3.dst2(x, y, 0, middle.x, middle.y, 0) < reach * reach);
+            height = Float.isFinite(height) ? height : NOWHERE;
+            cache.put(key, height);
+            return height;
+        }
+
+        private static long key(int column, int row) {
+            return ((long) column << 32) ^ (row & 0xffffffffL);
+        }
+    }
+
     /** One animated joint per fragment, in support point order. */
     private final Matrix4 frame, inverse;
     private final UnitPose.Joint[] nodes;
@@ -166,15 +219,12 @@ final class MeepleDebris {
     private final BoundingBox all = new BoundingBox().inf();
     /** The ground the pieces stood on: past the board's edge they shrink away below it. */
     private float floor;
-    /**
-     * The pieces' own ground, out to {@code reach} from their {@code middle}, and the height just above the ground they
-     * stood on, from which they look for what they land on ({@link Ground}).
-     */
+    /** The pieces' own ground: out to {@code reach} from their {@code middle}. */
     private final Vector3 middle = new Vector3();
-    private float reach, from;
-    /** The current surface and its coarse and fine height samples. */
+    private float reach;
+    /** The current surface and its heights. */
     private Ground ground;
-    private Samples heights, steps;
+    private Heights heights;
     private float pending, seconds;
     private float[] lastPosition;
     private float lastSample;
@@ -276,7 +326,6 @@ final class MeepleDebris {
         floor = all.isValid() ? all.min.z : 0;
         if (all.isValid()) { all.getCenter(middle); }
         reach = all.isValid() ? Math.max(all.getWidth(), all.getHeight()) * .5f + CELL : 0;
-        from = floor + CELL;
     }
 
     private static void set(float[] values, int at, Vector3 vector) {
@@ -293,10 +342,7 @@ final class MeepleDebris {
 
     /** Runs the pieces on by {@code delta} seconds, in fixed steps, under {@code gravity} standard gravities. */
     void advance(float delta, Ground ground, float gravity) {
-        if (heights == null) {
-            heights = new Samples();
-            steps = new Samples();
-        }
+        if (heights == null) { heights = new Heights(floor + CELL, middle, reach); }
         this.ground = ground;
         pending = Math.min(pending + Math.max(0, delta), STEP * MAX_STEPS);
         while (pending >= STEP) {
@@ -504,42 +550,7 @@ final class MeepleDebris {
         }
     }
 
-    /**
-     * The board's height at a world position, sampled from a {@link Ground}:
-     * bilinear between samples taken the first time a piece comes near; across a step (a cliff, a wall, a deck's edge)
-     * the nearest of samples four times as fine, which keep the step sharp and its line in place instead of a ramp or a
-     * band a piece would sink into.
-     */
-    private float height(float x, float y) {
-        float column = x / CELL, row = y / CELL;
-        // Not MathUtils.floor: it is exact only above -16384, and a tall board's y runs far below.
-        int left = (int) Math.floor(column), bottom = (int) Math.floor(row);
-        float across = column - left, up = row - bottom;
-        float lowLeft = sample(heights, CELL, left, bottom), lowRight = sample(heights, CELL, left + 1, bottom);
-        float highLeft = sample(heights, CELL, left, bottom + 1);
-        float highRight = sample(heights, CELL, left + 1, bottom + 1);
-        float rise = Math.max(Math.max(lowLeft, lowRight), Math.max(highLeft, highRight))
-              - Math.min(Math.min(lowLeft, lowRight), Math.min(highLeft, highRight));
-        if (rise > CLIFF) {
-            return sample(steps, FINE, Math.round(x / FINE), Math.round(y / FINE));
-        }
-        return MathUtils.lerp(MathUtils.lerp(lowLeft, lowRight, across), MathUtils.lerp(highLeft, highRight, across), up);
-    }
-
-    private float sample(Samples cache, float spacing, int column, int row) {
-        long key = key(column, row);
-        float height = cache.get(key);
-        if (!Float.isNaN(height)) { return height; }
-        float x = column * spacing, y = row * spacing;
-        height = ground.height(x, y, from, Vector3.dst2(x, y, 0, middle.x, middle.y, 0) < reach * reach);
-        height = Float.isFinite(height) ? height : NOWHERE;
-        cache.put(key, height);
-        return height;
-    }
-
-    private static long key(int column, int row) {
-        return ((long) column << 32) ^ (row & 0xffffffffL);
-    }
+    private float height(float x, float y) { return heights.at(ground, x, y); }
 
     /** Whether every piece has come to rest. */
     boolean settled() { return awake() == 0; }

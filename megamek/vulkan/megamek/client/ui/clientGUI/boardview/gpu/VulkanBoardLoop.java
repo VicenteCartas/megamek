@@ -269,10 +269,22 @@ final class VulkanBoardLoop {
             if (pending == null || !request.current(switches)
                   || request.scene.environment() != timeline.scene().environment()) { return false; }
             if (target.tiles() == wanted.tiles() || stroke != null && stroke == active) { return true; }
-            // What a shot brought down since falls in place on this board.
-            if (!sameTerrain(timeline.fallen(target, request.armed::contains), wanted)) { return false; }
+            if (!shows(wanted)) { return false; }
             target = wanted;
             return true;
+        }
+
+        /** What a shot brought down since falls in place on this board. */
+        private boolean shows(BoardScene wanted) {
+            return sameTerrain(timeline.fallen(target, request.armed::contains), wanted);
+        }
+
+        /** Whether the terrain prepared ahead is built and shows the scene. */
+        boolean built(BoardScene wanted) { return forecast && pending != null && pending.isDone() && shows(wanted); }
+
+        /** Whether changes of the terrain are prepared ahead: a review plays over the waiting queue. */
+        boolean live() {
+            return source.isGameplay() && !timeline.playback.reviewing() && !timeline.history.replaying();
         }
 
         private void start(BoardScene.Landscape terrain, BoardSwitches switches, VulkanEditorStroke active,
@@ -300,7 +312,7 @@ final class VulkanBoardLoop {
          * its structures into its columns, which have no pieces.
          */
         boolean anticipate(BoardSwitches switches, Set<Coords> installed) {
-            boolean live = source.isGameplay() && !timeline.playback.reviewing() && !timeline.history.replaying();
+            boolean live = live();
             var armed = live && !classic && (pending == null || arming) ? timeline.arming() : Set.<Coords>of();
             if (!installed.containsAll(armed)) {
                 if (!matches(timeline.landscape().source(), switches, null) || !request.armed.containsAll(armed)) {
@@ -463,7 +475,11 @@ final class VulkanBoardLoop {
             boolean checkArtwork = host != null && host.droppedArtDue();
             // A late terrain job holds only the impact checkpoint. Camera controls and presentation continue.
             // Apply the held impact on its new meshes before taking another playback event.
-            if (!held && !(first && timeline.busy())) { timeline.take(source, first ? 0 : elapsed); }
+            if (!held && !(first && timeline.busy())) {
+                var ground = installed;
+                timeline.take(source, first ? 0 : elapsed, !update.live() ? null : scene ->
+                      sameTerrain(timeline.fallen(ground, board.falls()::falls), scene) || update.built(scene));
+            }
             if (source.isClosed()) { return false; }
             var battle = withHud ? view.ui().battle(view, source, timeline.history, host) : null;
             var reload = view.ui().reload;

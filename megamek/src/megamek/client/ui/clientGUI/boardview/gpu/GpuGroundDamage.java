@@ -270,13 +270,18 @@ final class GpuGroundDamage {
         private long revision;
         /** The hexes cleared ahead of the blasts that will reach them ({@link #released}). */
         private Set<Coords> incoming = Set.of();
+        /** Every hex a blast cleared here, those ahead of it included. */
+        private Set<Coords> bare = Set.of();
 
         void clear() {
             source = shown = null;
-            incoming = Set.of();
+            incoming = bare = Set.of();
         }
 
         boolean captured(BoardScene scene) { return boardId == scene.boardId() && source == scene.tiles(); }
+
+        /** Whether blasts have gone off that this does not show yet. */
+        boolean late(GpuGroundDamage damage) { return damage != null && revision != damage.scorchRevision; }
 
         /** Keep already cleared tiles identical while preparing a later checkpoint off the live timeline. */
         Dressing forecast() {
@@ -286,6 +291,7 @@ final class GpuGroundDamage {
             next.boardId = boardId;
             next.revision = revision;
             next.incoming = incoming;
+            next.bare = bare;
             return next;
         }
 
@@ -306,6 +312,19 @@ final class GpuGroundDamage {
             if (captured(scene) && revision == current && incoming.equals(this.incoming)) {
                 return scene.withTiles(shown);
             }
+            bare = new HashSet<>(incoming);
+            if (damage != null) {
+                for (var tile : scene.tiles()) { if (damage.blasted(scene, tile)) { bare.add(tile.coords()); } }
+            }
+            revision = current;
+            this.incoming = incoming;
+            return show(scene);
+        }
+
+        /** The presentation without what blasts have cleared since. */
+        BoardScene kept(BoardScene scene) { return captured(scene) ? scene.withTiles(shown) : show(scene); }
+
+        private BoardScene show(BoardScene scene) {
             var tiles = scene.tiles();
             boolean reuse = source != null && boardId == scene.boardId() && source.size() == tiles.size();
             BoardScene.Tile[] cleared = null;
@@ -314,7 +333,7 @@ final class GpuGroundDamage {
                 var tile = tiles.get(i);
                 var visible = tile;
                 boolean authored = authoredScorch(scene, tile);
-                if (authored || incoming.contains(tile.coords()) || damage != null && damage.blasted(scene, tile)) {
+                if (authored || bare.contains(tile.coords())) {
                     boolean previous = reuse && source.get(i) == tile && shown.get(i) != tile;
                     visible = previous && source == tiles ? shown.get(i) : tile.withoutGroundCover(authored);
                     // A neighbouring edit can change an existing blast mark into authored scorch or vice versa.
@@ -328,8 +347,6 @@ final class GpuGroundDamage {
             }
             source = tiles;
             boardId = scene.boardId();
-            revision = current;
-            this.incoming = incoming;
             if (changed) { shown = cleared == null ? tiles : List.of(cleared); }
             return scene.withTiles(shown);
         }

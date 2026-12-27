@@ -213,6 +213,34 @@ class BoardScorchTest {
         assertTrue(both.get(changed.tiles().indexOf(changed.tile(SECOND_TARGET))).barren());
     }
 
+    /**
+     * A shell that lands before the board without its dressing is built changes nothing yet: what is shown stays, also
+     * as a checkpoint captures the same terrain anew, and the board under way still shows what the shell cleared.
+     */
+    @Test
+    void clearedGroundCanWaitForItsBoard() {
+        var source = BoardScenes.scene(at -> BoardScenes.tile(at, BoardScene.Surface.GRASS, 0, -1, 0));
+        var attack = longTom(source, TARGET, true);
+        var damage = new GpuGroundDamage();
+        var dressing = new GpuGroundDamage.Dressing();
+        damage.update(source, 256);
+        dressing.apply(source, damage);
+        damage.await(source, List.of(attack), FuelAirStrength.FULL);
+        var forecast = dressing.forecast();
+        var prepared = forecast.apply(source, damage, damage.incoming()).tiles();
+        assertFalse(prepared.equals(source.tiles()) || dressing.late(damage));
+
+        attack.seconds = attack.contactSeconds;
+        damage.await(source, List.of(), FuelAirStrength.FULL);
+        assertTrue(dressing.late(damage) && forecast.released(damage));
+        var checkpoint = source.withTiles(new ArrayList<>(source.tiles()));
+        assertEquals(source.tiles(), dressing.kept(checkpoint).tiles());
+        assertTrue(dressing.late(damage));
+        assertEquals(prepared, forecast.apply(checkpoint, damage).tiles());
+        assertEquals(prepared, dressing.apply(checkpoint, damage).tiles());
+        assertFalse(dressing.late(damage));
+    }
+
     /** A shell the queue drops in flight, as when its unit's sighting is lost, never lands: it clears nothing. */
     @Test
     void aShellDroppedInFlightClearsNothing() {

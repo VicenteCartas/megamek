@@ -28,6 +28,8 @@ final class VulkanPlayback {
     /** Whether the installed board takes ground marks, and with them the clearing of blast areas. */
     private boolean marking;
     private GpuGroundDamage.Dressing dressing = new GpuGroundDamage.Dressing(), forecast;
+    /** Whether a board that shows a scene is installed or built ahead (#preparingTerrain); null where none is. */
+    private Predicate<BoardScene> atHand;
     private final VulkanElevators.Terrain elevators = new VulkanElevators.Terrain();
     private final VulkanFallClock falls = new VulkanFallClock();
     private final List<BoardScene.Detonation> detonations = new ArrayList<>();
@@ -101,17 +103,22 @@ final class VulkanPlayback {
     /**
      * The terrain to prepare ahead: the one the volley under way changes, without the dressing that the area rounds
      * landing with that change clear. Rounds that land sooner, and those of a volley that changes nothing else, clear
-     * the terrain shown now. What the next shot brings down goes with it, unless it falls in place.
+     * the terrain shown now. What the next shot brings down goes with it, unless it falls in place. Ground already laid
+     * bare that still waits for its board comes first.
      */
     BoardScene preparingTerrain() {
         var next = playback.preparingTerrain();
         Set<Coords> incoming = damage == null ? Set.of() : damage.incoming();
         var doomed = playback.falling().stream().filter(at -> installedFalls == null || !installedFalls.falls(at))
               .collect(Collectors.toSet());
-        if (!incoming.isEmpty() && (next == null || !damage.incomingLast())
+        boolean late = dressing.late(damage);
+        if (late && (next == null || !incoming.isEmpty() && !damage.incomingLast())) {
+            next = terrain;
+            incoming = doomed = Set.of();
+        } else if (!incoming.isEmpty() && (next == null || !damage.incomingLast())
               || !doomed.isEmpty() && (next == null || !playback.fallingLast())) { next = terrain; }
         if (next != null) { next = falls.forecast(next, doomed); }
-        if (next == null || incoming.isEmpty() && dressing.captured(next)) {
+        if (next == null || !late && incoming.isEmpty() && dressing.captured(next)) {
             forecast = null;
             return null;
         }
@@ -129,7 +136,10 @@ final class VulkanPlayback {
         return tuning == null ? frame.scenarioAtmosphere() : tuning.atmosphere();
     }
 
-    void take(BoardSource source, double elapsed) {
+    void take(BoardSource source, double elapsed) { take(source, elapsed, null); }
+
+    void take(BoardSource source, double elapsed, Predicate<BoardScene> atHand) {
+        this.atHand = atHand;
         var next = source.takeFrame();
         accept(next, elapsed, source.isEditor(), source.userCenterSequence(), source.expectedMinefield(),
               source instanceof GpuBoardSource game ? game.dialog() : null);
@@ -252,11 +262,17 @@ final class VulkanPlayback {
             damage.await(changing == null ? terrain : changing, marking ? playback.incomingShots() : List.of(),
                   AreaEffectHelper.fuelAirStrength(atmosphere().pressure(), false));
         }
-        if (forecast != null && forecast.captured(terrain) && forecast.released(damage)) {
-            dressing = forecast;
-            forecast = null;
+        boolean landed = forecast != null && forecast.captured(terrain) && forecast.released(damage);
+        // Ground a blast lays bare is dressing: it never holds the playback, but waits for a board that shows it.
+        var dressed = dressing.kept(terrain);
+        if (atHand == null || !atHand.test(dressed) || landed && atHand.test(forecast.apply(terrain, damage))) {
+            if (landed) {
+                dressing = forecast;
+                forecast = null;
+            }
+            dressed = dressing.apply(terrain, damage);
         }
-        landscape = BoardScene.Landscape.of(dressing.apply(terrain, damage), atmosphere(), landscape);
+        landscape = BoardScene.Landscape.of(dressed, atmosphere(), landscape);
         presented = presented.withScene(landscape.shown());
         // Locating a unit or hex can change only the focus request, with no new geometry or motion.
         if (focus != null) {
