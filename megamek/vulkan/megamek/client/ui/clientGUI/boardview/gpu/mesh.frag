@@ -340,7 +340,7 @@ vec3 roomLight(vec3 face) {
     // Whole buildings differ too, or a city seen from afar has one light.
     room.g += textureLod(u_surfaceNoise, rainNoiseAt(world.xy / u_boardScale.z / 700.0), 0.0).b - .5;
     room = smoothstep(vec2(.38, .5), vec2(.62, .72), room);
-    return mix(.45, 1.35, room.r) * mix(vec3(1.12, .78, .45), vec3(.95, 1.0, 1.15), room.g);
+    return mix(.95, 1.6, room.r) * mix(vec3(1.05, .8, .6), vec3(1.05, 1.0, 1.3), room.g);
 }
 #endif
 

@@ -53,7 +53,8 @@ class BoardLookTest {
         var neutral = light(NIGHT, BoardLook.NEUTRAL);
         var film = light(NIGHT, BoardLook.CINEMATIC);
         assertEquals(0, film.split(0, 0), "Roofs keep their colour");
-        assertEquals(levelGround(neutral), levelGround(film), .02f * levelGround(neutral));
+        float ground = levelGround(film) / levelGround(neutral);
+        assertTrue(ground > .9f && ground <= 1, "Level ground at " + ground);
         assertTrue(film.ambient().g < .9f * neutral.ambient().g, "Deeper shadows");
         assertTrue(GpuAtmosphere.lampGlow(film) > 1);
         assertEquals(GpuAtmosphere.fireGlow(neutral), GpuAtmosphere.fireGlow(film), "Fire glows in both");

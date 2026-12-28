@@ -162,7 +162,8 @@ game rules unchanged.
 
 All main 3D boards capture the scene in RGBA16F, preserving radiance above diffuse
 white through linear material outputs and scene blending. Boards containing
-molten tiles always run the glow passes. In the Cinematic look others run them at night and while weapons fire. The atmosphere composite separates
+molten tiles always run the glow passes. Others run them only while something burns, shoots or explodes and, in the
+Cinematic look, at dusk and by night. The atmosphere composite separates
 strong warm HDR highlights from ordinary surface lighting, so their energy
 does not inherit the night surface tint/desaturation. Fog, sand and exposure still
 affect their appearance before the common display shoulder and tactical FoV.
@@ -176,14 +177,16 @@ composite. With tactical FoV active, each source texel is attenuated by the shar
 visibility opacity before downsampling, preventing hidden heat from bleeding into
 a visible neighbour. The final composite retains its normal FoV treatment.
 
-In the Cinematic [look](gpu-atmosphere.md#the-look-neutral-and-cinematic) lamps, lit windows, fires, weapons and
-explosions share the halo (`GpuAtmosphere.lampFloor`, `lampGlow`). At night
-everything brighter than any moonlit ground glows. By day only light above whatever the sun lights does, while weapons
-fire. The warm part of a lamp's light spreads furthest. The
-quality switch **Light glow** (`BoardSwitch.LIGHT_GLOW`) turns these off and is off in Low; lava keeps its halo.
+Fires, weapons and explosions share the halo (`GpuAtmosphere.fireGlow`), and in the Cinematic
+[look](gpu-atmosphere.md#the-look-neutral-and-cinematic) lamps and lit windows do too (`lampGlow`). At night everything
+brighter than any moonlit ground glows, by day only light above whatever the sun lights (`glowFloor`). The halo of a
+warm light is a deeper amber than the light (`AMBER` in `heat-sources.frag`). `mesh.frag` and `magma.frag` mark lamps, lit
+windows and lava in the scene's alpha, two and three codes below opaque (one is a unit's mark for clear water), so each
+keeps its own rule. The quality switch **Light glow** (`BoardSwitch.LIGHT_GLOW`) turns all of this off and is off in Low;
+lava keeps its halo.
 
 The halo models camera glare. Its warm-radiance selector is an approximation rather than a material
-mask: sufficiently bright warm fire may also glow on a molten board, while ordinary
+mask: sufficiently bright warm fire, lamps and lit windows also glow on a molten board, while ordinary
 white reflections are excluded. Ordinary reflected highlights also retain values
 above one until shared exposure and tone mapping, whether or not lava is present.
 Scene alpha blending and heat extraction operate on linear radiance; see the

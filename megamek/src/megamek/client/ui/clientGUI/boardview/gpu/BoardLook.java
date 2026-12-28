@@ -11,11 +11,11 @@ enum BoardLook {
     NEUTRAL("Neutral",
           new Air(new float[] { .11f, .2f, .36f }, new float[] { .86f, 1, 1.22f }, .3f, .1f),
           new Film(.6f, 1, 1.35f, 1.05f, 1, 0, 0, 1, .22f, 1.4f, 0),
-          new Night(0, new float[] { .72f, .9f, 1.2f }, 1, 0), 0),
+          new Night(1, 0, new float[] { .72f, .9f, 1.2f }, 1, 0), 0),
     CINEMATIC("Cinematic",
           new Air(new float[] { .07f, .21f, .5f }, new float[] { .8f, 1, 1.36f }, .28f, .05f),
           new Film(.3f, .75f, 1.8f, 1, 2.5f, .45f, 1, .67f, .62f, .7f, 1),
-          new Night(.25f, new float[] { .66f, .9f, 1.3f }, 1.5f, 1), .45f);
+          new Night(.94f, .5f, new float[] { .66f, .9f, 1.3f }, 1.3f, 1.6f), .45f);
 
     /** What the board shows until the player chooses. */
     static final BoardLook DEFAULT = CINEMATIC;
@@ -30,7 +30,7 @@ enum BoardLook {
 
     /**
      * The response ({@code developed} in tone-curve.glsl) to the day's light: exposure, deeper shades, cooler shades. It
-     * sets in between the daylights {@code dusk} and {@code day}. The night keeps its own levels.
+     * sets in between the daylights {@code dusk} and {@code day}.
      *
      * @param gain      exposure against the light itself
      * @param snowGain  the same with snow in the frame, which burns out first
@@ -45,13 +45,14 @@ enum BoardLook {
           float contrast, float lift, float split) { }
 
     /**
-     * @param moon  the share of the night sky's light that moves into the moonlight: deeper shadows, brighter edges, and
-     *              level ground as bright as before
+     * @param gain  exposure against the levels that every look starts from
+     * @param moon  the share of the night sky's light that also moves into the moonlight: deeper shadows, brighter edges,
+     *              with level ground as bright as before
      * @param rods  the hue dim surfaces take
      * @param lamps the light of lamps and lit windows against what they were made for
      * @param glow  the share of it that spreads in the camera. Fires and weapons glow in every look
      */
-    record Night(float moon, float[] rods, float lamps, float glow) { }
+    record Night(float gain, float moon, float[] rods, float lamps, float glow) { }
 
     private final String label;
     private final Air air;

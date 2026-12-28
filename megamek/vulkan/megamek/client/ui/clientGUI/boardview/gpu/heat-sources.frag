@@ -8,7 +8,8 @@ layout(location=0) out vec4 outColor;
 // FIELD_OF_VIEW
 // HEAT_RADIANCE
 
-const vec3 HALO = vec3(1.15, .8, .45);
+// The halo of a warm light is deeper than the light itself: film spreads the red part furthest.
+const vec3 AMBER = vec3(1.0, .32, .06);
 
 void main() {
     ivec2 first = ivec2(gl_FragCoord.xy) * 4;
@@ -52,15 +53,14 @@ void main() {
             float peak = max(src.r, max(src.g, src.b));
             if (!hot && peak <= dimmest || visibility <= 0.0) continue;
             vec3 light = inverseShoulder(toLinear(src.rgb));
+            float strength = max(light.r, max(light.g, light.b)), mark = round((1.0 - src.a) * 255.0);
             float weight = hot ? heatWeight(light / exposure) : 0.0;
-            if (peak > dimmest) {
-                float brightest = max(light.r, max(light.g, light.b));
-                light *= min(1.0, LAMP_LIMIT / brightest);
-                // Film spreads the warm part of a lamp's light furthest: its halo is deeper than the lamp.
-                light *= mix(vec3(1.0), HALO, clamp(light.r / max(light.b, .001) - 1.0, 0.0, 1.0));
-                float mark = round((1.0 - src.a) * 255.0);
-                float share = mark == 3.0 ? 0.0 : mark == 2.0 ? lamps : fire;
-                weight = max(weight, share * smoothstep(glowFloor, 2.0 * glowFloor, brightest));
+            if (mark != 3.0) {
+                float warm = clamp(light.r / max(light.b, .001) - 1.0, 0.0, 1.0);
+                light = mix(light, min(light, strength * AMBER), warm);
+                float share = mark == 2.0 ? lamps : fire;
+                share *= smoothstep(glowFloor, 2.0 * glowFloor, strength) * min(1.0, LAMP_LIMIT / strength);
+                weight = max(weight, share);
             }
             sum += light * (weight * visibility * src.a);
         }

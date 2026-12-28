@@ -101,10 +101,9 @@ and the user's explicit display controls remain.
 **Night vision.** Moonlight is deliberately far brighter than real moonlight so the board
 stays readable. To still read as night, the composite applies a Purkinje-style shift
 (`atmosphere-grade.glsl` `nightVision`): dim exposed pixels turn toward a cool blue at
-their own luminance, so brightness and readability are unchanged. The look sets the blue and the
-level (`BoardLook.Night`: .25 in Neutral, .45 in Cinematic, exposed) above which a pixel keeps its
-colour, so fires, lamps, flashes and coloured emitters stay
-saturated. The share is .65 at a moonlit full night and .8 without a moon (Moonless, Pitch
+their own luminance, so brightness and readability are unchanged. The look sets the blue
+(`BoardLook.Night.rods`). Pixels above .25, exposed, keep their colour, so fires, lamps, flashes and coloured emitters
+stay saturated. The share is .65 at a moonlit full night and .8 without a moon (Moonless, Pitch
 Black), eases in only once the sun has set (daylight below .6, `GpuAtmosphere.nightVision`)
 so dusk and dawn keep their warmth, and is zero by day and in the Tactical View. Selected heat, heat glow, sun glare and flashes are added after it;
 overlays and the HUD draw after the composite. Raising the scenario's exposure lifts pixels
@@ -130,13 +129,12 @@ run the same code and the same shaders.
 
 | | Neutral | Cinematic |
 | --- | --- | --- |
-| Exposure | 0.43 stops above the light itself by day, hardly any on snow | 0.9 stops at noon, 1.2 at 08:30, 1.8 at sunrise and sunset, 0.7 by night; less on snow and sand |
-| Contrast | slight | strong, with open shadows |
-| Shades | the colour that the sky gives them | cooler, against the warm lights |
+| Exposure | 0.43 stops above the light itself by day, hardly any on snow | 0.9 stops at noon, 1.2 at 08:30, 1.8 at sunrise and sunset; less on snow and sand |
+| Contrast by day | slight | strong, with open shadows |
+| Shades by day | the colour that the sky gives them | cooler, against the warm lights |
 | Sun and sky | the materials' reference light | a low sun turns golden, the sky's fill is bluer |
-| Night | blue-grey | brighter and bluer, lamps and lit windows 1.8 times as strong |
-| Glow in the camera | lava only | lamps, lit windows, fires, shots and explosions too (quality switch **Light glow**) |
-| Shots and explosions | light the ground around them | light the ground 1.6 times as brightly and 1.5 times as far |
+| Night | blue-grey | 6% darker, with much darker shadows and a little cooler; lamps and lit windows 1.3 times as strong |
+| Glow of lamps and lit windows in the camera | only on boards with lava | at dusk and by night (quality switch **Light glow**) |
 | Behind the board | the sky's blue | the same sky, darker and greyer, so that the lit board stands out |
 
 Both looks share the rest:
@@ -147,8 +145,10 @@ Both looks share the rest:
 - Rain clouds are thinnest toward the sun (`RAIN_SKY` in `environment-lighting.glsl`): wet ground and roads shine on that
   side, and steps that face away lie in shade. Corners and the ground under trees are darker in the wet, because the sky
   gives almost all of the light. Open water keeps its even sky.
-- Lit windows differ in brightness and warmth from room to room and from building to building (`roomLight` in
-  `mesh.frag`). The artwork alone decides which windows are lit.
+- Shots, hits, explosions and burning things light the ground strongly and glow in the camera, by day and by night
+  (`GpuAtmosphere.fireGlow`, quality switch **Light glow**; the light on the ground does not depend on it).
+- Lit windows differ in brightness, and a little in warmth, from room to room and from building to building (`roomLight`
+  in `mesh.frag`). Most are amber. The artwork alone decides which windows are lit.
 - The hours above, at which the sun and the moon stand beside the view and their shadows show.
 - The movement outlines have a shade under them (`BoardTacticalMarks`), so they stand out on bright ground as well.
 
@@ -165,7 +165,10 @@ the plain levels.
 - *Split tone.* Cinematic only. The deepened shades turn cool, at the luminance of a grey surface. Only shade takes it, by
   the share of the light that is not the sun's (`shadeShare` in `board-lighting.glsl`), so a dark pigment in the sun keeps
   its hue. Water and its bed leave it out and keep the colours of the depths. Snow shows the blue of its shade by itself,
-  and without air there is no blue sky to fill the shade, so neither takes it. The night takes half of it.
+  and without air there is no blue sky to fill the shade, so neither takes it.
+- *Night.* All three end with the sun. Cinematic moves more of the night sky's light into the moonlight, 65% instead of
+  30% (`BoardLook.Night.moon`): shadows get darker and edges toward the moon brighter, while level ground keeps its share.
+  Lit windows stand out by that and by their glow. A brighter ground would take that from them.
 
 Refraction undoes exposure and contrast (`undeveloped`) to read the board through water.
 
