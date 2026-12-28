@@ -946,7 +946,8 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         }
         boolean panorama = sky != null && weather.options.lightingSky() && !board.tactical() && !eid;
         if (!panorama) {
-            background.draw(cmd, target, board, sky == null || board.firstPerson() ? sky : board.tactical() ? TACTICAL_SKY : backcloth,
+            background.draw(cmd, target, board,
+                  sky == null || board.firstPerson() ? sky : board.tactical() ? TACTICAL_SKY : backcloth,
                   board.tactical() ? TACTICAL_SUN : worldSun, light, eid ? 0 : seconds, relativeSun, printTile);
         }
         calls++;
