@@ -36,7 +36,7 @@ final class GpuAtmosphere {
 
     /** Lamps glow as the daylight goes. By day only the {@code fire} of weapons and explosions does, while it lasts. */
     static float lampGlow(BoardAtmosphere.Lighting lighting, float fire) {
-        return Math.max(NIGHT_GLOW * (1 - lighting.sunny()), Math.min(1, fire));
+        return lighting.look().fire().glow() * Math.max(NIGHT_GLOW * (1 - lighting.sunny()), Math.min(1, fire));
     }
     /** Particle colors are authored bright, so they take this share of the light on level ground. */
     private static final float PARTICLE_ALBEDO = 0.4f;

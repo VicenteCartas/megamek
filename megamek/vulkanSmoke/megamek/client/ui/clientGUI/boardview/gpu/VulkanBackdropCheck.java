@@ -7,9 +7,10 @@ import java.nio.ByteBuffer;
 final class VulkanBackdropCheck {
     private VulkanBackdropCheck() { }
 
-    static void verify(ByteBuffer pixels, int width, int height, BoardAtmosphere.Settings sky, BoardCamera camera) {
+    static void verify(ByteBuffer pixels, int width, int height, BoardAtmosphere.Settings sky, BoardCamera camera,
+          BoardLook look) {
         var palette = BoardAtmosphere.skyPalette(sky, BoardAtmosphere.DEFAULT_TAINT_STRENGTH, false);
-        if (!camera.tactical() && !camera.firstPerson()) { palette = palette.backcloth(); }
+        if (!camera.tactical() && !camera.firstPerson()) { palette = palette.backcloth(look.backcloth()); }
         var top = palette.sky();
         var bottom = palette.horizon();
         double gain = Math.pow(2, sky.exposure());

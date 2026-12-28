@@ -570,6 +570,7 @@ final class VulkanBoardLoop {
                 board.normalMaps(tuning.normalMaps());
                 board.depthCues(tuning.depthCues());
                 board.vignette(tuning.vignette());
+                board.look(tuning.look());
                 if (source instanceof GpuBoardSource) {
                     view.display(tuning.unitDisplayMode());
                     var hud = battle.hud.state;

@@ -1145,7 +1145,7 @@ public final class VulkanBoardPreview {
                     board.combat(effects);
                 }
             }
-            VulkanBackdropCheck.verify(pixels, WIDTH, HEIGHT, board.backdrop(), camera);
+            VulkanBackdropCheck.verify(pixels, WIDTH, HEIGHT, board.backdrop(), camera, board.look());
         }
         System.out.printf("Board %s: %d visible hex IDs, %d pixels, %d ground picks, %d water picks, %d lava picks, %d bridge picks, "
                     + "%d animated pixels, %d refraction pixels%n",

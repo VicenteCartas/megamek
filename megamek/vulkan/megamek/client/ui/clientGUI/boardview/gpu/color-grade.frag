@@ -15,6 +15,7 @@ layout(push_constant) uniform ColorGrade {
 #ifdef HEAT_GLOW
     float u_heatGlowStrength;
 #endif
+    layout(offset=64) vec4 u_rods;
 };
 layout(location=0) out vec4 outColor;
 
@@ -33,7 +34,7 @@ void main() {
     vec3 linear = inverseShoulder(toLinear(scene.rgb));
     // Reversed depth clears to zero. The sky already carries the time-of-day palette.
     bool onBoard = subpassLoad(u_depth).r > 0.0;
-    if (u_nightVision > 0.0 && onBoard) linear = nightVision(linear, u_nightVision);
+    if (u_nightVision > 0.0 && onBoard) linear = nightVision(linear, u_nightVision, u_rods);
 #ifdef HEAT_GLOW
     // A pool can reach a cut edge. Its heat falls on the scene, leaving the empty backdrop alone.
     linear += glow * (onBoard ? u_heatGlowStrength * scene.a : 0.0);

@@ -10,6 +10,7 @@ the scenario's planetary conditions.
 | Owner | Responsibility |
 | --- | --- |
 | `BoardAtmosphere` | Scenario mapping, sampled time, sun/moon direction, colors, pressure and lighting values. |
+| `BoardLook` | The numbers of the two looks, Neutral and Cinematic. |
 | `AtmospherePreset`, `GpuAtmosphereControls` | Visual presets and the Tuning → Atmosphere controls. |
 | `GpuBattleView` | Applies current lighting/camera state and orders scene, atmosphere and overlay passes. |
 | `GpuAtmosphere` | Scene framebuffer/depth, fog, sun shafts, exposure, grading and composition. |
@@ -58,13 +59,17 @@ fog banks and lightning still animate.
 | Rain, snow, hail, sand, lightning and wind | Select effect populations/intensity and motion; sand uses the atmosphere rather than a precipitation particle type. |
 | Haze, god rays, glare | Control uniform extinction, depth-limited shafts and the lens-facing sun effect. |
 
-The windows are chosen for the default isometric view (`BoardAtmosphere.fromScenario`). An ordinary day is sampled
-between 08:00 and 09:15, with the sun 26 to 44 degrees up: long shadows show the relief. The morning sun stands to the
-right of that view, a little behind the camera, and lights one of the two sides that every building, cliff and unit
-shows. The afternoon sun stands opposite the camera and leaves both in the shade. Dawn and dusk are 06:24 to 06:54 and
-17:06 to 17:36. A night is sampled between 02:00 and 04:00, when the moon stands beside the view; before midnight it
-shines from behind the camera and flattens the board. The day sky has no clouds and no haze. Glare and solar flares keep
-09:00 to 15:30.
+The game knows only the kind of light, so each opened window samples an hour for it (`BoardAtmosphere.fromScenario`).
+Both looks use the same windows, chosen for the default isometric view:
+
+| Light | Hours | Why |
+| --- | --- | --- |
+| Day | 08:00 to 09:15 | The sun is 26 to 44 degrees up and its long shadows show the relief. It stands to the right of the view, a little behind the camera, and lights one of the two sides that every building, cliff and unit shows. The afternoon sun stands opposite the camera and leaves both in the shade. |
+| Dawn and dusk | 06:24 to 06:54 or 17:06 to 17:36 | |
+| Full Moon, Moonless, Pitch Black | 02:00 to 04:00 | The moon stands beside the view. Before midnight it shines from behind the camera and flattens the board. |
+| Glare, solar flare | 09:00 to 15:30 | |
+
+An hour set in the Tuning panel wins over the window until **Defaults** or a preset. The day sky has no clouds and no haze.
 
 Lighting controls are window-local and reset with Defaults or an atmosphere preset.
 Manual lighting changes keep the scenario's exposure adaptation, so it cannot
@@ -96,8 +101,9 @@ and the user's explicit display controls remain.
 **Night vision.** Moonlight is deliberately far brighter than real moonlight so the board
 stays readable. To still read as night, the composite applies a Purkinje-style shift
 (`atmosphere-grade.glsl` `nightVision`): dim exposed pixels turn toward a cool blue at
-their own luminance, so brightness and readability are unchanged. A pixel with any channel
-above .45 (exposed) keeps its colour, so fires, lamps, flashes and coloured emitters stay
+their own luminance, so brightness and readability are unchanged. The look sets the blue and the
+level (`BoardLook.Night`: .25 in Neutral, .45 in Cinematic, exposed) above which a pixel keeps its
+colour, so fires, lamps, flashes and coloured emitters stay
 saturated. The share is .65 at a moonlit full night and .8 without a moon (Moonless, Pitch
 Black), eases in only once the sun has set (daylight below .6, `GpuAtmosphere.nightVision`)
 so dusk and dawn keep their warmth, and is zero by day and in the Tactical View. Selected heat, heat glow, sun glare and flashes are added after it;
@@ -115,6 +121,54 @@ The existing vacuum limits remove clouds, fog, haze, precipitation, sand, lightn
 wind and rain wetness for both scenario settings and local previews. Tuning shows
 VACUUM and disables incompatible weather controls; pressure is locked while gravity is zero.
 
+## The look: Neutral and Cinematic
+
+Tuning → Display → **Look** switches between them at once, without rebuilding the board, and the choice is saved
+(`GUIPreferences.BOARD_LOOK`). It is a matter of taste: it belongs to no quality preset and changes none. Until the
+player chooses, `BoardLook.DEFAULT` applies. The two rows of numbers in `BoardLook` are the only difference; both looks
+run the same code and the same shaders.
+
+| | Neutral | Cinematic |
+| --- | --- | --- |
+| Exposure | 0.43 stops above the light itself by day, hardly any on snow | 0.9 stops at noon, 1.2 at 08:30, 1.8 at sunrise and sunset, 0.7 by night; less on snow and sand |
+| Contrast | slight | strong, with open shadows |
+| Shades | the colour that the sky gives them | cooler, against the warm lights |
+| Sun and sky | the materials' reference light | a low sun turns golden, the sky's fill is bluer |
+| Night | blue-grey | brighter and bluer, lamps and lit windows 1.8 times as strong |
+| Glow in the camera | lava only | lamps, lit windows, fires, shots and explosions too (quality switch **Light glow**) |
+| Shots and explosions | light the ground around them | light the ground 1.6 times as brightly and 1.5 times as far |
+| Behind the board | the sky's blue | the same sky, darker and greyer, so that the lit board stands out |
+
+Both looks share the rest:
+
+- Rain, snow and hail close the sky (`BoardAtmosphere.overcast`): the beam loses up to 35% of its light and most of its
+  colour, and the skylight turns grey. The cloud field above still draws its own shadows. Clouds without precipitation,
+  haze and fog leave the light alone.
+- Rain clouds are thinnest toward the sun (`RAIN_SKY` in `environment-lighting.glsl`): wet ground and roads shine on that
+  side, and steps that face away lie in shade. Corners and the ground under trees are darker in the wet, because the sky
+  gives almost all of the light. Open water keeps its even sky.
+- Lit windows differ in brightness and warmth from room to room and from building to building (`roomLight` in
+  `mesh.frag`). The artwork alone decides which windows are lit.
+- The hours above, at which the sun and the moon stand beside the view and their shadows show.
+- The movement outlines have a shade under them (`BoardTacticalMarks`), so they stand out on bright ground as well.
+
+**The film response** (`Lighting.filmGain`, `contrast` and `split`; `developed` in `tone-curve.glsl`, called by `exposed`
+in `board-lighting.glsl`) follows the exposure adaptation below in the 3D views. The Tactical View and the previews keep
+the plain levels.
+
+- *Exposure.* The adaptation leaves level ground darker under a lower sun. Cinematic makes up for it, except under a
+  closed sky. Bright ground closes the aperture again (`BoardAtmosphere.brightGround`). Being brighter already, it takes
+  two thirds of the extra stops of glare, solar flares and the exposure control.
+- *Contrast.* A power curve on luminance deepens the shades below 0.3 and lifts the darkest, under 0.13, again, so the
+  slope in a hill's shadow stays visible. It needs lit ground to work against, so it ends at night, and under a closed sky
+  with a low sun.
+- *Split tone.* Cinematic only. The deepened shades turn cool, at the luminance of a grey surface. Only shade takes it, by
+  the share of the light that is not the sun's (`shadeShare` in `board-lighting.glsl`), so a dark pigment in the sun keeps
+  its hue. Water and its bed leave it out and keep the colours of the depths. Snow shows the blue of its shade by itself,
+  and without air there is no blue sky to fill the shade, so neither takes it. The night takes half of it.
+
+Refraction undoes exposure and contrast (`undeveloped`) to read the board through water.
+
 ## Light and color contract
 
 `BoardAtmosphere.lighting()` supplies canonical linear direct and ambient
@@ -125,32 +179,9 @@ camera-relative light placement or manual light controls. Composition applies
 that one gain with user EV compensation to the complete scene, including
 emission, local spill and selected heat.
 
-The 3D views then take a film's response (`Lighting.filmGain`, `contrast` and `split`; `developed` in
-`tone-curve.glsl`, called by `exposed` in `board-lighting.glsl`):
+In the 3D views the look's film response follows (above).
 
-- *Exposure.* 0.9 stops more light at noon, 1.2 at 08:30, 1.8 at sunrise and sunset, and 0.7 by night. The view's own
-  adaptation leaves level ground darker under a lower sun; this makes up for it, except under a closed sky. Bright
-  ground closes the aperture again (`BoardAtmosphere.brightGround`): a board with 40% snow or more gets 0.9 stops less,
-  sand and desert lie between.
-- *Contrast.* A power curve on luminance deepens the shades below 0.3 and lifts the darkest, under 0.13, again, so
-  the slope in a hill's shadow stays visible. It needs lit ground to work against, so it ends at night, and under a
-  closed sky with a low sun.
-- *Split tone.* The deepened shades turn cool, at the luminance of a grey surface, and set off the warm lights. Only
-  shade takes it, by the share of the light that is not the sun's (`shadeShare` in `board-lighting.glsl`), so a dark
-  pigment in the sun keeps its hue. Water and its bed leave it out and keep the colours of the depths. Snow shows the
-  blue of its shade by itself, and without air there is no blue sky to fill the shade, so neither takes it.
-
-Refraction undoes exposure and contrast (`undeveloped`) to read the board through water. The night takes half of the
-split tone. The Tactical View and the previews keep the plain levels.
-
-Rain, snow and hail close the sky (`overcast`): the beam loses up to 35% of its light and most of its colour, and the
-skylight turns grey. The cloud field above still draws its own shadows. Clouds without precipitation, haze and fog
-leave the light alone. Rain clouds are thinnest toward the sun (`RAIN_SKY` in `environment-lighting.glsl`): level
-ground keeps its light, wet ground and roads shine on that side, and steps that face away lie in shade. Corners and
-the ground under trees are darker too, because the sky gives almost all of the light. Open water keeps its even sky.
-
-Scene material evaluation, interpolation and
-blending stay linear. Exact piecewise sRGB conversion is shared by `GpuColor`
+Scene material evaluation, interpolation and blending stay linear. Exact piecewise sRGB conversion is shared by `GpuColor`
 and `color-space.glsl`; the final composite encodes display RGB once.
 
 Color-only images use `GL_SRGB8_ALPHA8`: hardware decodes RGB before filtering,
@@ -172,8 +203,8 @@ interpolation. Packed vertex metadata is explicitly excluded.
 The illustrated background retains UI-authored color interpolation in `BoardAtmosphere.skyPalette`. Its display
 mapping is confined to the background; it is decoded for linear scene composition and encoded with the final frame.
 Both camera modes use the screen-height gradient around the finite board. Behind a board seen from above it is a
-backcloth (`SkyPalette.backcloth`): the same colours, darker and greyer, so that the lit board stands out. `BACKCLOTH`
-alone sets how much, and 0 gives the sky's own colours. Free Flight shows the sky itself, and the Tactical View its
+backcloth (`SkyPalette.backcloth`): the same colours, darker and greyer, so that the lit board stands out. The look
+sets how much (`BoardLook.backcloth`), and Neutral's 0 gives the sky's own colours. Free Flight shows the sky itself, and the Tactical View its
 own fixed colours. Time and clouds change its endpoints; taint keeps its lower band at night and twilight while
 preserving endpoint luminance. These colors do not illuminate materials. The native compositor checks the authored
 palette in both cameras.
@@ -186,7 +217,8 @@ lower hemisphere. Vacuum has no atmospheric scattering, but retains the explicit
 readability allowance.
 
 The clear-noon sun plus sky is calibrated to a neutral unit white on level
-ground. The day sky itself is clearly blue (`SKY_TINT`) and the air reddens a low sun (`EXTINCTION`), so shade is cool beside warm sunlit ground, as outdoors. A single RGB gain, derived from that reference, transforms direct light,
+ground. The day sky itself is clearly blue and the air reddens a low sun (`BoardLook.Air`), so shade is cool
+beside warm sunlit ground, as outdoors. A single RGB gain, derived from that reference, transforms direct light and
 diffuse fill together. Its strength follows daylight;
 full night keeps its existing palette. This corrects the overly blue illumination
 introduced when the visible gradient began lighting materials, including terrain

@@ -120,6 +120,7 @@ Use the feature guides for algorithms, asset contracts and coupled changes.
 | Code | What it does |
 | --- | --- |
 | `BoardAtmosphere` | Maps settings to linear light, sun/moon direction, fog/sky colors, exposure and visual condition parameters. |
+| `BoardLook` | The numbers of the two looks, Neutral and Cinematic, and the player's choice. |
 | `AtmospherePreset`, `GpuAtmosphereControls` | Describe complete condition previews and manage their window-local overrides/default reset. |
 | `GpuAtmosphere` | Owns scene color/depth targets, fog/shafts, grading, glare and final composition. |
 | `GpuDepthCues` | Measures and eases the distance the view centres on, behind which the composite hazes the scene. |

@@ -466,6 +466,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
         board.normalMaps(display.normalMaps());
         board.depthCues(display.depthCues());
         board.vignette(display.vignette());
+        board.look(display.look());
     }
 
     /** Change only the installed unit pass. Keep the terrain, camera, pipeline cache and playback. */

@@ -162,23 +162,24 @@ game rules unchanged.
 
 All main 3D boards capture the scene in RGBA16F, preserving radiance above diffuse
 white through linear material outputs and scene blending. Boards containing
-molten tiles always run the glow passes; others run them at night and while weapons fire. The atmosphere composite separates
+molten tiles always run the glow passes. In the Cinematic look others run them at night and while weapons fire. The atmosphere composite separates
 strong warm HDR highlights from ordinary surface lighting, so their energy
 does not inherit the night surface tint/desaturation. Fog, sand and exposure still
 affect their appearance before the common display shoulder and tactical FoV.
 
 `VulkanHeatGlow` extracts visible hot radiance at quarter resolution, halves it four more times and widens it
-back up level by level (`heat-blur.frag`, dual filtering), so the halo has a bright core and a long faint tail. It reads the completed
+back up level by level (`heat-blur.frag`, dual filtering), so the halo has a bright core and a long faint tail. Where
+only lava glows it goes one level down and straight back up: a narrow halo in two small passes. It reads the completed
 scene, so foreground objects occlude the source without another terrain draw.
 Fog attenuates the source before blur; sand also attenuates the halo in the final
 composite. With tactical FoV active, each source texel is attenuated by the shared
 visibility opacity before downsampling, preventing hidden heat from bleeding into
 a visible neighbour. The final composite retains its normal FoV treatment.
 
-Lamps, lit windows, fires, weapons and explosions share the halo (`GpuAtmosphere.lampFloor`, `lampGlow`). At night
+In the Cinematic [look](gpu-atmosphere.md#the-look-neutral-and-cinematic) lamps, lit windows, fires, weapons and
+explosions share the halo (`GpuAtmosphere.lampFloor`, `lampGlow`). At night
 everything brighter than any moonlit ground glows. By day only light above whatever the sun lights does, while weapons
-fire. The warm part of a lamp's light spreads furthest. Lit windows differ in brightness and in warmth from room to
-room and from building to building (`roomLight` in `mesh.frag`); the artwork alone decides which windows are lit. The
+fire. The warm part of a lamp's light spreads furthest. The
 quality switch **Light glow** (`BoardSwitch.LIGHT_GLOW`) turns these off and is off in Low; lava keeps its halo.
 
 The halo models camera glare. Its warm-radiance selector is an approximation rather than a material

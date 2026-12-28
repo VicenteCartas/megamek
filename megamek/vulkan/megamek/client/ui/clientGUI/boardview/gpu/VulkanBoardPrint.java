@@ -46,6 +46,7 @@ final class VulkanBoardPrint implements AutoCloseable {
         var load = new VulkanScene.Load(landscape, camera, print.lighting(), null, false, switches, classic);
         // Retain the installed assets on the render thread before a later revision can retire them.
         var assets = new VulkanBoardSession.Assets(board.assets());
+        var look = board.board().look();
         load.palette = assets.palette;
         active = print;
         loading = load;
@@ -57,6 +58,7 @@ final class VulkanBoardPrint implements AutoCloseable {
                           false, false, null, view -> {
                               if (!print.cancelled()) {
                                   view.board().tuneWeather(options);
+                                  view.board().look(look);
                                   draw(print, view);
                               }
                               return false;

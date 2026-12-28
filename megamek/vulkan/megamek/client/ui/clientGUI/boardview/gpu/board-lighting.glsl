@@ -28,7 +28,7 @@ vec3 exposed(vec3 radiance) {
 #else
     float split = u_split * shadeShare;
 #endif
-    return shoulder(developed(radiance * u_illumination[1].w, u_contrast, split));
+    return shoulder(developed(radiance * u_illumination[1].w, u_contrast, u_lift, split));
 }
 
 // Sample once per receiver. The broad shadow also reaches the ground bounce and water column,

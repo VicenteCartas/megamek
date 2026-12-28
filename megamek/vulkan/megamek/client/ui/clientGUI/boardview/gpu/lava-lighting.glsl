@@ -26,9 +26,6 @@ uvec2 effectLights(vec2 position, int motion, out int sources) {
     return (at & 1) == 0 ? pair.xy : pair.zw;
 }
 
-// The night exposure is dimmer than the lamps were authored for: their pools are its brightest light.
-const float NIGHT_LAMPS = 1.8;
-
 // An emitter's strength at a receiver distanceSquared from its centre or axis, in units of its size: it ends at two
 // sizes, and falls off over the squared distance to its emitting surface.
 float lavaFalloff(float power, float distanceSquared, float squared) {
@@ -133,7 +130,7 @@ vec3 lavaLighting(vec3 position, vec3 normal, vec3 view, vec3 f0, int facets, ve
             if (point.w < 0.0) {
                 if (u_daylight >= 1.0) continue;
                 far = intBitsToFloat(lightData[index + 1]);
-                pigment.w *= NIGHT_LAMPS * (1.0 - u_daylight);
+                pigment.w *= u_lamps * (1.0 - u_daylight);
             }
             light = vec4(point.xyz, far.w < 0.0 ? pigment.w : -pigment.w);
             color = vec4(pigment.rgb, abs(point.w));

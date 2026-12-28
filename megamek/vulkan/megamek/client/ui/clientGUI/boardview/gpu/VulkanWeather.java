@@ -171,7 +171,9 @@ final class VulkanWeather implements AutoCloseable {
           VulkanFieldOfView visibility, GpuArtilleryBlast.Flash flash, float fire, boolean lampGlow) {
         boolean showWeather = !eid && !camera.tactical();
         glowField[22] = GpuAtmosphere.lampFloor(source);
-        glowField[23] = showWeather && lampGlow ? GpuAtmosphere.lampGlow(source, fire) : 0;
+        // Without lamps the halo of lava stays as narrow as it is there.
+        boolean lamps = lampGlow && source.look().fire().glow() > 0;
+        glowField[23] = showWeather && lamps ? GpuAtmosphere.lampGlow(source, fire) : 0;
         boolean glow = !eid && (molten || glowField[23] > 0);
         int calls = 0;
         boolean measure = showWeather && depthCues;
@@ -215,7 +217,7 @@ final class VulkanWeather implements AutoCloseable {
         // In clear air extract and grade with a single colour copy.
         if (glow && (scatter || measure)) {
             Arrays.fill(gradeParameters, 0);
-            calls += glow(cmd, target, visibility, exposure, lampGlow);
+            calls += glow(cmd, target, visibility, exposure, lamps);
             glow = false;
         }
         // The vignette follows display contrast. Without a grade it can stay in the cheaper weather blend.
@@ -242,9 +244,11 @@ final class VulkanWeather implements AutoCloseable {
             gradeParameters[4] = options.saturation() - 1;
             gradeParameters[5] = options.contrast() - 1;
             gradeParameters[6] = night;
+            System.arraycopy(source.look().night().rods(), 0, gradeParameters, 16, 3);
+            gradeParameters[19] = source.look().night().cones();
             GpuAtmosphere.projectFlash(camera.camera, flash, glareRight, gradeParameters, 8);
             if (glow) {
-                calls += glow(cmd, target, visibility, exposure, lampGlow);
+                calls += glow(cmd, target, visibility, exposure, lamps);
             } else {
                 grade.draw(cmd, target, gradeParameters);
                 calls++;

@@ -126,7 +126,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         if (terrain != null) { terrain.lighting(sun); }
         if (effects != null) {
             effects.setSmokeLight(light);
-            effects.setLightDirection(sun.direction());
+            effects.setLighting(sun);
             effects.setFuelAirStrength(AreaEffectHelper.fuelAirStrength(atmosphere.pressure(), false));
         }
     }

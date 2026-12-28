@@ -119,6 +119,7 @@ final class GpuBoardTuning {
     private float uiScaleSaved;
     /** The quality preset the switches' values are (Custom for any other set); picking one sets the switches. */
     private final TuningChoice<BoardSwitches.Preset> quality;
+    private final TuningChoice<BoardLook> look;
     private final TuningChoice<String> antiAliasing;
     private final Map<BoardSwitch, CheckBox> switchBoxes = new EnumMap<>(BoardSwitch.class);
     private final Map<BoardSwitch, Control> switchSliders = new EnumMap<>(BoardSwitch.class);
@@ -235,6 +236,14 @@ final class GpuBoardTuning {
               + "terrain detail and grass density. Low also disables water effects, hides grass blades and "
               + "reduces field plants. "
               + "Select Custom to restore your last set of adjustments.");
+        look = choice(skin, "Look", "tuning-look", BoardLook.values(), this::applyLook);
+        // The saved choice; like anti-aliasing, Defaults leaves it alone.
+        syncing = true;
+        look.setSelected(BoardLook.saved(GUIPreferences.getInstance()));
+        syncing = false;
+        descriptions.put(look, "Neutral shows the light as it is. Cinematic shows it as a film camera would: deeper and "
+              + "cooler shades, a golden low sun, and brighter nights in which lamps, fires and weapons glow. The choice "
+              + "is saved for the next session.");
         displayMode = choice(skin, "Display mode", "tuning-display-mode", new String[] { "Windowed", "Fullscreen" },
               this::applyDisplayMode);
         vsync = checkbox(skin, "VSync", "tuning-vsync");
@@ -1109,7 +1118,7 @@ final class GpuBoardTuning {
     /** The Display page's effective rendering choices. */
     BoardDisplaySettings displaySettings() {
         return new BoardDisplaySettings(switches(), renderResolution(), antiAliasing(), normalMaps(), depthCues(),
-              vignette());
+              vignette(), look());
     }
 
     /** The quality switches the controls hold: a preset's values or a Custom set. */
@@ -1118,6 +1127,9 @@ final class GpuBoardTuning {
     boolean draggingDetail() { return switchSliders.get(BoardSwitch.DETAIL_SCALE).slider().isDragging(); }
 
     float renderResolution() { return value(renderResolution, 0) / 100; }
+
+    /** How the board shows its light. */
+    BoardLook look() { return look.getSelected(); }
 
     /** SMAA on the window's 3D scene. */
     boolean antiAliasing() {
@@ -1222,6 +1234,14 @@ final class GpuBoardTuning {
         boolean secondLayer = switches().on(BoardSwitch.GROUND_SECOND_LAYER);
         switchBoxes.get(BoardSwitch.GROUND_WEAR_THROUGH).setDisabled(!secondLayer);
         switchBoxes.get(BoardSwitch.WATER_REFLECTIONS).setDisabled(!switches().on(BoardSwitch.WATER_EFFECTS));
+        switchBoxes.get(BoardSwitch.LIGHT_GLOW).setDisabled(look().fire().glow() == 0);
+    }
+
+    /** The view reads the choice each frame; it is also saved for later sessions, on the Swing thread. */
+    private void applyLook() {
+        String choice = look().name();
+        updateSwitchOptions();
+        SwingUtilities.invokeLater(() -> GUIPreferences.getInstance().setBoardLook(choice));
     }
 
     private void applyAntiAliasing() {

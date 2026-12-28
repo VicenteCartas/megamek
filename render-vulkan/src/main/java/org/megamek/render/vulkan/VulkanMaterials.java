@@ -744,13 +744,14 @@ public final class VulkanMaterials implements AutoCloseable {
 
     /**
      * {@code tints} holds the linear gains on the board's ground, then on its clear water, four floats each. The fourth
-     * is the strength of the split tone.
+     * of the ground is the strength of the split tone, that of the water how far the darkest shades are lifted.
      */
-    public void boardView(float gridShade, float detailTime, float[] tints) {
+    public void boardView(float gridShade, float detailTime, float lamps, float[] tints) {
         var board = current.board.mapped();
         for (int i = 0; i < 8; i++) { board.putFloat((TINT_OFFSET + i) * Float.BYTES, tints[i]); }
         board.putFloat((REFLECTION_OFFSET + 2) * Float.BYTES, gridShade);
         board.putFloat((ENVIRONMENT_OFFSET + 1) * Float.BYTES, detailTime);
+        board.putFloat((ENVIRONMENT_OFFSET + 3) * Float.BYTES, lamps);
     }
 
     /** Ice and magma have their own maps but read this command slot's board light lists directly. */

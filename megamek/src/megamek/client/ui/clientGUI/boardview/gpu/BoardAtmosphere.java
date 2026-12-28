@@ -49,16 +49,12 @@ final class BoardAtmosphere {
 
     // The light model. Light is linear RGB in one unit: a white level surface in clear noon light receives
     // luminance 1. Sun and sky set the day, moon and night sky the night, and the view then adapts (ADAPTATION).
-    /** Optical depth per air mass, Rayleigh scattering plus light dust: a sinking sun dims, warms and reddens. */
-    private static final float[] EXTINCTION = { 0.07f, 0.21f, 0.5f };
+    // What differs between the looks is in BoardLook.
     /** Keeps the air mass finite: 1 with the sun overhead, about 9.3 on the horizon. */
     private static final float AIR_MASS_OFFSET = 0.12f;
     /** Sunlight against sky fill on clear noon level ground: deep shadows, as in the desert reference. */
     private static final float KEY_FILL = 4;
     static final float DEFAULT_AMBIENT_SHARE = 1 / (1 + KEY_FILL);
-    /** The day sky's fill, clearly cooler than the sun as shade is outdoors. It falls to SKY_HORIZON at sunset. */
-    private static final Color SKY_TINT = rgb(0.8f, 1, 1.36f);
-    private static final float SKY_HORIZON = 0.28f;
     /** Readable moonless fill, in units of the night-sky budget; presentation light, not astronomical irradiance. */
     private static final float MOONLESS_SKY_SHARE = 1.2f;
     /** Retain the dim no-moon backdrop independently of the moon's adjustable shadow contrast. */
@@ -69,7 +65,6 @@ final class BoardAtmosphere {
     private static final Color TWILIGHT_SKY = rgb(0.74f, 0.88f, 1.45f);
     /** Dawn and dusk warm the diffuse fill toward the glowing horizon, at constant luminance. */
     private static final Color WARM_GLOW = rgb(1, 0.78f, 0.58f);
-    private static final float WARM_SHARE = 0.05f;
     /** Moonlight and the night sky are cool, but only a little blue. */
     private static final Color NIGHT_TINT = rgb(0.85f, 0.93f, 1.0f);
     /** Full-moon light on level ground against clear noon, in stops, after the view's adaptation. */
@@ -80,15 +75,6 @@ final class BoardAtmosphere {
     private static final float MOON_KEY = 2.5f;
     /** The view adapts to this share of a change in light, in stops: dusk and night stay darker, but readable. */
     private static final float ADAPTATION = 0.6f;
-    /**
-     * The film's response ({@code developed} in tone-curve.glsl): brighter than the light itself, with deeper and cooler
-     * shades. {@link #brightGround} nearly halves the exposure.
-     */
-    private static final float FILM_GAIN = 1.8f, NIGHT_GAIN = 1.6f;
-    private static final float FILM_CONTRAST = .62f;
-    private static final float NIGHT_SPLIT = .5f;
-    /** How much darker and greyer the space behind the board is than the sky it stands for. 0 shows the sky's own blue. */
-    private static final float BACKCLOTH = .45f;
     /** Under rain, snow or hail the closed deck takes this share of the beam and greys the skylight. */
     private static final float DECK_SHADE = .35f;
     private static final Color DECK_TINT = rgb(.97f, 1, 1.09f);
@@ -100,9 +86,7 @@ final class BoardAtmosphere {
     static final Color SAND_DUST = rgb(0.57f, 0.38f, 0.17f);
     /** Derived levels: clear noon sun and sky give level ground luminance 1, in the ratio KEY_FILL to 1. */
     private static final float NOON_INCIDENCE = -direction(12, true).z;
-    private static final Color STANDARD_TRANSMITTANCE = transmittance(1, 1);
-    private static final float SUN_LEVEL = KEY_FILL / (1 + KEY_FILL) / NOON_INCIDENCE
-          / luminance(STANDARD_TRANSMITTANCE);
+    private static final float SUN_LEVEL = KEY_FILL / (1 + KEY_FILL) / NOON_INCIDENCE;
     private static final float SKY_LEVEL = 1 / (1 + KEY_FILL);
     /** Full-moon light overhead, before adaptation, so that the adapted moon lands FULL_MOON_STOPS below noon. */
     private static final float NIGHT_LEVEL = (float) Math.pow(2, FULL_MOON_STOPS / (1 - ADAPTATION));
@@ -220,12 +204,12 @@ final class BoardAtmosphere {
     record Lighting(Vector3 direction, Color direct, Color ambient, Color fog, Color sky, Color horizon, Color tint,
           float saturation, float daylight, boolean sunlight, float shadowStrength,
           Color environmentSky, Color environmentHorizon, GpuLightingEnvironment environmentImage, float environmentGain,
-          BoardLightingSky.Source skySource) {
+          BoardLightingSky.Source skySource, BoardLook look) {
         Lighting(Vector3 direction, Color direct, Color ambient, Color fog, Color sky, Color horizon, Color tint,
               float saturation, float daylight, boolean sunlight, float shadowStrength,
               Color environmentSky, Color environmentHorizon, GpuLightingEnvironment environmentImage, float environmentGain) {
             this(direction, direct, ambient, fog, sky, horizon, tint, saturation, daylight, sunlight, shadowStrength,
-                  environmentSky, environmentHorizon, environmentImage, environmentGain, null);
+                  environmentSky, environmentHorizon, environmentImage, environmentGain, null, BoardLook.NEUTRAL);
         }
         Lighting(Vector3 direction, Color direct, Color ambient, Color fog, Color sky, Color horizon, Color tint,
               float saturation, float daylight, boolean sunlight) {
@@ -239,32 +223,34 @@ final class BoardAtmosphere {
         }
 
         /** 1 while the sun lights the board, from golden hour to golden hour, and 0 at night. */
-        float sunny() { return smooth(.3f, .75f, daylight); }
+        float sunny() { return smooth(look.film().dusk(), look.film().day(), daylight); }
 
         /**
          * Deeper shades set off lit ground. At night, and under a closed sky with a low sun, nothing is lit that much:
-         * the film's curve would only flatten what little contrast there is.
+         * the curve would only flatten what little contrast there is.
          */
         float contrast(float overcast) {
-            return FILM_CONTRAST * sunny() * (1 - overcast * (1 - smooth(.2f, .6f, -direction.z)));
+            return look.film().contrast() * sunny() * (1 - overcast * (1 - smooth(.2f, .6f, -direction.z)));
         }
 
         /**
-         * The film cools the shades. Snow shows the blue of its shade by itself, under a closed sky everything is shade,
+         * How cool the shades are. Snow shows the blue of its shade by itself, under a closed sky everything is shade,
          * and without air there is no blue sky to light it.
          */
         float split(float brightGround, float overcast) {
             float air = skySource == null ? 1 : Math.min(1, skySource.density());
-            return MathUtils.lerp(NIGHT_SPLIT, 1, sunny()) * (1 - brightGround) * (1 - .5f * overcast) * air;
+            return look.film().split() * MathUtils.lerp(.5f, 1, sunny()) * (1 - brightGround) * (1 - .5f * overcast) * air;
         }
 
         /** Exposure that goes with {@link #contrast}. {@link #brightGround} closes the aperture again. */
         float filmGain(float brightGround, float overcast) {
-            float closed = 1 - .45f * brightGround;
-            // The view adapts to a part of what level ground loses under a lower sun. The film makes up for the rest, so
+            var film = look.film();
+            float day = MathUtils.lerp(film.gain(), film.snowGain(), brightGround);
+            // The view adapts to a part of what level ground loses under a lower sun. A film can make up for the rest, so
             // that a meadow is as bright in the morning as at noon. Under a closed sky the gloom stays.
-            float low = (float) Math.pow(-direction.z, (ADAPTATION - 1) * closed * (1 - overcast));
-            return closed * MathUtils.lerp(NIGHT_GAIN, FILM_GAIN * low, sunny());
+            float low = (float) Math.pow(-direction.z,
+                  film.lowSun() * (ADAPTATION - 1) * day / film.gain() * (1 - overcast));
+            return MathUtils.lerp(MathUtils.lerp(film.nightGain(), film.nightSnowGain(), brightGround), day * low, sunny());
         }
 
         /** Local preview controls leave the visible sky and the atmospheric palette alone. */
@@ -277,14 +263,14 @@ final class BoardAtmosphere {
             Color diffuse = image == null ? ambient : image.upwardIrradiance();
             return new Lighting(direction, scaled(direct, directGain), scaled(diffuse, skyGain), fog, sky, horizon,
                   tint, saturation, daylight, sunlight, shadows, scaled(environmentSky, skyGain),
-                  scaled(environmentHorizon, skyGain), image == null ? environmentImage : image, skyGain, skySource);
+                  scaled(environmentHorizon, skyGain), image == null ? environmentImage : image, skyGain, skySource, look);
         }
 
         /** Install one complete CPU-filtered environment before publishing its matching diffuse light. */
         Lighting withEnvironment(GpuLightingEnvironment image) {
             return new Lighting(direction, direct, image.upwardIrradiance(), fog, sky, horizon, tint,
                   saturation, daylight, sunlight, shadowStrength, environmentSky, environmentHorizon,
-                  image, environmentGain, skySource);
+                  image, environmentGain, skySource, look);
         }
 
         private static Color scaled(Color color, float gain) {
@@ -313,7 +299,7 @@ final class BoardAtmosphere {
 
         /** Meter the scene before applying the scenario's exposure compensation in stops. */
         float exposure(float stops) {
-            return adaptation() * (float) Math.pow(2, stops);
+            return adaptation() * (float) Math.pow(2, stops > 0 ? stops * look.film().glare() : stops);
         }
 
         /** Keep the light at the same screen bearing through the board camera's yaw, tilt, pan and zoom. */
@@ -333,7 +319,7 @@ final class BoardAtmosphere {
             float compensation = direction.z / relative.z;
             Color compensated = rgb(direct.r * compensation, direct.g * compensation, direct.b * compensation);
             return new Lighting(relative, compensated, ambient, fog, sky, horizon, tint, saturation, daylight, sunlight,
-                  shadowStrength, environmentSky, environmentHorizon, environmentImage, environmentGain, skySource);
+                  shadowStrength, environmentSky, environmentHorizon, environmentImage, environmentGain, skySource, look);
         }
     }
 
@@ -344,12 +330,11 @@ final class BoardAtmosphere {
     }
 
     /**
-     * How far the ground closes the aperture that suits a meadow: 1 on snow, which burns out first and so counts for
-     * more than its area, and about half on sand.
+     * How far the ground closes the aperture that suits a meadow: 1 on snow, which burns out first, less on sand.
      */
-    static float brightGround(BoardScene scene) {
-        return Math.min(1, 2.5f * scene.share(BoardScene.Surface.SNOW)
-              + .45f * (scene.share(BoardScene.Surface.SAND) + scene.share(BoardScene.Surface.DESERT)));
+    static float brightGround(BoardScene scene, BoardLook look) {
+        return Math.min(1, look.film().snow() * scene.share(BoardScene.Surface.SNOW) + look.film().sand()
+              * (scene.share(BoardScene.Surface.SAND) + scene.share(BoardScene.Surface.DESERT)));
     }
 
     /** A visual cloud layer, in hex widths. This does not invent meteorological game conditions. */
@@ -429,8 +414,8 @@ final class BoardAtmosphere {
         };
         float exposure = switch (conditions.getLight()) {
             case DAY, DUSK_DAWN, FULL_MOON -> 0; // the light's own adaptation sets these
-            case GLARE -> 0.4f;
-            case SOLAR_FLARE -> 0.8f;
+            case GLARE -> 0.6f;
+            case SOLAR_FLARE -> 1.2f;
             // Night vision sets the night's look; these set brightness: full moon, moonless, pitch black in even steps.
             case MOONLESS -> -0.3f;
             case PITCH_BLACK -> -1.0f;
@@ -526,11 +511,17 @@ final class BoardAtmosphere {
     }
 
     static Lighting lighting(Settings settings, float moonShadowContrast, float taintStrength) {
-        return lighting(settings, moonShadowContrast, taintStrength, true);
+        return lighting(settings, moonShadowContrast, taintStrength, BoardLook.NEUTRAL);
     }
 
-    private static Lighting lighting(Settings settings, float moonShadowContrast, float taintStrength,
+    static Lighting lighting(Settings settings, float moonShadowContrast, float taintStrength, BoardLook look) {
+        return lighting(settings, moonShadowContrast, taintStrength, look, true);
+    }
+
+    private static Lighting lighting(Settings settings, float moonShadowContrast, float taintStrength, BoardLook look,
           boolean calibrateDaylight) {
+        var air = look.air();
+        Color skyTint = rgb(air.sky()[0], air.sky()[1], air.sky()[2]);
         // Spatial transmission alone attenuates surface sunlight.
         float angle = (settings.hour() - 6) * MathUtils.PI / 12;
         // The sine table introduces discrete steps at sub-minute source handovers.
@@ -553,15 +544,16 @@ final class BoardAtmosphere {
         float moonIncidence = -direction(settings.hour(), false).z;
         // Both sources use the same category optical depth. Lost beam energy drives a relative sky-fill
         // response, normalized to the established standard-air calibration at the same source altitude.
-        Color transmittance = transmittance(altitude, density);
-        Color moonTransmission = transmittance(-altitude, density);
-        float sunScatter = scatteredShare(transmittance, altitude);
-        float moonScatter = scatteredShare(moonTransmission, -altitude);
+        Color transmittance = transmittance(altitude, density, air);
+        Color moonTransmission = transmittance(-altitude, density, air);
+        float sunScatter = scatteredShare(transmittance, altitude, air);
+        float moonScatter = scatteredShare(moonTransmission, -altitude, air);
+        float standard = luminance(transmittance(1, 1, air));
         // The moon's cool spectrum remains a presentation choice; extinction changes its luminance only.
-        float moonTransmissionGain = luminance(moonTransmission) / luminance(STANDARD_TRANSMITTANCE);
-        float sun = SUN_LEVEL * sunShadows;
-        float fill = SKY_LEVEL * (SKY_HORIZON + (1 - SKY_HORIZON) * Math.max(altitude, 0)) * daylight
-              * sunScatter / luminance(SKY_TINT);
+        float moonTransmissionGain = luminance(moonTransmission) / standard;
+        float sun = SUN_LEVEL / standard * sunShadows;
+        float fill = SKY_LEVEL * (air.horizon() + (1 - air.horizon()) * Math.max(altitude, 0)) * daylight
+              * sunScatter / luminance(skyTint);
         // Brighten the visible moon without raising dawn's sky fill. Squaring the existing visibility gives
         // the extra source a flat onset at handover; a missing moon retains its independent night budget.
         float nightLevel = MathUtils.lerp(MOONLESS_LEVEL, NIGHT_LEVEL, moonShadows * moonShadows);
@@ -577,9 +569,9 @@ final class BoardAtmosphere {
         float nightFill = (night * skyShare + moon * (1 - moonShadows) * moonIncidence) * moonScatter;
         Color direct = rgb(sun * transmittance.r + moonlight * NIGHT_TINT.r,
               sun * transmittance.g + moonlight * NIGHT_TINT.g, sun * transmittance.b + moonlight * NIGHT_TINT.b);
-        Color ambient = rgb(fill * SKY_TINT.r, fill * SKY_TINT.g, fill * SKY_TINT.b);
+        Color ambient = rgb(fill * skyTint.r, fill * skyTint.g, fill * skyTint.b);
         tintAtmosphere(ambient, TWILIGHT_SKY, twilight);
-        tintAtmosphere(ambient, WARM_GLOW, warmth * WARM_SHARE);
+        tintAtmosphere(ambient, WARM_GLOW, warmth * air.glow());
         ambient.r += nightFill * NIGHT_TINT.r;
         ambient.g += nightFill * NIGHT_TINT.g;
         ambient.b += nightFill * NIGHT_TINT.b;
@@ -634,14 +626,15 @@ final class BoardAtmosphere {
         if (calibrateDaylight) {
             // One mildly warm daylight white point for direct, diffuse and reflected light. No material tint.
             // The visible sky retains its established presentation; it is not a calibrated HDR light probe.
-            calibrateDaylight(direct, daylight, DaylightWhitePoint.GAIN);
-            calibrateDaylight(ambient, daylight, DaylightWhitePoint.GAIN);
-            calibrateDaylight(environmentSky, daylight, DaylightWhitePoint.GAIN);
-            calibrateDaylight(environmentHorizon, daylight, DaylightWhitePoint.GAIN);
-            calibrateDaylight(diffuseSky, daylight, DaylightWhitePoint.GAIN);
-            calibrateDaylight(gameplayFill, daylight, DaylightWhitePoint.GAIN);
-            calibrateDaylight(sky, daylight, DaylightWhitePoint.VISIBLE_GAIN);
-            calibrateDaylight(horizon, daylight, DaylightWhitePoint.VISIBLE_GAIN);
+            Color white = daylightWhitePoint(look, false), visible = daylightWhitePoint(look, true);
+            calibrateDaylight(direct, daylight, white);
+            calibrateDaylight(ambient, daylight, white);
+            calibrateDaylight(environmentSky, daylight, white);
+            calibrateDaylight(environmentHorizon, daylight, white);
+            calibrateDaylight(diffuseSky, daylight, white);
+            calibrateDaylight(gameplayFill, daylight, white);
+            calibrateDaylight(sky, daylight, visible);
+            calibrateDaylight(horizon, daylight, visible);
         }
         // Fog and dust scatter this same environment and sun, after sky normalization and before display exposure.
         Color ground = groundLight(direction, direct, ambient);
@@ -656,29 +649,23 @@ final class BoardAtmosphere {
               Math.clamp(taintStrength, 0, 10), diffuseSky, gameplayFill);
         return new Lighting(direction, direct, ambient, fog, sky, horizon, tint,
               1, daylight, sunlight, 1,
-              environmentSky, environmentHorizon, null, 1, skySource);
+              environmentSky, environmentHorizon, null, 1, skySource, look);
     }
 
-    /** Lazy initialization avoids referring to partially initialized defaults while TACTICAL is being built. */
-    private static final class DaylightWhitePoint {
-        private static final Color GAIN = gains(false);
-        private static final Color VISIBLE_GAIN = gains(true);
-
-        private static Color gains(boolean visible) {
-            Lighting reference = lighting(new Settings(12, 0, 0, STANDARD_GROUND_LAYER_HEIGHT, 0, 0),
-                  MOONLIGHT_SHADOW_CONTRAST, 0, false);
-            Color white = reference.groundLight();
-            Color target = rgb(1.02f, 1, .96f);
-            scale(target, 1 / luminance(target));
-            if (visible) {
-                Color sky = reference.sky(), horizon = reference.horizon();
-                white = groundLight(reference.direction(), reference.direct(), rgb(
-                      .2f * horizon.r + .8f * sky.r, .2f * horizon.g + .8f * sky.g,
-                      .2f * horizon.b + .8f * sky.b));
-                target.set(Color.WHITE);
-            }
-            return rgb(target.r / white.r, target.g / white.g, target.b / white.b);
+    private static Color daylightWhitePoint(BoardLook look, boolean visible) {
+        Lighting reference = lighting(new Settings(12, 0, 0, STANDARD_GROUND_LAYER_HEIGHT, 0, 0),
+              MOONLIGHT_SHADOW_CONTRAST, 0, look, false);
+        Color white = reference.groundLight();
+        Color target = rgb(1.02f, 1, .96f);
+        scale(target, 1 / luminance(target));
+        if (visible) {
+            Color sky = reference.sky(), horizon = reference.horizon();
+            white = groundLight(reference.direction(), reference.direct(), rgb(
+                  .2f * horizon.r + .8f * sky.r, .2f * horizon.g + .8f * sky.g,
+                  .2f * horizon.b + .8f * sky.b));
+            target.set(Color.WHITE);
         }
+        return rgb(target.r / white.r, target.g / white.g, target.b / white.b);
     }
 
     private static void calibrateDaylight(Color color, float daylight, Color gain) {
@@ -698,16 +685,19 @@ final class BoardAtmosphere {
 
     /** One authored palette: native UI interpolation for the backdrop, linear interpolation for incident light. */
     record SkyPalette(Color sky, Color horizon, Color taint, float taintStrength) {
-        /** The same sky behind a board seen from above: darker and greyer than the board, which stands lit in front of it. */
-        SkyPalette backcloth() {
-            return new SkyPalette(backcloth(sky, 1 - .95f * BACKCLOTH), backcloth(horizon, 1 - .6f * BACKCLOTH),
+        /**
+         * The same sky behind a board seen from above, darker and greyer by the {@code share}: the board stands lit in
+         * front of it.
+         */
+        SkyPalette backcloth(float share) {
+            return new SkyPalette(backcloth(sky, 1 - .95f * share, share), backcloth(horizon, 1 - .6f * share, share),
                   taint, taintStrength);
         }
 
-        private static Color backcloth(Color color, float light) {
+        private static Color backcloth(Color color, float light, float share) {
             float grey = luminance(color);
-            return rgb(light * MathUtils.lerp(color.r, grey, BACKCLOTH), light * MathUtils.lerp(color.g, grey, BACKCLOTH),
-                  light * MathUtils.lerp(color.b, grey, BACKCLOTH));
+            return rgb(light * MathUtils.lerp(color.r, grey, share), light * MathUtils.lerp(color.g, grey, share),
+                  light * MathUtils.lerp(color.b, grey, share));
         }
     }
 
@@ -785,16 +775,16 @@ final class BoardAtmosphere {
     }
 
     /** The air's transmittance along either source's path at this altitude. */
-    private static Color transmittance(float altitude, float density) {
+    private static Color transmittance(float altitude, float density, BoardLook.Air air) {
         float airMass = (1 + AIR_MASS_OFFSET) / (Math.max(altitude, 0) + AIR_MASS_OFFSET);
-        return rgb((float) Math.exp(-EXTINCTION[0] * airMass * density),
-              (float) Math.exp(-EXTINCTION[1] * airMass * density),
-              (float) Math.exp(-EXTINCTION[2] * airMass * density));
+        return rgb((float) Math.exp(-air.extinction()[0] * airMass * density),
+              (float) Math.exp(-air.extinction()[1] * airMass * density),
+              (float) Math.exp(-air.extinction()[2] * airMass * density));
     }
 
     /** Relative lost-light response; preserves the standard-air sky calibration, not a scattering simulation. */
-    private static float scatteredShare(Color transmission, float altitude) {
-        return (1 - luminance(transmission)) / (1 - luminance(transmittance(altitude, 1)));
+    private static float scatteredShare(Color transmission, float altitude, BoardLook.Air air) {
+        return (1 - luminance(transmission)) / (1 - luminance(transmittance(altitude, 1, air)));
     }
 
     /** {@code noon}'s colours from the fixed north-west direction, with its direct light on level ground kept. */
@@ -806,7 +796,7 @@ final class BoardAtmosphere {
         return new Lighting(direction, direct, noon.ambient(), noon.fog(), noon.sky(), noon.horizon(),
               new Color(Color.WHITE), 1, noon.daylight(), true, noon.shadowStrength(),
               noon.environmentSky(), noon.environmentHorizon(), noon.environmentImage(), noon.environmentGain(),
-              noon.skySource().oriented(direction));
+              noon.skySource().oriented(direction), noon.look());
     }
 
     private static Color groundLight(Vector3 direction, Color direct, Color ambient) {

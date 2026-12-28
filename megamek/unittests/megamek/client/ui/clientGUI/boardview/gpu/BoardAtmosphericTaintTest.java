@@ -181,10 +181,10 @@ class BoardAtmosphericTaintTest {
     private static BoardAtmosphere.Lighting uncalibrated(BoardAtmosphere.Settings settings, float strength)
           throws ReflectiveOperationException {
         var lighting = BoardAtmosphere.class.getDeclaredMethod("lighting", BoardAtmosphere.Settings.class,
-              float.class, float.class, boolean.class);
+              float.class, float.class, BoardLook.class, boolean.class);
         lighting.setAccessible(true);
         return (BoardAtmosphere.Lighting) lighting.invoke(null, settings,
-              BoardAtmosphere.MOONLIGHT_SHADOW_CONTRAST, strength, false);
+              BoardAtmosphere.MOONLIGHT_SHADOW_CONTRAST, strength, BoardLook.NEUTRAL, false);
     }
 
     /** Linear radiance may exceed one; the palette keeps its source luminance. */

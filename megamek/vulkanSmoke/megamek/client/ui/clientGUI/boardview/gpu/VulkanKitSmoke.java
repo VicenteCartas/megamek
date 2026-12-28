@@ -233,7 +233,7 @@ public final class VulkanKitSmoke {
 
     /** The renderer keeps the clock of its level changes beside the board's tints, apart from the scene's clock. */
     private static void detailTime(VulkanMaterials materials, float progress) {
-        materials.boardView(BoardGeometry.gridShade(), 1 + progress * TreeLod.DISSOLVE, GpuColor.gains(BoardTint.NONE));
+        materials.boardView(BoardGeometry.gridShade(), 1 + progress * TreeLod.DISSOLVE, 1, GpuColor.gains(BoardTint.NONE));
     }
 
     private static void sweep(VulkanMaterials materials, VulkanCommands commands, VulkanTarget target,

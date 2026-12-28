@@ -93,13 +93,13 @@ class BoardAtmosphereTest {
     void theBackclothBehindTheBoardIsTheSameSkyDarkerAndGreyer() {
         for (float hour : new float[] { 0, 6.5f, 12, 17.5f }) {
             var sky = BoardAtmosphere.skyPalette(at(hour), 1, false);
-            var cloth = sky.backcloth();
+            var cloth = sky.backcloth(BoardLook.CINEMATIC.backcloth());
             for (Color[] pair : new Color[][] { { sky.sky(), cloth.sky() }, { sky.horizon(), cloth.horizon() } }) {
                 assertTrue(luminance(pair[1]) < .75f * luminance(pair[0]), "The lit board stands out at " + hour);
                 assertTrue(chroma(pair[1]) < chroma(pair[0]), "The board keeps the strongest colours at " + hour);
             }
         }
-        var day = BoardAtmosphere.skyPalette(at(12), 1, false).backcloth();
+        var day = BoardAtmosphere.skyPalette(at(12), 1, false).backcloth(BoardLook.CINEMATIC.backcloth());
         assertTrue(day.sky().b > 1.5f * day.sky().r, "A clear day stays blue");
     }
 
@@ -123,18 +123,23 @@ class BoardAtmosphereTest {
 
     @Test
     void brightGroundClosesTheApertureAndALowSunOpensIt() {
-        var day = BoardAtmosphere.lighting(at(8.5f));
+        var day = cinematic(8.5f);
         assertTrue(day.filmGain(1, 0) < day.filmGain(.45f, 0) && day.filmGain(.45f, 0) < day.filmGain(0, 0));
-        var dawn = BoardAtmosphere.lighting(at(6.5f));
+        var dawn = cinematic(6.5f);
         assertTrue(dawn.filmGain(0, 0) > day.filmGain(0, 0));
         assertTrue(dawn.filmGain(0, 1) < dawn.filmGain(0, 0), "The gloom of a closed sky stays");
-        var previous = BoardAtmosphere.lighting(at(0));
+        var previous = cinematic(0);
         for (int minute = 1; minute <= 24 * 60; minute++) {
-            var next = BoardAtmosphere.lighting(at(minute / 60f));
+            var next = cinematic(minute / 60f);
             assertTrue(Math.abs(log2(next.filmGain(0, 0) / previous.filmGain(0, 0))) < .05f, "No step at " + minute / 60f);
             assertTrue(Math.abs(next.contrast(0) - previous.contrast(0)) < .04f);
             previous = next;
         }
+    }
+
+    private static BoardAtmosphere.Lighting cinematic(float hour) {
+        return BoardAtmosphere.lighting(at(hour), BoardAtmosphere.MOONLIGHT_SHADOW_CONTRAST,
+              BoardAtmosphere.DEFAULT_TAINT_STRENGTH, BoardLook.CINEMATIC);
     }
 
     @Test
@@ -210,10 +215,10 @@ class BoardAtmosphereTest {
     private static BoardAtmosphere.Lighting uncalibrated(BoardAtmosphere.Settings settings)
           throws ReflectiveOperationException {
         var lighting = BoardAtmosphere.class.getDeclaredMethod("lighting", BoardAtmosphere.Settings.class,
-              float.class, float.class, boolean.class);
+              float.class, float.class, BoardLook.class, boolean.class);
         lighting.setAccessible(true);
         return (BoardAtmosphere.Lighting) lighting.invoke(null, settings,
-              BoardAtmosphere.MOONLIGHT_SHADOW_CONTRAST, BoardAtmosphere.DEFAULT_TAINT_STRENGTH, false);
+              BoardAtmosphere.MOONLIGHT_SHADOW_CONTRAST, BoardAtmosphere.DEFAULT_TAINT_STRENGTH, BoardLook.NEUTRAL, false);
     }
 
     @Test

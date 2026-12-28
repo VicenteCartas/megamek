@@ -247,6 +247,8 @@ public class GUIPreferences extends PreferenceStoreProxy {
     public static final String BOARD_QUALITY = "BoardQuality";
     /** The 3D board's Custom set of quality switches, "NAME=value;..." (BoardSwitches.format); empty before the first. */
     public static final String BOARD_QUALITY_SWITCHES = "BoardQualitySwitches";
+    /** The 3D board's look, a choice of its Tuning panel: NEUTRAL or CINEMATIC (BoardLook); empty before the first. */
+    public static final String BOARD_LOOK = "BoardLook";
     /** The 3D board's anti-aliasing, a choice of its Tuning panel: OFF or SMAA. */
     public static final String BOARD_ANTI_ALIASING = "BoardAntiAliasing";
     /** Whether the 3D board shades surfaces with their materials' normal maps. */
@@ -701,6 +703,7 @@ public class GUIPreferences extends PreferenceStoreProxy {
         store.setDefault(GUI_SCALE, 1);
         store.setDefault(BOARD_QUALITY, "MEDIUM");
         store.setDefault(BOARD_QUALITY_SWITCHES, "");
+        store.setDefault(BOARD_LOOK, "");
         store.setDefault(BOARD_ANTI_ALIASING, "OFF");
         store.setDefault(BOARD_NORMAL_MAPS, true);
         store.setDefault(BOARD_DEPTH_CUES, false);
@@ -1422,6 +1425,15 @@ public class GUIPreferences extends PreferenceStoreProxy {
 
     public void setBoardAntiAliasing(String antiAliasing) {
         store.setValue(BOARD_ANTI_ALIASING, antiAliasing);
+    }
+
+    /** The 3D board's look: NEUTRAL or CINEMATIC; empty until the player chooses. */
+    public String getBoardLook() {
+        return store.getString(BOARD_LOOK);
+    }
+
+    public void setBoardLook(String look) {
+        store.setValue(BOARD_LOOK, look);
     }
 
     /** The 3D board's quality preset: LOW, MEDIUM, HIGH or CUSTOM. */

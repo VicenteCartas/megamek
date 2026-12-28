@@ -99,7 +99,7 @@ record VulkanEidCheck(VulkanBoardRenderer board, BoardCamera camera, VulkanTarge
         var pixels = frame(start);
         int count = target.width() * target.height();
         if (board.backdrop() != null) {
-            VulkanBackdropCheck.verify(pixels, target.width(), target.height(), board.backdrop(), camera);
+            VulkanBackdropCheck.verify(pixels, target.width(), target.height(), board.backdrop(), camera, board.look());
         }
         int edges = 0, dark = 0;
         for (int p = 0; p < count; p++) {
