@@ -59,6 +59,10 @@ final class BoardTacticalMarks {
     private static final float VISUAL_RANGE_OPACITY = TacticalStyle.RANGE_BAND_OPACITY / 255f;
     /** Include the map perimeter in sensor/visual ranges; false keeps only boundaries within the map. */
     private static final boolean RANGE_SHOWS_MAP_BORDER = false;
+    /** Sunlit ground is too bright for the envelope's thin line alone: it runs on a shade three times its width. */
+    private static final Color ENVELOPE_SHADE = new Color(0, 0, 0, 100);
+    private static final BasicStroke ENVELOPE_SHADE_STROKE = new BasicStroke(3 * TacticalStyle.ENVELOPE_LINE_THICKNESS,
+          BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER);
     /** The crane countdown's camera-facing label. */
     private static final Font COUNTDOWN_FONT = new Font(MMConstants.FONT_SANS_SERIF, Font.BOLD, 28);
 
@@ -585,12 +589,15 @@ final class BoardTacticalMarks {
         Color color = envelope.color();
         Color band = TacticalStyle.withAlpha(color, TacticalStyle.ENVELOPE_BAND_OPACITY);
         hexes(graphics, List.of(envelope.coords()), hex -> {
-            hex.setStroke(TacticalStyle.ENVELOPE_LINE_STROKE);
             eachSide(envelope.borders(), TacticalStyle.ENVELOPE_BAND_WIDTH,
                   TacticalStyle.ENVELOPE_LINE_THICKNESS / 2, run -> {
                 hex.setColor(band);
                 hex.fill(run.band());
+                hex.setColor(ENVELOPE_SHADE);
+                hex.setStroke(ENVELOPE_SHADE_STROKE);
+                hex.draw(run.line());
                 hex.setColor(color);
+                hex.setStroke(TacticalStyle.ENVELOPE_LINE_STROKE);
                 hex.draw(run.line());
             });
         });
