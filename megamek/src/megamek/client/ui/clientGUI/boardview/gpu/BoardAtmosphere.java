@@ -410,15 +410,16 @@ final class BoardAtmosphere {
         }
         // One visual sample per GPU window, reused by snapshots and previews. Never consume game-rule randomness.
         float hour = switch (conditions.getLight()) {
-            // A morning or afternoon sun, 39 to 58 degrees up. Its shadows show the relief, which noon flattens, and
-            // it still reaches a one-level slope that faces away, which a lower sun turns into a black patch.
-            case DAY -> timeSample < 0.5 ? hourInWindow(9, 10.5f, timeSample * 2)
-                  : hourInWindow(13.5f, 15, (timeSample - 0.5) * 2);
+            // A morning sun, 26 to 44 degrees up. In the isometric view it stands to the right of the camera, a little
+            // behind it, and lights one of the two sides that every building and unit shows; the afternoon sun stands
+            // opposite the camera and leaves both in the shade. The film response keeps the long shadows readable.
+            case DAY -> hourInWindow(8, 9.25f, timeSample);
             case GLARE, SOLAR_FLARE -> hourInWindow(9, 15.5f, timeSample);
             // Twilight occurs at both ends of the day; sun altitude is mirrored across sunrise and sunset.
-            case DUSK_DAWN -> timeSample < 0.5 ? hourInWindow(6f, 6.75f, timeSample * 2)
-                  : hourInWindow(17.25f, 18f, (timeSample - 0.5) * 2);
-            case FULL_MOON, MOONLESS, PITCH_BLACK -> hourInWindow(20, 28, timeSample);
+            case DUSK_DAWN -> timeSample < 0.5 ? hourInWindow(6.4f, 6.9f, timeSample * 2)
+                  : hourInWindow(17.1f, 17.6f, (timeSample - 0.5) * 2);
+            // After midnight the moon stands beside the isometric view. Before, it shines from behind the camera, flatly.
+            case FULL_MOON, MOONLESS, PITCH_BLACK -> hourInWindow(26, 28, timeSample);
         };
         float exposure = switch (conditions.getLight()) {
             case DAY, DUSK_DAWN, FULL_MOON -> 0; // the light's own adaptation sets these

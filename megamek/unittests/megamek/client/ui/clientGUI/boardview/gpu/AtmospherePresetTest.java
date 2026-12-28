@@ -54,8 +54,8 @@ class AtmospherePresetTest {
         for (int sample = 0; sample < 128; sample++) {
             float dawn = AtmospherePreset.DAWN.settings(sample / 128.0).hour();
             float dusk = AtmospherePreset.DUSK.settings(sample / 128.0).hour();
-            assertTrue(dawn >= 6 && dawn <= 6.75f);
-            assertTrue(dusk >= 17.25f && dusk <= 18);
+            assertTrue(dawn > 6.39f && dawn < 6.91f);
+            assertTrue(dusk > 17.09f && dusk < 17.61f);
         }
     }
 

@@ -58,9 +58,13 @@ fog banks and lightning still animate.
 | Rain, snow, hail, sand, lightning and wind | Select effect populations/intensity and motion; sand uses the atmosphere rather than a precipitation particle type. |
 | Haze, god rays, glare | Control uniform extinction, depth-limited shafts and the lens-facing sun effect. |
 
-An ordinary day (`BoardAtmosphere.fromScenario`, light DAY) is sampled between 09:00 and 10:30 or 13:30 and 15:00, with
-the sun 39 to 58 degrees up: shadows show the relief, and a low step facing away still catches light.
-Its sky has no clouds and no haze. Glare and solar flares keep 09:00 to 15:30.
+The windows are chosen for the default isometric view (`BoardAtmosphere.fromScenario`). An ordinary day is sampled
+between 08:00 and 09:15, with the sun 26 to 44 degrees up: long shadows show the relief. The morning sun stands to the
+right of that view, a little behind the camera, and lights one of the two sides that every building, cliff and unit
+shows. The afternoon sun stands opposite the camera and leaves both in the shade. Dawn and dusk are 06:24 to 06:54 and
+17:06 to 17:36. A night is sampled between 02:00 and 04:00, when the moon stands beside the view; before midnight it
+shines from behind the camera and flattens the board. The day sky has no clouds and no haze. Glare and solar flares keep
+09:00 to 15:30.
 
 Lighting controls are window-local and reset with Defaults or an atmosphere preset.
 Manual lighting changes keep the scenario's exposure adaptation, so it cannot

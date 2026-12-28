@@ -895,15 +895,14 @@ class BoardAtmosphereTest {
                 assertEquals(Math.round(hour * 60), hour * 60, .001f, "Chosen times must fit the slider's one-minute grid");
                 float daylight = BoardAtmosphere.lighting(settings).daylight();
                 if (category.isDuskDawn()) {
-                    assertTrue((hour >= 6 && hour <= 6.75f) || (hour >= 17.25f && hour <= 18),
+                    assertTrue((hour > 6.39f && hour < 6.91f) || (hour > 17.09f && hour < 17.61f),
                           "Twilight must use the dawn or sunset window, but was " + hour);
                     assertTrue(daylight > 0 && daylight < 1, "Every twilight choice stays within the transition");
                 } else if (category.isFullMoonOrMoonlessOrPitchBack()) {
-                    assertTrue(hour >= 20 || hour <= 4, "The night window crosses midnight");
+                    assertTrue(hour >= 2 && hour <= 4, "The moon stands beside the isometric view, but it was " + hour);
                     assertEquals(0, daylight);
                 } else if (category.isDay()) {
-                    assertTrue((hour >= 9 && hour <= 10.5f) || (hour >= 13.5f && hour <= 15),
-                          "A day has a morning or afternoon sun, but was " + hour);
+                    assertTrue(hour >= 8 && hour < 9.26f, "A day has a morning sun, but was " + hour);
                     assertEquals(1, daylight);
                 } else {
                     assertTrue(hour >= 9 && hour <= 15.5f, "Glare must use the 09:00-15:30 window, but was " + hour);
@@ -918,9 +917,9 @@ class BoardAtmosphereTest {
                 assertTrue(hours.stream().anyMatch(value -> value > 12), "Sunset must be reachable");
             }
             if (category.isFullMoonOrMoonlessOrPitchBack()) {
-                // The window's first minute, its middle and its last minute: 20:00, midnight and 04:00.
-                assertEquals(20, BoardAtmosphere.fromScenario(conditions, false, 0).hour(), .001f);
-                assertEquals(0, BoardAtmosphere.fromScenario(conditions, false, .5).hour(), .001f);
+                // The window's first minute, its middle and its last minute.
+                assertEquals(2, BoardAtmosphere.fromScenario(conditions, false, 0).hour(), .001f);
+                assertEquals(3, BoardAtmosphere.fromScenario(conditions, false, .5).hour(), .001f);
                 assertEquals(4, BoardAtmosphere.fromScenario(conditions, false, Math.nextDown(1.0)).hour(), .001f);
             }
         }
