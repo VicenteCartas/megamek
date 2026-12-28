@@ -545,6 +545,26 @@ Water that no current reaches is drawn with a form of `water.frag` that needs ha
 up 24.6 -> 20.9 ms, the whole board 25.3 -> 23.9; Large Lakes 1 20.5 -> 19.4. River boards stay as they were. Iris Xe at 1920x1080, High, water stage
 of the coast close up: 89 -> 50 ms.
 
+## Even input at the pace of the screen (2026-12-28)
+
+With VSync and a card faster than the screen the board ran at 60 pictures a second, yet a dragged board moved unevenly: `vkAcquireNextImageKHR`
+returns before the image is free and only the graphics card waited for it, so the card worked ahead twice, then waited once, and the input was read
+after 24, 13 and 13 ms by turns. `VulkanSwapchain.awaitFrame` now takes the next image and sleeps on a fence until the screen has given it back,
+before the input is read.
+
+RTX 4070 Laptop, High, 60 Hz with VSync, the real client in a hidden window (it shows the same 24/13/13 ms as a visible one), Grassland 3 dragged by
+an even hand; medians of 8 or 9 runs (3456x1944: 4, half of them at rest):
+
+| View | Card needs | Time between two inputs, 1 % to 99 % of the pictures | Spread of the camera's steps | Input to finished picture |
+| --- | ---: | ---: | ---: | ---: |
+| Whole board, 3840x2160 | 13 ms | 11.1-28.0 -> 14.1-20.0 ms, 16.7 on average | 31 -> 5 % | 33 -> 16 ms |
+| Close, 3840x2160 | 23 ms | 21.4-25.7 -> 21.2-25.3 ms | 5 -> 6 % | 46 -> 46 ms |
+| Close, 3456x1944 | 19 ms | 17.1-28.6 -> 17.2-22.7 ms | | 41 -> 39 ms |
+
+A slower card never waits here: by the time it is done, the screen has given an image back. The same with VSync off (76 pictures a second whole,
+before and now) and on the Iris Xe. The window thread uses 2 to 4 ms of processor a picture, as before. In a visible window only parts of one run can
+be used, because another program drew on the card meanwhile: there the spread of the camera's steps fell from 35 to 9 %.
+
 ## Preparation and replacement
 
 `BoardSource` publishes immutable scene/frame data. `GpuTerrain` captures that

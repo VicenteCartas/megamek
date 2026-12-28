@@ -13,8 +13,8 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
 /**
- * Presents offscreen color on the same graphics queue that produced it. Acquire semaphores follow frame
- * slots. Present semaphores follow acquired images, since a submission fence does not cover presentation.
+ * Presents offscreen color on the same graphics queue that produced it. Present semaphores follow acquired
+ * images, since a submission fence does not cover presentation.
  * One window thread owns the device, targets and swapchain.
  */
 public final class VulkanSwapchain implements AutoCloseable {
@@ -26,10 +26,12 @@ public final class VulkanSwapchain implements AutoCloseable {
     private final VulkanTimings[] timings = new VulkanTimings[SLOTS];
     private boolean measure;
     private long gpuNanos;
-    private final long[] acquired = new long[SLOTS];
     private final long[] fences = new long[SLOTS];
     private final boolean[] presenting = new boolean[SLOTS];
     private final int filter;
+    private long arrival;
+    /** The image taken for the next frame, or -1. */
+    private int image = -1;
     private int slot, width, height, requestedWidth, requestedHeight;
     private long swapchain;
     private long[] images, ready;
@@ -48,15 +50,10 @@ public final class VulkanSwapchain implements AutoCloseable {
             vkGetPhysicalDeviceFormatProperties(gpu.physical(), SOURCE, properties);
             filter = (properties.optimalTilingFeatures() & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0
                   ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-            var result = stack.mallocLong(1);
+            arrival = fence();
             for (int i = 0; i < SLOTS; i++) {
                 frames[i] = new VulkanCommands(gpu);
-                acquired[i] = semaphore();
-                if (gpu.presentFences()) {
-                    check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, result),
-                          "Create presentation fence");
-                    fences[i] = result.get(0);
-                }
+                if (gpu.presentFences()) { fences[i] = fence(); }
             }
         } catch (RuntimeException | Error failure) {
             close();
@@ -104,6 +101,15 @@ public final class VulkanSwapchain implements AutoCloseable {
             var result = stack.mallocLong(1);
             check(vkCreateSemaphore(device, VkSemaphoreCreateInfo.calloc(stack).sType$Default(), null, result),
                   "Create swapchain semaphore");
+            return result.get(0);
+        }
+    }
+
+    private long fence() {
+        try (var stack = MemoryStack.stackPush()) {
+            var result = stack.mallocLong(1);
+            check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, result),
+                  "Create swapchain fence");
             return result.get(0);
         }
     }
@@ -216,9 +222,8 @@ public final class VulkanSwapchain implements AutoCloseable {
     }
 
     /**
-     * Record graphics and the display blit in the acquired slot. The acquire semaphore waits at transfer,
-     * so earlier graphics work may run while presentation releases the swapchain image. The callback leaves
-     * the target in transfer-source layout. Keep its resources alive until the slot retires or await() returns.
+     * Record graphics and the display blit in the next slot. The callback leaves the target in
+     * transfer-source layout. Keep its resources alive until the slot retires or await() returns.
      * Returns false for zero extent, acquire timeout or a surface/swapchain retry.
      */
     public boolean present(VulkanTarget target, BiConsumer<VkCommandBuffer, VulkanTarget> render) {
@@ -238,14 +243,10 @@ public final class VulkanSwapchain implements AutoCloseable {
             if (measure && timer == null) {
                 timings[slot] = timer = new VulkanTimings(gpu, frames[slot], 1);
             }
-            var index = stack.mallocInt(1);
-            int status = vkAcquireNextImageKHR(device, swapchain, 50_000_000L, acquired[slot], 0, index);
-            if (status == VK_TIMEOUT || status == VK_NOT_READY) { return false; }
-            if (status == VK_ERROR_OUT_OF_DATE_KHR) { dirty = true; return false; }
-            boolean changed = status == VK_SUBOPTIMAL_KHR;
-            if (!changed) { check(status, "Acquire swapchain image"); }
-
-            int i = index.get(0);
+            if (image < 0) { acquire(); }
+            if (image < 0) { return false; }
+            int i = image;
+            image = -1;
             var cmd = frames[slot].begin();
             try {
                 boolean timed = measure;
@@ -254,35 +255,30 @@ public final class VulkanSwapchain implements AutoCloseable {
                 render.accept(cmd, target);
                 if (timed) { timer.mark(cmd); }
             } catch (RuntimeException failure) {
-                // An embedded renderer can fail midway through recording. Discard the partial commands,
-                // consume the acquire semaphore and retire the unpresented image with this swapchain.
+                // An embedded renderer can fail midway through recording. The next frame discards the partial
+                // commands. Retire the unpresented image with this swapchain.
                 dirty = true;
-                try {
-                    frames[slot].begin();
-                    frames[slot].submit(acquired[slot], 0);
-                } catch (RuntimeException cleanup) {
-                    failure.addSuppressed(cleanup);
-                }
                 throw failure;
             }
             blit(cmd, target, images[i]);
-            frames[slot].submit(acquired[slot], ready[i]);
+            frames[slot].submit(ready[i]);
 
             var info = VkPresentInfoKHR.calloc(stack).sType$Default().pWaitSemaphores(stack.longs(ready[i]))
-                  .swapchainCount(1).pSwapchains(stack.longs(swapchain)).pImageIndices(index);
+                  .swapchainCount(1).pSwapchains(stack.longs(swapchain)).pImageIndices(stack.ints(i));
             if (fences[slot] != 0) {
                 check(vkResetFences(device, fences[slot]), "Reset presentation fence");
                 info.pNext(VkSwapchainPresentFenceInfoEXT.calloc(stack).sType$Default()
                       .pFences(stack.longs(fences[slot])));
             }
+            int status;
             synchronized (gpu.queue()) { status = vkQueuePresentKHR(gpu.queue(), info); }
             // Out-of-date and surface-lost results still enqueue the semaphore wait.
             presenting[slot] = fences[slot] != 0 && (status == VK_SUCCESS || status == VK_SUBOPTIMAL_KHR
                   || status == VK_ERROR_OUT_OF_DATE_KHR || status == VK_ERROR_SURFACE_LOST_KHR);
             slot = (slot + 1) % SLOTS;
             if (status == VK_ERROR_OUT_OF_DATE_KHR) { dirty = true; return false; }
-            if (status == VK_SUBOPTIMAL_KHR) { changed = true; }
-            else { check(status, "Present swapchain image"); }
+            boolean changed = status == VK_SUBOPTIMAL_KHR;
+            if (!changed) { check(status, "Present swapchain image"); }
             // A compositor can keep reporting SUBOPTIMAL after a successful rebuild. Resize once per
             // transition, while still reacting unconditionally to actual framebuffer size changes.
             dirty = changed && !suboptimal;
@@ -329,8 +325,32 @@ public final class VulkanSwapchain implements AutoCloseable {
         }
     }
 
-    /** Wait for the next frame's slot before reading input. While the GPU is behind, that input would age by a frame. */
-    public void awaitFrame() { awaitSlot(slot); }
+    /**
+     * Wait for the next frame's slot and its image before reading input. While the GPU is behind, that input would age by
+     * a frame. While the screen is behind, the GPU would work ahead and stall by turns, and the input would come unevenly.
+     */
+    public void awaitFrame() {
+        awaitSlot(slot);
+        try {
+            if (!dirty && image < 0) { acquire(); }
+        } catch (VulkanDevice.SurfaceLost lost) {
+            dirty = true;
+        }
+    }
+
+    /** Take the next image once the screen has given it back. The acquisition alone returns before that. */
+    private void acquire() {
+        try (var stack = MemoryStack.stackPush()) {
+            var index = stack.mallocInt(1);
+            int status = vkAcquireNextImageKHR(device, swapchain, 50_000_000L, 0, arrival, index);
+            if (status == VK_TIMEOUT || status == VK_NOT_READY) { return; }
+            if (status == VK_ERROR_OUT_OF_DATE_KHR) { dirty = true; return; }
+            if (status != VK_SUBOPTIMAL_KHR) { check(status, "Acquire swapchain image"); }
+            check(vkWaitForFences(device, arrival, true, -1L), "Wait for the screen");
+            check(vkResetFences(device, arrival), "Reset image fence");
+            image = index.get(0);
+        }
+    }
 
     /** Once the render and blit submissions complete, their resources can be released or replaced. */
     public void await() {
@@ -347,6 +367,7 @@ public final class VulkanSwapchain implements AutoCloseable {
     }
 
     private void destroyChain() {
+        image = -1;
         if (ready != null) {
             for (long semaphore : ready) { vkDestroySemaphore(device, semaphore, null); }
             ready = images = null;
@@ -363,10 +384,11 @@ public final class VulkanSwapchain implements AutoCloseable {
             drain();
         } finally {
             destroyChain();
+            vkDestroyFence(device, arrival, null);
+            arrival = 0;
             for (int i = 0; i < SLOTS; i++) {
-                vkDestroySemaphore(device, acquired[i], null);
                 vkDestroyFence(device, fences[i], null);
-                acquired[i] = fences[i] = 0;
+                fences[i] = 0;
                 if (timings[i] != null) { timings[i].close(); }
                 if (frames[i] != null) { frames[i].close(); }
             }
