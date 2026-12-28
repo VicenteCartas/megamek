@@ -74,8 +74,10 @@ final class VulkanFieldOfView implements AutoCloseable {
 
     long revision() { return revision; }
 
+    /** Hand the mask to the camera's glow, which keeps its own values in place of the edge and the desaturation. */
     int[] heat(float[] field) {
-        System.arraycopy(parameters, 0, field, 0, parameters.length);
+        System.arraycopy(parameters, 0, field, 0, 22);
+        System.arraycopy(parameters, 24, field, 24, 8);
         return mask;
     }
 

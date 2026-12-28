@@ -57,10 +57,13 @@ record VulkanHeatCheck(VulkanBoardSession view, VulkanBuffer readback) {
             int clear = halo(BoardAtmosphere.DEFAULTS);
             cells.set(centre - 1, new BoardFieldOfView.Hex(BoardFieldOfView.Visibility.BLOCKED, 0));
             visibility.mask(new BoardFieldOfView(scene.width(), scene.height(), cells, 255, 0, true, false, false));
-            int blocked = blocked(visibility);
-            System.out.printf("Heat on dark rock: %d clear, %d fog, %d sand, %d hidden pixels%n",
-                  clear, mist, dust, blocked);
-            if (clear < 100 || mist == 0 || dust == 0 || mist >= clear || dust >= clear || blocked != 0) {
+            // Neither the lava's halo nor the glow of weapons may give a hidden hex away.
+            int blocked = blocked(visibility, 0, 0);
+            var light = BoardAtmosphere.lighting(BoardAtmosphere.DEFAULTS);
+            int fired = blocked(visibility, GpuAtmosphere.lampFloor(light), GpuAtmosphere.lampGlow(light, 1));
+            System.out.printf("Heat on dark rock: %d clear, %d fog, %d sand, %d and %d hidden pixels%n",
+                  clear, mist, dust, blocked, fired);
+            if (clear < 100 || mist == 0 || dust == 0 || mist >= clear || dust >= clear || blocked != 0 || fired != 0) {
                 throw new AssertionError("Expected visible heat with weather and line-of-sight attenuation");
             }
             shading(visibility);
@@ -179,7 +182,7 @@ record VulkanHeatCheck(VulkanBoardSession view, VulkanBuffer readback) {
         parameters[15] = GpuAtmosphere.HEAT_GLOW_STRENGTH;
         var field = new float[32];
         field[20] = exposure;
-        grade.drawHeat(cmd, target, parameters, field, null, 0);
+        grade.drawHeat(cmd, target, parameters, field, null, 0, true);
         copy(cmd, target);
         if ((readback.mapped().get(1) & 255) != green) { throw new AssertionError("Heat tinted the backdrop"); }
         return readback.mapped().get((target.width() * target.height() - 1) * 4 + 1) & 255;
@@ -193,17 +196,19 @@ record VulkanHeatCheck(VulkanBoardSession view, VulkanBuffer readback) {
     }
 
     /** Re-grade the unchanged bright scene with a blocked source, before any LOS tint can hide leaked light. */
-    private int blocked(VulkanFieldOfView visibility) throws IOException {
+    private int blocked(VulkanFieldOfView visibility, float floor, float lamps) throws IOException {
         var target = view.target();
         var grade = view.board().weather().molten(view.gpu(), view.filters().cache(), target, true);
         var base = reference();
         var parameters = new float[32];
         parameters[15] = GpuAtmosphere.HEAT_GLOW_STRENGTH;
         var field = new float[32];
+        field[22] = floor;
+        field[23] = lamps;
         var cells = visibility.heat(field);
         field[20] = BoardAtmosphere.lighting(BoardAtmosphere.DEFAULTS).exposure(0);
         var cmd = view.commands().begin();
-        grade.drawHeat(cmd, target, parameters, field, cells, visibility.revision());
+        grade.drawHeat(cmd, target, parameters, field, cells, visibility.revision(), true);
         copy(cmd, target);
         return warmed(base);
     }

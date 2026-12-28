@@ -1118,9 +1118,14 @@ public final class VulkanBoardPreview {
         int animated = 0;
         if (picks.water() > 0 || picks.lava() > 0) {
             var first = ByteBuffer.allocate(pixels.remaining()).order(pixels.order()).put(pixels.duplicate()).flip();
-            // Isolate liquid motion from vegetation, rain and wetland highlights.
+            // Isolate liquid motion from vegetation, rain, wetland highlights and the wide halo of the light glow.
+            var switches = board.switches();
+            board.switches(switches.with(BoardSwitch.LIGHT_GLOW, false));
+            var still = ByteBuffer.allocate(pixels.remaining()).order(pixels.order())
+                  .put(render(board, target, commands, readback, 0).duplicate()).flip();
             var later = render(board, target, commands, readback, 0, 1.25f);
-            animated = verifyLiquids(board, scene, camera, first, later, picks);
+            animated = verifyLiquids(board, scene, camera, still, later, picks);
+            board.switches(switches);
             var replay = render(board, target, commands, readback, 0);
             int mismatch = first.mismatch(replay);
             if (mismatch >= 0) {

@@ -41,8 +41,9 @@ final class VulkanLightingCheck {
         var switches = board.switches();
         board.atmosphere(new BoardAtmosphere.Settings(0, 0, 0, 2, 0, 0));
         try {
-            // No presentation mask or smoke is drawn here. Measure only spill on the neighbouring surfaces.
-            board.switches(switches.with(BoardSwitch.DETAILED_SKY, 1));
+            // No presentation mask, smoke or camera glow is drawn here. Measure only spill on the neighbouring surfaces.
+            var surfaces = switches.with(BoardSwitch.LIGHT_GLOW, false);
+            board.switches(surfaces.with(BoardSwitch.DETAILED_SKY, 1));
             var all = sample(view, readback);
             var clear = sample(view, readback, scene, BLOCKED, SENSOR);
             var fire = sample(view, readback, scene, SENSOR, BoardFieldOfView.Hex.VISIBLE);
@@ -58,7 +59,7 @@ final class VulkanLightingCheck {
             System.out.printf("Verified fire and crust spill on %d and %d adjacent pixels, %d on water, LOS and restoration%n",
                   firelight, glow, lake);
             // A lit bed can be seen through thin ice at any quality. Only High adds local light to the sheet.
-            board.switches(switches.with(BoardSwitch.DETAILED_SKY, 0));
+            board.switches(surfaces.with(BoardSwitch.DETAILED_SKY, 0));
             var low = sample(view, readback);
             var dark = sample(view, readback, scene, BLOCKED, SENSOR);
             int ice = changed(all, low, scene, ICE);

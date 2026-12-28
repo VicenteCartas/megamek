@@ -102,29 +102,32 @@ public final class VulkanComposite implements AutoCloseable {
 
     /** Borrow the table just written by the scene sampling pass. */
     public void draw(VkCommandBuffer cmd, VulkanTarget target, float[] parameters, VulkanSceneSamples samples) {
-        draw(cmd, target, parameters, NO_TABLE, 0, 0, 0, target.width(), target.height(), samples.table(), null, null);
+        draw(cmd, target, parameters, NO_TABLE, 0, 0, 0, target.width(), target.height(), samples.table(), null, null, false);
     }
 
     /** Call once per command recording outside a pass. Change revision whenever the table contents change. */
     public void draw(VkCommandBuffer cmd, VulkanTarget target, float[] parameters, int[] data, long revision) {
-        draw(cmd, target, parameters, data, revision, 0, 0, target.width(), target.height(), null, null, null);
+        draw(cmd, target, parameters, data, revision, 0, 0, target.width(), target.height(), null, null, null, false);
     }
 
-    /** The extract and grade share a single snapshot. No active field still needs a valid storage descriptor. */
+    /**
+     * The extract and grade share a single snapshot. No active field still needs a valid storage descriptor. A narrow
+     * halo ends about 24 pixels from its source, a {@code wide} one has a long, faint tail.
+     */
     public void drawHeat(VkCommandBuffer cmd, VulkanTarget target, float[] parameters, float[] field,
-          int[] cells, long revision) {
+          int[] cells, long revision, boolean wide) {
         draw(cmd, target, parameters, cells == null ? NO_FIELD : cells, revision, 0, 0,
-              target.width(), target.height(), null, null, field);
+              target.width(), target.height(), null, null, field, wide);
     }
 
     /** The mask is at display resolution. Plumes and the refraction snapshot come from the original scene. */
     public void drawMask(VkCommandBuffer cmd, VulkanTarget target, VulkanTarget scene, float[] parameters,
           int[] data, long revision, int x, int y, int width, int height) {
-        draw(cmd, target, parameters, data, revision, x, y, width, height, null, scene, null);
+        draw(cmd, target, parameters, data, revision, x, y, width, height, null, scene, null, false);
     }
 
     private void draw(VkCommandBuffer cmd, VulkanTarget target, float[] parameters, int[] data, long revision,
-          int x, int y, int width, int height, VulkanBuffer shared, VulkanTarget scene, float[] field) {
+          int x, int y, int width, int height, VulkanBuffer shared, VulkanTarget scene, float[] field, boolean wide) {
         if (parameters.length != FLOATS || (mask != null && data.length == 0)) {
             throw new IllegalArgumentException("Invalid composite data");
         }
@@ -140,7 +143,7 @@ public final class VulkanComposite implements AutoCloseable {
             slot.update(stack, target.depth(), color, data, revision, shared, overlay,
                   scene == null ? null : scene.refractionDepth());
             if (heat != null) {
-                heat.draw(stack, cmd, data == NO_FIELD ? null : target, layout, slot.set, field);
+                heat.draw(stack, cmd, data == NO_FIELD ? null : target, layout, slot.set, field, wide);
             }
             target.beginLines(cmd);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);

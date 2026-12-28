@@ -79,16 +79,21 @@ final class VulkanHeatGlow implements AutoCloseable {
 
     private static int size(int quarter, int image) { return Math.max(1, quarter >> level(image)); }
 
-    void draw(MemoryStack stack, VkCommandBuffer cmd, VulkanTarget depth, long layout, long set, float[] field) {
+    void draw(MemoryStack stack, VkCommandBuffer cmd, VulkanTarget depth, long layout, long set, float[] field,
+          boolean wide) {
         if (depth != null) { depth.filterDepth(stack, cmd, true); }
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, stack.longs(set), null);
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, stack.floats(field));
         VulkanGraphicsPipeline.viewport(cmd, width, height, stack);
         var info = VkRenderPassBeginInfo.calloc(stack).sType$Default().renderPass(pass);
-        for (int i = 0; i < images.length; i++) {
+        int last = images.length - 1;
+        for (int i = 0; i <= last; i++) {
+            // A narrow halo takes the first level down straight back up.
+            if (!wide && i > 1 && i < last) { continue; }
+            int to = wide || i != 1 ? i : last - 1;
             if (i > 0) { steps[i - 1].bind(stack, cmd, size(width, i), size(height, i)); }
             info.renderArea().extent().set(size(width, i), size(height, i));
-            vkCmdBeginRenderPass(cmd, info.framebuffer(frames[i]), VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdBeginRenderPass(cmd, info.framebuffer(frames[to]), VK_SUBPASS_CONTENTS_INLINE);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i == 0 ? 0 : i < LEVELS ? 1 : 2]);
             vkCmdDraw(cmd, 3, 1, 0, 0);
             vkCmdEndRenderPass(cmd);

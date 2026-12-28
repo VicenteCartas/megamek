@@ -213,7 +213,7 @@ final class VulkanWeather implements AutoCloseable {
         // In clear air extract and grade with a single colour copy.
         if (glow && (scatter || measure)) {
             Arrays.fill(gradeParameters, 0);
-            calls += glow(cmd, target, visibility, exposure);
+            calls += glow(cmd, target, visibility, exposure, lampGlow);
             glow = false;
         }
         // The vignette follows display contrast. Without a grade it can stay in the cheaper weather blend.
@@ -242,7 +242,7 @@ final class VulkanWeather implements AutoCloseable {
             gradeParameters[6] = night;
             GpuAtmosphere.projectFlash(camera.camera, flash, glareRight, gradeParameters, 8);
             if (glow) {
-                calls += glow(cmd, target, visibility, exposure);
+                calls += glow(cmd, target, visibility, exposure, lampGlow);
             } else {
                 grade.draw(cmd, target, gradeParameters);
                 calls++;
@@ -251,16 +251,14 @@ final class VulkanWeather implements AutoCloseable {
         return calls;
     }
 
-    private int glow(VkCommandBuffer cmd, VulkanTarget target, VulkanFieldOfView visibility, float exposure) {
+    private int glow(VkCommandBuffer cmd, VulkanTarget target, VulkanFieldOfView visibility, float exposure,
+          boolean wide) {
         gradeParameters[15] = GpuAtmosphere.HEAT_GLOW_STRENGTH;
         glowField[16] = 0;
-        float floor = glowField[22], lamps = glowField[23];
         int[] cells = visibility == null ? null : visibility.heat(glowField);
         glowField[20] = exposure;
-        glowField[22] = floor;
-        glowField[23] = lamps;
         glowGrade.drawHeat(cmd, target, gradeParameters, glowField, cells,
-              visibility == null ? 0 : visibility.revision());
-        return 10;
+              visibility == null ? 0 : visibility.revision(), wide);
+        return wide ? 10 : 4;
     }
 }
