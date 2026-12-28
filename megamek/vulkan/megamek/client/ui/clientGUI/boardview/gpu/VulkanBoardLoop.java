@@ -569,7 +569,6 @@ final class VulkanBoardLoop {
                 board.antiAliasing(tuning.antiAliasing());
                 board.normalMaps(tuning.normalMaps());
                 board.depthCues(tuning.depthCues());
-                board.vignette(tuning.vignette());
                 board.look(tuning.look());
                 if (source instanceof GpuBoardSource) {
                     view.display(tuning.unitDisplayMode());

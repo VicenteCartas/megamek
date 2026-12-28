@@ -465,7 +465,6 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
         board.antiAliasing(display.antiAliasing());
         board.normalMaps(display.normalMaps());
         board.depthCues(display.depthCues());
-        board.vignette(display.vignette());
         board.look(display.look());
     }
 

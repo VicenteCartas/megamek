@@ -278,7 +278,7 @@ complete scene, including sky, weather and emissive effects. White balance
 uses relative RGB gains normalized to preserve neutral-gray luminance. The
 CPU recalculates these gains only when white balance or tint changes.
 Contrast acts around display mid-gray after the highlight shoulder and sRGB
-conversion, before the optional lens vignette. Tactical overlays and HUD colors stay
+conversion. Tactical overlays and HUD colors stay
 unchanged. Adjusting colors leaves terrain and shadow maps intact.
 
 OpenGL runs the grade in its existing final composite. Vulkan skips grading at
@@ -289,8 +289,7 @@ shoulder before calling the same `displayScene` shader function. The inverse
 can only approximate highlights already rounded to white.
 
 Vulkan captures the four controls when a map print starts. Every tile uses
-those values even if you adjust the live view during the export. The screen
-vignette stays off for printing.
+those values even if you adjust the live view during the export.
 
 Run `:megamek:vulkanBoard -PcheckWeather=true` to check both directions of white
 balance and tint, grayscale, contrast, exact reset, picking IDs and depth.
@@ -479,10 +478,6 @@ Valencia's pan at play zoom on the RTX 4070 (1080p Medium, 2026-12-11, three alt
 against drawing a moved map whole; with the canopy table read by chunk and plant merges uploaded in parts, which
 changed with it): 99th-percentile frame 91, 51, 47 ms -> 32, 30, 34 ms; frames over 33 ms 33, 9, 8 -> 1, 1, 2 of 119;
 at a quarter of the speed 43 -> 23 ms and 10 -> 1 of 479. Not measured on the Iris Xe.
-
-**Vignette** (Tuning → Display, off until switched on, saved) darkens the composited view toward its corners, as a
-camera lens does: the display colour times 1 - .045 times the squared distance from the centre (corners 9%, edge
-middles 4.5%). Prints never take it.
 
 **Depth cues** (Tuning → Display, off until switched on, saved) separate nearer terrain from farther terrain in
 clear air, in either projection; the Tactical View keeps clear air. `GpuDepthCues` measures the focus, the mean camera

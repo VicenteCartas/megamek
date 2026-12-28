@@ -95,7 +95,6 @@ final class VulkanGameCheck {
         preferences.setBoardAntiAliasing("Off");
         preferences.setBoardNormalMaps(false);
         preferences.setBoardDepthCues(true);
-        preferences.setBoardVignette(false);
         expected = BoardSwitches.saved(preferences);
         var game = fixture.input().game();
         board = game.getBoard();
@@ -153,8 +152,7 @@ final class VulkanGameCheck {
               || session.board().antiAliasing() == initial
               || tuning.normalMaps() != normalMaps || saved.normalMaps() != normalMaps
               || session.board().normalMaps() != normalMaps
-              || tuning.depthCues() != initial || saved.depthCues() != initial
-              || tuning.vignette() == initial || saved.vignette() == initial) {
+              || tuning.depthCues() != initial || saved.depthCues() != initial) {
             throw new AssertionError("Unexpected display settings at " + step + ": " + saved);
         }
         if (!initial) { return; }
@@ -171,7 +169,6 @@ final class VulkanGameCheck {
         display.<TuningChoice<String>>findActor("tuning-anti-aliasing").setSelected("SMAA");
         display.<CheckBox>findActor("tuning-normal-maps").toggle();
         display.<CheckBox>findActor("tuning-depth-cues").toggle();
-        display.<CheckBox>findActor("tuning-vignette").toggle();
         // Let the controls' queued preference writes reach the source before the next frame.
         VulkanUiCheck.onSwing(() -> { });
     }
@@ -261,7 +258,7 @@ final class VulkanGameCheck {
                 } else if (step == Step.PRESET) {
                     var display = session.input().battle().tuning.displayRows();
                     display.<Slider>findActor("tuning-render-resolution").setValue(100);
-                    // Disable relief independently while SMAA and vignette remain enabled.
+                    // Disable relief independently while SMAA remains enabled.
                     display.<CheckBox>findActor("tuning-normal-maps").toggle();
                     VulkanUiCheck.onSwing(() -> { });
                     step = Step.RESTORED;

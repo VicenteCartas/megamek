@@ -465,8 +465,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
 
     void depthCues(boolean enabled) { weather.depthCues = enabled; }
 
-    void vignette(boolean enabled) { weather.vignette = enabled; }
-
     void eid(boolean enabled) {
         if (enabled) {
             if (edges == null) { throw new IllegalStateException("Wireframe pipeline unavailable"); }

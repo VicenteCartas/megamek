@@ -292,11 +292,9 @@ public final class VulkanBoardPreview {
                 camera.setTactical(false, scene);
                 camera.reset(scene);
                 board.depthCues(true);
-                board.vignette(true);
                 save(render(board, target, commands, readback, 0), path.resolve(name + "-lens.png"));
                 profile(gpu, board, target, commands, "lens", null);
                 board.depthCues(false);
-                board.vignette(false);
                 record Weather(String label, BoardAtmosphere.Settings sky) { }
                 var views = List.of(
                       new Weather("sand", new BoardAtmosphere.Settings(13, 0, 0, 3, 0, 0,

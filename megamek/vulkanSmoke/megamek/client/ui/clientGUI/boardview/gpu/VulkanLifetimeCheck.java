@@ -91,8 +91,7 @@ final class VulkanLifetimeCheck {
                       saved.reportFilterKeywords(), saved.minimapEnabled(), saved.contactsEnabled(),
                       saved.conditionsVisible(), saved.turnDetails(), saved.binds(), saved.graphics(), saved.overlays(),
                       saved.movementColors(), saved.nameplates(), new BoardDisplaySettings(display.switches(), 1,
-                      display.antiAliasing(), display.normalMaps(), display.depthCues(), display.vignette(),
-                      display.look()));
+                      display.antiAliasing(), display.normalMaps(), display.depthCues(), display.look()));
                 var camera = new BoardCamera();
                 camera.resize(WIDTH, HEIGHT);
                 camera.reset(frame.scene());

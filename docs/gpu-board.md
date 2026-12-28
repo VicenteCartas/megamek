@@ -541,7 +541,7 @@ feature. Classic, for low-end computers, is a build mode of the same chunk pipel
   printed in 754 s (28,875 × 50,050 pixels, a 557 MB JPEG). A JPEG has no alpha, so the empty
   background is white paper; a board with SPACE hexes prints the space sky behind them instead, one sky field across
   the whole print (`GpuAtmosphere.setPrintTile`; the stars keep their pixel size, so a large print shows them sparser
-  than the screen does). Tiles get no lens vignette (it had darkened every tile's corners by about 6 %). The only size
+  than the screen does). The only size
   limit is the JPEG's 65,500 pixels a side: 291 columns or 252 rows. `VulkanPrintCheck` (`checkPrint`) checks the
   print's size, north up, white paper and corner hex numbers, and one space sky across a SPACE board's tiles.
 - **Vulkan printing.** The map and its offscreen print session share the Vulkan device, queue, pipeline cache

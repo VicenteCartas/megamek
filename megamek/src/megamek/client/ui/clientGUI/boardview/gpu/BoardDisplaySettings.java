@@ -8,10 +8,10 @@ import megamek.client.ui.clientGUI.GUIPreferences;
  * switches (a preset's or a Custom set, BoardSwitches) and the choices beside them.
  */
 record BoardDisplaySettings(BoardSwitches switches, float resolution, boolean antiAliasing, boolean normalMaps,
-      boolean depthCues, boolean vignette, BoardLook look) {
+      boolean depthCues, BoardLook look) {
     static BoardDisplaySettings capture(GUIPreferences preferences) {
         return new BoardDisplaySettings(BoardSwitches.saved(preferences), preferences.getBoardRenderResolution(),
               "SMAA".equalsIgnoreCase(preferences.getBoardAntiAliasing()), preferences.getBoardNormalMaps(),
-              preferences.getBoardDepthCues(), preferences.getBoardVignette(), BoardLook.saved(preferences));
+              preferences.getBoardDepthCues(), BoardLook.saved(preferences));
     }
 }
