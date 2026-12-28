@@ -60,7 +60,7 @@ final class BoardTacticalMarks {
     /** Include the map perimeter in sensor/visual ranges; false keeps only boundaries within the map. */
     private static final boolean RANGE_SHOWS_MAP_BORDER = false;
     /** Sunlit ground is too bright for the envelope's thin line alone: it runs on a shade three times its width. */
-    private static final Color ENVELOPE_SHADE = new Color(0, 0, 0, 100);
+    private static final int ENVELOPE_SHADE_OPACITY = 100;
     private static final BasicStroke ENVELOPE_SHADE_STROKE = new BasicStroke(3 * TacticalStyle.ENVELOPE_LINE_THICKNESS,
           BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER);
     /** The crane countdown's camera-facing label. */
@@ -588,12 +588,14 @@ final class BoardTacticalMarks {
     static void envelope(BoardTacticalGraphics graphics, TacticalMark.Envelope envelope) {
         Color color = envelope.color();
         Color band = TacticalStyle.withAlpha(color, TacticalStyle.ENVELOPE_BAND_OPACITY);
+        // Nearly black, but a colour of its own: across an elevation step only equal colours join.
+        Color shade = new Color(color.getRed() / 8, color.getGreen() / 8, color.getBlue() / 8, ENVELOPE_SHADE_OPACITY);
         hexes(graphics, List.of(envelope.coords()), hex -> {
             eachSide(envelope.borders(), TacticalStyle.ENVELOPE_BAND_WIDTH,
                   TacticalStyle.ENVELOPE_LINE_THICKNESS / 2, run -> {
                 hex.setColor(band);
                 hex.fill(run.band());
-                hex.setColor(ENVELOPE_SHADE);
+                hex.setColor(shade);
                 hex.setStroke(ENVELOPE_SHADE_STROKE);
                 hex.draw(run.line());
                 hex.setColor(color);

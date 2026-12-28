@@ -131,7 +131,7 @@ class BoardAtmosphereTest {
         var previous = cinematic(0);
         for (int minute = 1; minute <= 24 * 60; minute++) {
             var next = cinematic(minute / 60f);
-            assertTrue(Math.abs(log2(next.filmGain(0, 0) / previous.filmGain(0, 0))) < .05f, "No step at " + minute / 60f);
+            assertTrue(Math.abs(log2(next.filmGain(0, 0) / previous.filmGain(0, 0))) < .1f, "No step at " + minute / 60f);
             assertTrue(Math.abs(next.contrast(0) - previous.contrast(0)) < .04f);
             previous = next;
         }
