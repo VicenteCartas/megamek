@@ -515,6 +515,7 @@ RTX 4070 Laptop, 3840x2160, High, whole GPU frame in milliseconds:
 | `16x17 Grassland 3`, whole board | 15.7 | 14.1 | 13.9 |
 
 The last column comes from a later run, in which the middle distance took 19.9 ms before that change.
+Its close Grassland gain is not proven: the same build measured against a copy of itself differs by up to 0.7 ms in that view.
 
 The Iris Xe at 1920x1080 stays level within its spread of about 3 ms. Two more pipelines are built at install, about one second more on the RTX
 with an empty driver cache.
