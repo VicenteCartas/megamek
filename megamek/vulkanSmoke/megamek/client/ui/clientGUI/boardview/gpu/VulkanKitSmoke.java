@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.BiConsumer;
 
+import megamek.common.board.BoardTint;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.megamek.render.vulkan.*;
 
@@ -85,7 +86,7 @@ public final class VulkanKitSmoke {
                 boolean sweep = !present && i % 3 != 0;
                 if (sweep) {
                     view.transition(1);
-                    view.camera[19] = 1 + TreeLod.DISSOLVE;
+                    detailTime(materials, 1);
                 }
                 int bytes = Math.addExact(view.uploadBytes(gpu), i == 0 ? materials.uploadBytes() : 0);
                 if (sweep) {
@@ -133,7 +134,7 @@ public final class VulkanKitSmoke {
                                 verifyUpdates(gpu, compute, commands, target, mesh, readback, view, frames[i].bounds(), offsets);
                             }
                             if (sweep) {
-                                sweep(commands, target, mesh, readback, batch, view, old, previous, transition,
+                                sweep(materials, commands, target, mesh, readback, batch, view, old, previous, transition,
                                       reference, label, output);
                             }
                         } catch (AssertionError mismatch) {
@@ -230,9 +231,15 @@ public final class VulkanKitSmoke {
         System.out.println("Vulkan tree IDs matched after clear, 1025-instance replacement, tail edit, shrink and restore");
     }
 
-    private static void sweep(VulkanCommands commands, VulkanTarget target, VulkanMeshPass mesh, VulkanBuffer readback,
-          VulkanIndexedBatch current, KitView view, VulkanIndexedBatch old, KitView previous, KitTransition transition,
-          VulkanBuffer reference, String label, Path output) throws IOException {
+    /** The renderer keeps the clock of its level changes beside the board's tints, apart from the scene's clock. */
+    private static void detailTime(VulkanMaterials materials, float progress) {
+        materials.boardView(BoardGeometry.gridShade(), 1 + progress * TreeLod.DISSOLVE, GpuColor.gains(BoardTint.NONE));
+    }
+
+    private static void sweep(VulkanMaterials materials, VulkanCommands commands, VulkanTarget target,
+          VulkanMeshPass mesh, VulkanBuffer readback, VulkanIndexedBatch current, KitView view, VulkanIndexedBatch old,
+          KitView previous, KitTransition transition, VulkanBuffer reference, String label, Path output)
+          throws IOException {
         for (int step = 0; step <= 4; step++) {
             var cmd = commands.begin();
             if (step == 0) {
@@ -241,7 +248,7 @@ public final class VulkanKitSmoke {
                 VulkanInstancePass.beforeDraw(cmd);
             }
             float progress = step * .25f;
-            view.camera[19] = 1 + progress * TreeLod.DISSOLVE;
+            detailTime(materials, progress);
             target.begin(cmd);
             mesh.bind(cmd, target.width(), target.height(), view.camera);
             current.draw(cmd, mesh);
