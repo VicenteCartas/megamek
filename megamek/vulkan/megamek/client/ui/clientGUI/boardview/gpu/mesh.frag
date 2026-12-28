@@ -1262,7 +1262,8 @@ vec4 projectedGround(vec3 n, vec3 face, vec3 wx, vec3 wy, out vec4 color, out ve
     orm = vec3(0.0);
     normal = vec3(0.0);
 #ifdef SOIL_PASS
-    if (!topOnly && !stone && bankProfile.y > 0.0) {
+    // Mixed ground knows its rock only where preparePalette() told a cliff.
+    if (!topOnly && !stone && bankProfile.y > 0.0 && (surface.w >= 0.0 || texCoord.x < 0.0)) {
         bool single = surface.w >= 0.0;
         vec4 cover = single ? vec4(1.0, 0.0, 0.0, 0.0)
               : paletteCoverage * vec4(1.0 - cliff.share, 1.0 - cliff.share, cliff.share, cliff.share);
