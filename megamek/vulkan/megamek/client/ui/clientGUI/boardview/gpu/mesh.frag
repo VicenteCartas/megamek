@@ -27,7 +27,6 @@ const bool topOnly = false;
 #ifdef IMPOSTOR_PASS
 layout(location=3) flat in vec4 tint;
 layout(location=1) flat in vec3 direction;
-vec3 lightPosition;
 #else
 layout(location=2) in vec2 texCoord;
 layout(location=3) in vec4 tint;
@@ -59,7 +58,13 @@ layout(location=0) in vec3 world;
 layout(location=5) flat in uint objectID;
 #ifndef IMPOSTOR_PASS
 layout(location=1) in vec3 direction;
+#endif
+#ifdef SOIL_PASS
 layout(location=6) in vec3 lightPosition;
+#else
+// On models the pixel's own point costs less than another interpolated input.
+vec3 lightPosition;
+vec3 inLight(vec4 point) { return vec3(dot(u_light[0], point), dot(u_light[1], point), dot(u_light[2], point)); }
 #endif
 #ifdef IMPOSTOR_PASS
 layout(binding=9) uniform sampler2DArray u_finish;
@@ -1437,7 +1442,7 @@ void main() {
     // Fixed-function bias skips a written depth. Leave the guard band of VulkanMeshPass.OCCLUDER_BIAS here.
     gl_FragDepth = intBitsToFloat(max(4, floatBitsToInt(gl_FragDepth)) - 4);
 #endif
-    lightPosition = vec3(dot(u_light[0], point), dot(u_light[1], point), dot(u_light[2], point));
+    lightPosition = inLight(point);
     vec3 V = towardEye(point.xyz);
     vec3 meanNormal = (shape.xyz * 255.0 - 128.0) / (127.0 * base.a);
     float coherence = min(1.0, length(meanNormal));
@@ -1496,6 +1501,9 @@ void main() {
     if (mixed || surface.z == 0.0) { return; }
     if (!coat) { base = modelSample(albedoMap, uv, lod) * tint; }
 #else
+#ifndef SOIL_PASS
+    lightPosition = inLight(vec4(world, 1.0));
+#endif
     vec2 du = dFdx(texCoord), dv = dFdy(texCoord);
     vec3 V = towardEye(world);
     vec3 wx = dFdx(world), wy = dFdy(world);
@@ -1528,6 +1536,9 @@ void main() {
     float layer = -1.0 - surface.z;
     int tag = int(round(fract(layer) * 64.0));
     vec4 mask = roadMask(vec3(tint.xy, floor(layer)), surface.y);
+    // The coat reaches further than its mask. Shade nothing where roadCoat leaves the whole quad open.
+    float cover = mask.a + abs(dFdxFine(mask.a));
+    if (cover + abs(dFdyFine(cover)) < ROAD_COVER) { discard; }
     // Differentiate the continuous slab phase before unwrapping it. This keeps the mip and tangent
     // frame stable at the join between two slab periods, including when a section curves.
     vec2 phase = (mask.rg * 255.0 - 128.0) / 127.0;

@@ -526,6 +526,12 @@ exact depth. Impostors compute their depth in the shader and step it back there.
 the same depth, the last one drawn shows: single pixels, up to 0.02 % of a forest view. Solid shadow casters and the occluders of Medium and Low have
 no fragment stage either.
 
+`boardSurface` looks the sun's shadow up last, after searchlights, lightning and lamps, and only where the surface reflects any sunlight. The
+shadow filter then holds fewer values in registers, and the RTX shades more pixels at once. Models, leaves and roads compute their point in the
+light's space per pixel. Soil still interpolates it, because there the calculation costs 0.5 ms on a close coast. A road quad that its mask leaves
+open is dropped before it shades. RTX 4070 Laptop, 3840x2160, High: `48x48.board` close 7.5 -> 6.9 ms, middle distance 16.0 -> 14.8, at night
+14.1 -> 13.2, whole board 14.8 -> 14.1. Soil is unchanged.
+
 ## Full-screen passes in Vulkan (2026-12-28)
 
 At 3840x2160 a full-screen pass costs even where it changes nothing. Sun shafts are walked at a quarter of the width and height and blended by depth,
