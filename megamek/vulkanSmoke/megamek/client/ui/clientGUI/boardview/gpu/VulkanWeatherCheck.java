@@ -221,11 +221,12 @@ final class VulkanWeatherCheck {
         for (var kind : GpuWeatherParticles.Kind.values()) {
             var weather = new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0, precipitation(kind, 0),
                   daylight.pressure(), 0);
+            var bare = bare(view, readback, weather, 0);
             var pixels = frame(view, readback, weather, 0);
             checkGeometry(clear, pixels);
             int covered = 0;
             for (int i = 0; i < COUNT; i++) {
-                if (clear[i] != pixels[i]) { covered++; }
+                if (bare[i] != pixels[i]) { covered++; }
             }
             if (covered < 100 || covered > COUNT / 4) {
                 throw new AssertionError("Close-up precipitation " + kind + " covered " + covered + "/" + COUNT);
@@ -233,8 +234,23 @@ final class VulkanWeatherCheck {
             System.out.printf("Verified close-up %s covers %d/%d pixels%n", kind, covered, COUNT);
             var later = frame(view, readback, weather, 3);
             checkGeometry(clear, later);
-            checkCalmPrecipitation(kind, clear, pixels, later, covered);
+            checkCalmPrecipitation(kind, bare, pixels, later, covered);
         }
+    }
+
+    /** The board under its closed sky without the particles: what most of five later moments show at each pixel. */
+    private static int[] bare(VulkanBoardSession view, VulkanBuffer readback, BoardAtmosphere.Settings weather,
+          float seconds) {
+        var moments = new int[5][];
+        for (int i = 0; i < moments.length; i++) { moments[i] = frame(view, readback, weather, seconds + 7 * (i + 1)); }
+        var bare = new int[3 * COUNT];
+        var values = new int[moments.length];
+        for (int p = 0; p < bare.length; p++) {
+            for (int i = 0; i < values.length; i++) { values[i] = moments[i][p]; }
+            Arrays.sort(values);
+            bare[p] = values[2];
+        }
+        return bare;
     }
 
     /** A subpixel zoom must not re-wrap ten minutes of accumulated wind across the view. */
@@ -247,18 +263,20 @@ final class VulkanWeatherCheck {
             var storm = new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0, precipitation(kind, .65f), pressure, 0);
             frame(view, readback, storm, 0);
             var before = frame(view, readback, clear, 600);
+            var bare = bare(view, readback, storm, 600);
             var first = frame(view, readback, storm, 600);
             camera.camera.zoom = zoom * 1.001f;
             camera.update();
             var after = frame(view, readback, clear, 600);
+            var zoomed = bare(view, readback, storm, 600);
             var second = frame(view, readback, storm, 600);
             checkGeometry(before, first);
             checkGeometry(after, second);
             int covered = 0, retained = 0;
             for (int i = 0; i < COUNT; i++) {
-                if (first[i] == before[i]) { continue; }
+                if (first[i] == bare[i]) { continue; }
                 covered++;
-                if (second[i] != after[i]) { retained++; }
+                if (second[i] != zoomed[i]) { retained++; }
             }
             System.out.printf("%s %s retained %d/%d pixels after a subpixel zoom at 600 seconds%n",
                   camera.perspective() ? "Perspective" : "Overhead", kind, retained, covered);
@@ -288,14 +306,14 @@ final class VulkanWeatherCheck {
     }
 
     /** Even looking along the fall, ice must drift or recycle instead of leaving fixed dots on the screen. */
-    private static void checkCalmPrecipitation(GpuWeatherParticles.Kind kind, int[] clear, int[] first, int[] later,
+    private static void checkCalmPrecipitation(GpuWeatherParticles.Kind kind, int[] bare, int[] first, int[] later,
           int covered) {
         int sides = 0, tops = 0, repeated = 0;
         for (int i = WIDTH; i < COUNT; i++) {
-            if (i % WIDTH == 0 || first[i] == clear[i]) { continue; }
-            if (first[i - 1] == clear[i - 1]) { sides++; }
-            if (first[i - WIDTH] == clear[i - WIDTH]) { tops++; }
-            if (later[i] != clear[i]) { repeated++; }
+            if (i % WIDTH == 0 || first[i] == bare[i]) { continue; }
+            if (first[i - 1] == bare[i - 1]) { sides++; }
+            if (first[i - WIDTH] == bare[i - WIDTH]) { tops++; }
+            if (later[i] != bare[i]) { repeated++; }
         }
         System.out.printf("Windless %s has %d side and %d top edges, %d/%d repeated pixels%n",
               kind, sides, tops, repeated, covered);
