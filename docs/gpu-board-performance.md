@@ -137,6 +137,10 @@ The isolated original/fixed comparisons, timings and captures are
 the scoped Checkstyle and Spotless checks. The stage profiler now separates hex
 grid, hex labels and later overlay labels from the surrounding tactical overlays.
 
+A zoom that leaves the laid-out area lays the hex labels out again. The atlas keeps shaped texts (`GlyphAtlas.RUN_LIMIT`), and
+that limit has to stay above the number of different hex numbers in view: with 1,024 a 48x48 board (2,304 numbers) shaped every
+one again in each layout, 7 MB of garbage and up to 32 ms of processor time in one frame. 16,384 texts take 5 to 26 MiB of heap.
+
 ## Instanced labels and Tidewater loading
 
 The next text change combines elevations, outlines, ink and font atlas pages in

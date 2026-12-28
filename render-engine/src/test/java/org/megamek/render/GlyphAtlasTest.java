@@ -189,7 +189,7 @@ class GlyphAtlasTest {
         var atlas = new GlyphAtlas();
         var held = atlas.layout(FONT, "0");
         var original = quads(held, 0, 0, 1, -1);
-        for (int i = 1; i <= 2048; i++) { atlas.layout(FONT, Integer.toString(i)); }
+        for (int i = 1; i <= 20_000; i++) { atlas.layout(FONT, Integer.toString(i)); }
         long revision = atlas.revision();
         assertNotSame(held, atlas.layout(FONT, "0"));
         assertEquals(original, quads(held, 0, 0, 1, -1));
