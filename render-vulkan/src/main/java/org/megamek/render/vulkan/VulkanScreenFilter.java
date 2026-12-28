@@ -69,11 +69,17 @@ final class VulkanScreenFilter implements AutoCloseable {
         }
     }
 
+    /** Pushes the size of one pixel of the target, then the target's size. */
     void bind(MemoryStack stack, VkCommandBuffer cmd, int width, int height) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, stack.longs(set), null);
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
               stack.floats(1f / width, 1f / height, width, height));
         VulkanGraphicsPipeline.viewport(cmd, width, height, stack);
+    }
+
+    /** A number of the filter's own in the place of the target's size. */
+    void push(MemoryStack stack, VkCommandBuffer cmd, float value) {
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 8, stack.floats(value));
     }
 
     static long colorPass(VkDevice device, int format, int load, boolean output) {

@@ -91,7 +91,11 @@ final class VulkanHeatGlow implements AutoCloseable {
             // A narrow halo takes the first level down straight back up.
             if (!wide && i > 1 && i < last) { continue; }
             int to = wide || i != 1 ? i : last - 1;
-            if (i > 0) { steps[i - 1].bind(stack, cmd, size(width, i), size(height, i)); }
+            if (i > 0) {
+                steps[i - 1].bind(stack, cmd, size(width, i), size(height, i));
+                // Every level of the wide halo keeps a core of its own light. The narrow one is all blur.
+                steps[i - 1].push(stack, cmd, wide ? .3f : 0);
+            }
             info.renderArea().extent().set(size(width, i), size(height, i));
             vkCmdBeginRenderPass(cmd, info.framebuffer(frames[to]), VK_SUBPASS_CONTENTS_INLINE);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i == 0 ? 0 : i < LEVELS ? 1 : 2]);
