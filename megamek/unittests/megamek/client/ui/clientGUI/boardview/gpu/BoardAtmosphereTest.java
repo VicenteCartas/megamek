@@ -90,6 +90,54 @@ class BoardAtmosphereTest {
     }
 
     @Test
+    void theBackclothBehindTheBoardIsTheSameSkyDarkerAndGreyer() {
+        for (float hour : new float[] { 0, 6.5f, 12, 17.5f }) {
+            var sky = BoardAtmosphere.skyPalette(at(hour), 1, false);
+            var cloth = sky.backcloth();
+            for (Color[] pair : new Color[][] { { sky.sky(), cloth.sky() }, { sky.horizon(), cloth.horizon() } }) {
+                assertTrue(luminance(pair[1]) < .75f * luminance(pair[0]), "The lit board stands out at " + hour);
+                assertTrue(chroma(pair[1]) < chroma(pair[0]), "The board keeps the strongest colours at " + hour);
+            }
+        }
+        var day = BoardAtmosphere.skyPalette(at(12), 1, false).backcloth();
+        assertTrue(day.sky().b > 1.5f * day.sky().r, "A clear day stays blue");
+    }
+
+    private static float chroma(Color color) {
+        return 1 - Math.min(color.r, Math.min(color.g, color.b)) / Math.max(color.r, Math.max(color.g, color.b));
+    }
+
+    @Test
+    void aClosedSkyDimsAndGreysTheSun() {
+        for (float hour : new float[] { 6.5f, 8.5f, 17.5f }) {
+            var clear = BoardAtmosphere.lighting(new BoardAtmosphere.Settings(hour, 0, 0, 2, 0, 0));
+            for (var weather : List.of(new BoardAtmosphere.Effects(1, 0, 0, 0, 0, 0, 0),
+                  new BoardAtmosphere.Effects(0, 1, 0, 0, 0, 0, 0), new BoardAtmosphere.Effects(0, 0, 1, 0, 0, 0, 0))) {
+                var closed = BoardAtmosphere.lighting(new BoardAtmosphere.Settings(hour, .8f, 0, 2, 0, 0, weather));
+                assertTrue(luminance(closed.direct()) < .7f * luminance(clear.direct()), "Little sun comes through");
+                assertTrue(blueToRed(closed.direct()) > blueToRed(clear.direct()), "It loses its warmth");
+                assertTrue(shadowShare(closed) > shadowShare(clear), "Shadows soften");
+            }
+        }
+    }
+
+    @Test
+    void brightGroundClosesTheApertureAndALowSunOpensIt() {
+        var day = BoardAtmosphere.lighting(at(8.5f));
+        assertTrue(day.filmGain(1, 0) < day.filmGain(.45f, 0) && day.filmGain(.45f, 0) < day.filmGain(0, 0));
+        var dawn = BoardAtmosphere.lighting(at(6.5f));
+        assertTrue(dawn.filmGain(0, 0) > day.filmGain(0, 0));
+        assertTrue(dawn.filmGain(0, 1) < dawn.filmGain(0, 0), "The gloom of a closed sky stays");
+        var previous = BoardAtmosphere.lighting(at(0));
+        for (int minute = 1; minute <= 24 * 60; minute++) {
+            var next = BoardAtmosphere.lighting(at(minute / 60f));
+            assertTrue(Math.abs(log2(next.filmGain(0, 0) / previous.filmGain(0, 0))) < .05f, "No step at " + minute / 60f);
+            assertTrue(Math.abs(next.contrast(0) - previous.contrast(0)) < .04f);
+            previous = next;
+        }
+    }
+
+    @Test
     void sunCrossesTheBoardAndNightKeepsCoolReadableLighting() {
         var morning = BoardAtmosphere.lighting(at(9));
         var evening = BoardAtmosphere.lighting(at(15));

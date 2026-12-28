@@ -44,7 +44,8 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     /** Maximum march distance and occluder thickness along a contact shadow ray. */
     private static final float CONTACT_METRES = 2;
     private static final float CONTACT_THICKNESS_METRES = 1;
-    private static final float[] TACTICAL_SKY = palette(BoardAtmosphere.DEFAULTS, GpuAtmosphere.Options.DEFAULTS);
+    private static final float[] TACTICAL_SKY = palette(BoardAtmosphere.skyPalette(BoardAtmosphere.DEFAULTS,
+          GpuAtmosphere.Options.DEFAULTS.taintStrength(), false), BoardAtmosphere.DEFAULTS);
     private float[] tacticalLight;
     private static final Vector3 TACTICAL_SUN = new Vector3(BoardAtmosphere.TACTICAL.direction()).scl(-1);
     private final Vector3 lightCenter;
@@ -74,10 +75,10 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private boolean drawFringe;
     private final VulkanWeather weather;
     private final boolean hasSpaceTiles;
-    private final float snowShare;
+    private final float brightGround;
     private BoardAtmosphere.Settings atmosphere;
-    /** Gradient colours, or null for the procedural space sky. */
-    private float[] sky;
+    /** Gradient colours of the sky, and of the backcloth behind a board seen from above. Null is the procedural space sky. */
+    private float[] sky, backcloth;
     private final BoardCamera board;
     private final VulkanCamera camera = new VulkanCamera();
     final VulkanSection section;
@@ -295,7 +296,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         picking = revision.picking();
         section = picking.objects() == null ? null : new VulkanSection(gpu, this);
         hasSpaceTiles = BoardBackdrop.hasSpaceTiles(picking.scene());
-        snowShare = picking.scene().share(BoardScene.Surface.SNOW);
+        brightGround = BoardAtmosphere.brightGround(picking.scene());
         switches = picking.settings().switches();
         coverParameters = revision.cover().parameters();
         roofs = revision.roofs();
@@ -350,10 +351,12 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         worldSun = sun;
         worldLight = VulkanCamera.illumination(lighting, settings);
         // Meter before the manual controls so eye adaptation doesn't undo a change in fill light.
-        worldLight[7] = base.exposure(settings.exposure()) * base.dayGain(snowShare);
+        worldLight[7] = base.exposure(settings.exposure()) * base.filmGain(brightGround, BoardAtmosphere.overcast(settings));
         tacticalLight = VulkanCamera.illumination(options.tune(BoardAtmosphere.TACTICAL), BoardAtmosphere.DEFAULTS);
         tacticalLight[7] = BoardAtmosphere.TACTICAL.exposure(0);
-        sky = BoardBackdrop.spaceSky(hasSpaceTiles, settings) ? null : palette(settings, options);
+        var skyPalette = BoardAtmosphere.skyPalette(settings, options.taintStrength(), false);
+        sky = BoardBackdrop.spaceSky(hasSpaceTiles, settings) ? null : palette(skyPalette, settings);
+        backcloth = sky == null ? null : palette(skyPalette.backcloth(), settings);
         background.prepare(sky == null);
         weather.configure(picking.scene(), settings, lighting, worldLight[7], hasSpaceTiles);
         if (combat != null) { combat.atmosphere(settings, lighting, worldLight[7]); }
@@ -449,8 +452,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     VulkanCamera camera() { return camera; }
     VulkanHexInk ink() { return filters.ink(); }
 
-    private static float[] palette(BoardAtmosphere.Settings settings, GpuAtmosphere.Options options) {
-        var palette = BoardAtmosphere.skyPalette(settings, options.taintStrength(), false);
+    private static float[] palette(BoardAtmosphere.SkyPalette palette, BoardAtmosphere.Settings settings) {
         var high = palette.sky();
         var low = palette.horizon();
         return new float[] { high.r, high.g, high.b, (float) Math.pow(2, settings.exposure()),
@@ -812,13 +814,14 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         boolean softShadows = switches.on(BoardSwitch.CONTACT_SHADOWS);
         float grassPixels = cover == null ? 0 : cover.grassPixels();
         var radiance = background.radiance(sourceLight.environmentImage());
-        float contrast = board.tactical() ? 0 : sourceLight.contrast();
+        float contrast = board.tactical() ? 0 : sourceLight.contrast(BoardAtmosphere.overcast(atmosphere));
         float daylight = tacticalShadow ? BoardAtmosphere.TACTICAL.daylight() : sourceLight.daylight();
         materials.lighting(cmd, light, camera.camera, nearShadow, shadowCrop, clouds, projection,
               coverParameters, phase, grassPixels, daylight, contrast,
               normalMaps, switches.on(BoardSwitch.ROCK_RELIEF), specularAA, softShadows);
         materials.environment(radiance, sourceLight.environmentGain());
         float[] tints = GpuColor.gains(scene().tint());
+        tints[3] = board.tactical() ? 0 : sourceLight.split();
         materials.boardView(BoardGeometry.gridShade(), detailTime, tints);
         int[] hidden = lights == null ? null : lights.hidden(units.scene().fieldOfView());
         flashes.write(materials, hidden, combat == null ? List.of() : combat.lights());
@@ -900,7 +903,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         }
         boolean panorama = sky != null && weather.options.lightingSky() && !board.tactical() && !eid;
         if (!panorama) {
-            background.draw(cmd, target, board, board.tactical() && sky != null ? TACTICAL_SKY : sky,
+            background.draw(cmd, target, board, sky == null || board.firstPerson() ? sky : board.tactical() ? TACTICAL_SKY : backcloth,
                   board.tactical() ? TACTICAL_SUN : worldSun, light, eid ? 0 : seconds, relativeSun, printTile);
         }
         calls++;

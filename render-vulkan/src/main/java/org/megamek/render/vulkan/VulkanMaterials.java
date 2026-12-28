@@ -739,7 +739,10 @@ public final class VulkanMaterials implements AutoCloseable {
         current.board.mapped().putFloat(ENVIRONMENT_OFFSET * Float.BYTES, image == null ? -1 : gain);
     }
 
-    /** {@code tints} holds the linear gains on the board's ground, then on its clear water, four floats each. */
+    /**
+     * {@code tints} holds the linear gains on the board's ground, then on its clear water, four floats each. The fourth
+     * is the strength of the split tone.
+     */
     public void boardView(float gridShade, float detailTime, float[] tints) {
         var board = current.board.mapped();
         for (int i = 0; i < 8; i++) { board.putFloat((TINT_OFFSET + i) * Float.BYTES, tints[i]); }

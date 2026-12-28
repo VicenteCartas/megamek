@@ -175,7 +175,7 @@ record VulkanSpaceCheck(VulkanBoardSession view, BoardCamera camera, VulkanBuffe
         if (pixels.getInt(BYTES) != 0 || pixels.getInt(BYTES + pick(CENTER)) != VulkanScene.id(scene, CENTER)) {
             throw new AssertionError("Low-altitude board lost its clear exterior or opaque centre");
         }
-        VulkanBackdropCheck.verify(pixels, WIDTH, HEIGHT, BoardAtmosphere.DEFAULTS);
+        VulkanBackdropCheck.verify(pixels, WIDTH, HEIGHT, BoardAtmosphere.DEFAULTS, camera);
         if (!pixels.equals(frame(4))) { throw new AssertionError("Sky drifted in calm air"); }
 
         view.board().atmosphere(AtmospherePreset.LUNAR.settings(.5));

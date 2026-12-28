@@ -91,9 +91,9 @@ and the user's explicit display controls remain.
 
 **Night vision.** Moonlight is deliberately far brighter than real moonlight so the board
 stays readable. To still read as night, the composite applies a Purkinje-style shift
-(`atmosphere-grade.glsl` `nightVision`): dim exposed pixels turn toward a cool blue-grey at
+(`atmosphere-grade.glsl` `nightVision`): dim exposed pixels turn toward a cool blue at
 their own luminance, so brightness and readability are unchanged. A pixel with any channel
-above .25 (exposed) keeps its colour, so fires, lamps, flashes and coloured emitters stay
+above .45 (exposed) keeps its colour, so fires, lamps, flashes and coloured emitters stay
 saturated. The share is .65 at a moonlit full night and .8 without a moon (Moonless, Pitch
 Black), eases in only once the sun has set (daylight below .6, `GpuAtmosphere.nightVision`)
 so dusk and dawn keep their warmth, and is zero by day and in the Tactical View. Selected heat, heat glow, sun glare and flashes are added after it;
@@ -119,15 +119,30 @@ colors. Its adaptation meters ambient plus direct light weighted by `max(0.5,
 The meter includes vacuum readability and the daylight white point, before
 camera-relative light placement or manual light controls. Composition applies
 that one gain with user EV compensation to the complete scene, including
-emission, local spill and selected heat. By day the 3D views take a camera's
-response on top (`Lighting.dayGain`, `Lighting.contrast`, `exposed` in
-`board-lighting.glsl`): 0.43 stops more light (hardly any on a board full of
-snow, whose relief would burn out), and a power curve on luminance that deepens
-the shades below 0.3 and lifts the darkest, under 0.13, again, so the slope in a
-hill's shadow stays visible. Without it lit grass sat under half of the
-display's range and its shadows were a flat grey. It fades in over the upper two
-fifths of the daylight, so the calibrated night, the Tactical View and the
-previews keep their levels. Scene material evaluation, interpolation and
+emission, local spill and selected heat.
+
+The 3D views then take a film's response (`Lighting.filmGain`, `contrast` and `split`; `developed` in
+`tone-curve.glsl`, called by `exposed` in `board-lighting.glsl`):
+
+- *Exposure.* 0.9 stops more light at noon, 1.2 at 08:30, 1.8 at sunrise and sunset, and 0.7 by night. The view's own
+  adaptation leaves level ground darker under a lower sun; this makes up for it, except under a closed sky. Bright
+  ground closes the aperture again (`BoardAtmosphere.brightGround`): a board with 40% snow or more gets 0.9 stops less,
+  sand and desert lie between.
+- *Contrast.* A power curve on luminance deepens the shades below 0.3 and lifts the darkest, under 0.13, again, so
+  the slope in a hill's shadow stays visible. It needs lit ground to work against, so it ends at night, and under a
+  closed sky with a low sun.
+- *Split tone.* The deepened shades turn cool, at the luminance of a grey surface, and set off the warm lights. Water
+  leaves it out and keeps the colours of its depths. Without air there is no blue sky to fill the shade, so there is
+  none.
+
+Refraction undoes it (`undeveloped`, within a few percent) to read the board through water. The night takes half of the
+split tone. The Tactical View and the previews keep the plain levels.
+
+Rain, snow and hail close the sky (`overcast`): the beam loses up to 35% of its light and most of its colour, and
+the skylight turns grey. The cloud field above still draws its own shadows. Clouds without precipitation,
+haze and fog leave the light alone.
+
+Scene material evaluation, interpolation and
 blending stay linear. Exact piecewise sRGB conversion is shared by `GpuColor`
 and `color-space.glsl`; the final composite encodes display RGB once.
 
@@ -150,7 +165,9 @@ interpolation. Packed vertex metadata is explicitly excluded.
 The illustrated background retains UI-authored color interpolation in
 `BoardAtmosphere.skyPalette`. Its display mapping is confined to the background;
 it is decoded for linear scene composition and encoded with the final frame.
-Both camera modes use the screen-height gradient around the finite board.
+Both camera modes use the screen-height gradient around the finite board. Behind a board seen from above it is a
+backcloth (`SkyPalette.backcloth`): the same colours, darker and greyer, so that the lit board stands out. Free Flight
+shows the sky itself, and the Tactical View its own fixed colours.
 Time and clouds change its endpoints; taint keeps its lower band at night and
 twilight while preserving endpoint luminance. These colors do not illuminate
 materials. The native compositor checks the authored palette in both cameras.
@@ -163,7 +180,7 @@ lower hemisphere. Vacuum has no atmospheric scattering, but retains the explicit
 readability allowance.
 
 The clear-noon sun plus sky is calibrated to a neutral unit white on level
-ground. The day sky itself is clearly blue (`SKY_TINT`), so shade is cool beside sunlit ground, as outdoors. A single RGB gain, derived from that reference, transforms direct light,
+ground. The day sky itself is clearly blue (`SKY_TINT`) and the air reddens a low sun (`EXTINCTION`), so shade is cool beside warm sunlit ground, as outdoors. A single RGB gain, derived from that reference, transforms direct light,
 diffuse fill together. Its strength follows daylight;
 full night keeps its existing palette. This corrects the overly blue illumination
 introduced when the visible gradient began lighting materials, including terrain

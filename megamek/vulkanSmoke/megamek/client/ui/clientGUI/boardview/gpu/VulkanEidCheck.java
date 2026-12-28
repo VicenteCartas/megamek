@@ -15,10 +15,11 @@ import org.megamek.render.vulkan.VulkanCommands;
 import org.megamek.render.vulkan.VulkanTarget;
 
 /** Check hidden lines against the first frame at each pose, including the frame that interrupts a shaded dissolve. */
-record VulkanEidCheck(VulkanBoardRenderer board, VulkanTarget target, VulkanCommands commands, VulkanBuffer readback) {
+record VulkanEidCheck(VulkanBoardRenderer board, BoardCamera camera, VulkanTarget target, VulkanCommands commands,
+      VulkanBuffer readback) {
     static void verify(VulkanBoardRenderer board, VulkanTarget target, VulkanCommands commands, VulkanBuffer readback,
           BoardScene scene, BoardCamera camera, Path path, String name) throws IOException {
-        var check = new VulkanEidCheck(board, target, commands, readback);
+        var check = new VulkanEidCheck(board, camera, target, commands, readback);
         var reference = ByteBuffer.allocate(12 * target.width() * target.height());
         try {
             // The first orbit anchors the pivot to the installed terrain and changes the eye depth.
@@ -98,7 +99,7 @@ record VulkanEidCheck(VulkanBoardRenderer board, VulkanTarget target, VulkanComm
         var pixels = frame(start);
         int count = target.width() * target.height();
         if (board.backdrop() != null) {
-            VulkanBackdropCheck.verify(pixels, target.width(), target.height(), board.backdrop());
+            VulkanBackdropCheck.verify(pixels, target.width(), target.height(), board.backdrop(), camera);
         }
         int edges = 0, dark = 0;
         for (int p = 0; p < count; p++) {

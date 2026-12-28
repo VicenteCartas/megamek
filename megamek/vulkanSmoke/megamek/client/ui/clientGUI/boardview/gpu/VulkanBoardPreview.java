@@ -343,24 +343,25 @@ public final class VulkanBoardPreview {
             var hits = pixels.slice(4 * count, 8 * count);
             if (geometry == null) { geometry = ByteBuffer.allocate(hits.remaining()).put(hits).flip(); }
             else if (!geometry.equals(hits)) { throw new AssertionError("Time changed board geometry"); }
-            int dim = 0, cool = 0, lit = 0;
+            int dim = 0, cool = 0, lit = 0, shift = 0;
             for (int i = 0; i < 4 * count; i += 4) {
                 int r = pixels.get(i) & 255, g = pixels.get(i + 1) & 255, b = pixels.get(i + 2) & 255;
                 if (r > 215 && g > 200 && b + 25 < r) { lit++; }
                 if (g < 30 || g > 95 || Math.abs(r - g) > 15) { continue; }
                 dim++;
+                shift += b - r;
                 if (b > r + 3) { cool++; }
             }
             System.out.printf("Hour %.1f, rod share %.3f, %d/%d cool midtones and %d warm lights%n",
                   hour, BoardAtmosphere.lighting(sky).nightVision(true), cool, dim, lit);
             save(pixels, path.resolve("industrial-%02d%02d.png".formatted((int) hour, Math.round(hour * 60) % 60)));
             if (dim == 0) { throw new AssertionError("No midtones in the night vision fixture"); }
-            float fraction = (float) cool / dim;
-            if ((hour == 18.5f || hour == 19) && fraction <= previousCool
-                  || (hour == 5.5f || hour == 6) && fraction >= previousCool) {
+            float coolness = (float) shift / dim;
+            if ((hour == 18.5f || hour == 19) && coolness <= previousCool
+                  || (hour == 5.5f || hour == 6) && coolness >= previousCool) {
                 throw new AssertionError("Night vision reversed or stalled at " + hour);
             }
-            previousCool = fraction;
+            previousCool = coolness;
             if (hour == 0 && (cool < dim / 3 || lit < 20)) {
                 throw new AssertionError("Expected cool night terrain and warm building lights");
             }
@@ -1139,7 +1140,7 @@ public final class VulkanBoardPreview {
                     board.combat(effects);
                 }
             }
-            VulkanBackdropCheck.verify(pixels, WIDTH, HEIGHT, board.backdrop());
+            VulkanBackdropCheck.verify(pixels, WIDTH, HEIGHT, board.backdrop(), camera);
         }
         System.out.printf("Board %s: %d visible hex IDs, %d pixels, %d ground picks, %d water picks, %d lava picks, %d bridge picks, "
                     + "%d animated pixels, %d refraction pixels%n",

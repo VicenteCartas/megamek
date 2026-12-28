@@ -54,8 +54,9 @@ layout(std140, binding=5) uniform Board {
     vec4 u_lightning; // Low end of the return stroke, exposed power.
     float u_environmentGain; // A negative gain uses the analytic sky.
     float u_detailTime; // Mesh transitions can outrun the scene clock during fast zooms.
-    float u_contrast; // A camera's deeper shades by day, zero at night and in the Tactical View.
+    float u_contrast; // A film's deeper shades, zero at night and in the Tactical View.
     vec3 u_terrainTint; // Linear gains of the board file's colours on natural ground and clear water, one for none.
+    float u_split; // Its cool shades, zero in the Tactical View and without air.
     vec3 u_waterTint;
 #if defined(COVER_PASS) || defined(SOIL_PASS)
     vec4 u_coverLight[3];

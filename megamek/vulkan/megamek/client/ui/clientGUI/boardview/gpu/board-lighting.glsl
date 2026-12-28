@@ -20,8 +20,12 @@ float boardRoughness(float roughness, float variance) {
 }
 
 vec3 exposed(vec3 radiance) {
-    vec3 light = radiance * u_illumination[1].w;
-    return shoulder(light * shadeGain(light, u_contrast));
+#ifdef WATER_PASS
+    const float split = 0.0; // Water keeps the colours of its depths.
+#else
+    float split = u_split;
+#endif
+    return shoulder(developed(radiance * u_illumination[1].w, u_contrast, split));
 }
 
 // Sample once per receiver. The broad shadow also reaches the ground bounce and water column,
