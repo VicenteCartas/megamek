@@ -36,8 +36,9 @@ final class VulkanWeather implements AutoCloseable {
     private final GpuAtmosphere.GroundBounds bounds = new GpuAtmosphere.GroundBounds();
     GpuAtmosphere.Options options = GpuAtmosphere.Options.DEFAULTS;
     private final VulkanComposite grade;
-    private VulkanComposite hotGrade;
-    private float[] heatField;
+    private VulkanComposite glowGrade;
+    private final float[] glowField = new float[32];
+    private boolean molten;
     private final Vector3 whiteBalanceShift = new Vector3();
     private final float[] gradeParameters = new float[32];
     private boolean scattering;
@@ -56,25 +57,22 @@ final class VulkanWeather implements AutoCloseable {
         this.grade = grade;
     }
 
-    /** Install the extra grade only for a molten field. Solid crust uses the ordinary colour path. */
+    /** The grade with the camera's glow. A molten field needs it at any hour, lamps and weapons only while they shine. */
     VulkanComposite molten(VulkanDevice gpu, long cache, VulkanTarget target, boolean enabled) throws IOException {
-        if (!enabled) {
-            close();
-        } else if (hotGrade == null) {
-            heatField = new float[32];
-            hotGrade = new VulkanComposite(gpu, cache, target, shader("fov.vert"), shader("heat-grade.frag"),
-                  new VulkanComposite.Heat(shader("heat-sources.frag"), shader("heat-horizontal.frag"),
-                        shader("heat-vertical.frag")));
+        molten = enabled;
+        if (glowGrade == null) {
+            glowGrade = new VulkanComposite(gpu, cache, target, shader("fov.vert"), shader("heat-grade.frag"),
+                  new VulkanComposite.Heat(shader("heat-sources.frag"), shader("heat-narrow.frag"),
+                        shader("heat-widen.frag")));
         }
-        return hotGrade;
+        return glowGrade;
     }
 
     @Override
     public void close() {
-        if (hotGrade != null) {
-            hotGrade.close();
-            hotGrade = null;
-            heatField = null;
+        if (glowGrade != null) {
+            glowGrade.close();
+            glowGrade = null;
         }
     }
 
@@ -170,9 +168,11 @@ final class VulkanWeather implements AutoCloseable {
 
     int draw(VkCommandBuffer cmd, VulkanTarget target, BoardCamera camera, float[] projection, BoardScene scene,
           BoardAtmosphere.Settings settings, float seconds, boolean eid, float exposure,
-          VulkanFieldOfView visibility, GpuArtilleryBlast.Flash flash) {
+          VulkanFieldOfView visibility, GpuArtilleryBlast.Flash flash, float fire, boolean lampGlow) {
         boolean showWeather = !eid && !camera.tactical();
-        boolean glow = !eid && hotGrade != null;
+        glowField[22] = GpuAtmosphere.lampFloor(source);
+        glowField[23] = showWeather && lampGlow ? GpuAtmosphere.lampGlow(source, fire) : 0;
+        boolean glow = !eid && (molten || glowField[23] > 0);
         int calls = 0;
         boolean measure = showWeather && depthCues;
         layer[51] = showWeather && direct && oriented.sunlight() ? scatteringDensity * options.rays() : 0;
@@ -253,11 +253,14 @@ final class VulkanWeather implements AutoCloseable {
 
     private int glow(VkCommandBuffer cmd, VulkanTarget target, VulkanFieldOfView visibility, float exposure) {
         gradeParameters[15] = GpuAtmosphere.HEAT_GLOW_STRENGTH;
-        heatField[16] = 0;
-        int[] cells = visibility == null ? null : visibility.heat(heatField);
-        heatField[20] = exposure;
-        hotGrade.drawHeat(cmd, target, gradeParameters, heatField, cells,
+        glowField[16] = 0;
+        float floor = glowField[22], lamps = glowField[23];
+        int[] cells = visibility == null ? null : visibility.heat(glowField);
+        glowField[20] = exposure;
+        glowField[22] = floor;
+        glowField[23] = lamps;
+        glowGrade.drawHeat(cmd, target, gradeParameters, glowField, cells,
               visibility == null ? 0 : visibility.revision());
-        return 4;
+        return 10;
     }
 }

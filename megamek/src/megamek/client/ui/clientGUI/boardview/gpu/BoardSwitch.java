@@ -39,7 +39,9 @@ enum BoardSwitch {
           "Reveal patches of bare soil in worn grass. Requires Second ground layer."),
     ROCK_RELIEF("Relief on rock", 0, 1, 1, 0, 1, 1,
           "Give cliffs and fallen stone their depth: blocks hide and shade the hollows behind them. Off is flatter "
-                + "and faster where rock fills the screen.");
+                + "and faster where rock fills the screen."),
+    LIGHT_GLOW("Light glow", 0, 1, 1, 0, 1, 1,
+          "Let lamps, fires, weapons and explosions shine into the air around them, as in a camera. Lava always glows.");
 
     final String label;
     final String help;

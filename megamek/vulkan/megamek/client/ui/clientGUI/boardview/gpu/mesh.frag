@@ -329,8 +329,17 @@ void settledSnow(vec3 face, inout vec3 pigment, inout float rough, inout vec3 no
 }
 #endif
 
+#if defined(THIN_LIGHTING) && !defined(IMPOSTOR_PASS)
+// Some rooms are dim and some are bright, some warm and some cool.
+vec3 roomLight(vec3 face) {
+    vec2 p = vec2(dot(world.xy, vec2(-face.y, face.x)), world.z) / u_boardScale.z;
+    vec2 room = smoothstep(.38, .62, textureLod(u_surfaceNoise, rainNoiseAt(p / 60.0), 0.0).rg);
+    return mix(.2, 1.0, room.r) * mix(vec3(1.1, .78, .5), vec3(.85, 1.0, 1.7), room.g);
+}
+#endif
+
 // VulkanTextures.modelSurface keeps per-material lighting independent of the shared albedo layer.
-vec3 materialEmission(int at, vec2 uv, float lod, float facing, inout vec3 diffuse, out vec2 finish) {
+vec3 materialEmission(int at, vec2 uv, float lod, vec3 face, float facing, inout vec3 diffuse, out vec2 finish) {
     vec4 properties = materialVector(at + 8);
     finish = properties.xy;
 #if defined(THIN_LIGHTING) && !defined(IMPOSTOR_PASS)
@@ -351,6 +360,9 @@ vec3 materialEmission(int at, vec2 uv, float lod, float facing, inout vec3 diffu
     if (properties.z > 0.0) { strength *= clamp(properties.z * (facing - properties.w), 0.0, 1.0); }
     vec4 pigment = materialVector(at);
     if (pigment.w >= 0.0) { glow.rgb += pigment.rgb * modelSample(albedoMap, vec3(uv, pigment.w), lod).rgb; }
+#if defined(THIN_LIGHTING) && !defined(IMPOSTOR_PASS)
+    if (glow.w == 1.0) { glow.rgb *= roomLight(face); }
+#endif
     return glow.rgb * strength;
 }
 #endif
@@ -1699,7 +1711,7 @@ void main() {
 #if (defined(THIN_LIGHTING) || defined(ROAD_PASS))
         // Ordinary coats use at most 24 bits for their finish. Paint and lights reference four aligned vectors.
         if (!plainFoliage && surface.x >= 16777216.0) {
-            emission = materialEmission(int(surface.x - 16777216.0), uv.xy, lod, dot(face, V), base.rgb, finish) * aperture;
+            emission = materialEmission(int(surface.x - 16777216.0), uv.xy, lod, face, dot(face, V), base.rgb, finish) * aperture;
         }
 #endif
         float finishLod = lod;

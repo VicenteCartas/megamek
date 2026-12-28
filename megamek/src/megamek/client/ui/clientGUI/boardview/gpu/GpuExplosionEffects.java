@@ -131,7 +131,7 @@ final class GpuExplosionEffects {
 
     /**
      * This frame's burning volumes as local lights (GpuLavaLighting): a fireball lights the ground around it, up to
-     * four of its radii away, as long as its fire lasts and fades.
+     * seven of its radii away, as long as its fire lasts and fades.
      */
     void lights(List<GpuLavaLighting.Source> into) {
         for (int i = 0; i < count; i++) {
@@ -139,7 +139,7 @@ final class GpuExplosionEffects {
             float glow = volume.fire * volume.alpha * (1 - volume.age);
             if (glow < .05f) { continue; }
             // A shell has several overlapping lobes. Keep their combined spill below the white core.
-            into.add(new GpuLavaLighting.Source(-1, volume.center.cpy(), .15f * glow, FIRE, 2 * volume.radius));
+            into.add(new GpuLavaLighting.Source(-1, volume.center.cpy(), .28f * glow, FIRE, 3.5f * volume.radius));
         }
     }
     int size() { return count; }

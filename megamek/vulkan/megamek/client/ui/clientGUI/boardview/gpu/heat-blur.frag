@@ -1,17 +1,25 @@
 #version 450
 layout(location = 0) out vec4 fragColor;
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
-layout(binding=HEAT_AXIS) uniform sampler2D u_source;
+layout(binding=0) uniform sampler2D u_source;
+layout(binding=1) uniform sampler2D u_own;
 layout(push_constant) uniform Blur { vec2 u_pixel; };
-#define v_uv (gl_FragCoord.xy * u_pixel)
-#define u_step (HEAT_AXIS == 0 ? vec2(u_pixel.x, 0.0) : vec2(0.0, u_pixel.y))
 
+// Dual filtering (Bjorge 2015): few bilinear fetches per level, and no grid shows through the steps.
 void main() {
-    // Linear-filtered pairs implement a nine-texel Gaussian with five fetches per direction.
-    vec3 radiance = texture(u_source, v_uv).rgb * 0.2270270270;
-    radiance += texture(u_source, v_uv + u_step * 1.3846153846).rgb * 0.3162162162;
-    radiance += texture(u_source, v_uv - u_step * 1.3846153846).rgb * 0.3162162162;
-    radiance += texture(u_source, v_uv + u_step * 3.2307692308).rgb * 0.0702702703;
-    radiance += texture(u_source, v_uv - u_step * 3.2307692308).rgb * 0.0702702703;
-    fragColor = vec4(radiance, 1.0);
+    vec2 uv = gl_FragCoord.xy * u_pixel;
+#ifdef NARROW
+    vec2 h = .5 * u_pixel;
+    vec3 light = 4.0 * texture(u_source, uv).rgb;
+    light += texture(u_source, uv + h).rgb + texture(u_source, uv - h).rgb;
+    light += texture(u_source, uv + vec2(h.x, -h.y)).rgb + texture(u_source, uv - vec2(h.x, -h.y)).rgb;
+    fragColor = vec4(light / 8.0, 1.0);
+#else
+    vec2 h = u_pixel;
+    vec3 light = texture(u_source, uv + vec2(2.0 * h.x, 0.0)).rgb + texture(u_source, uv - vec2(2.0 * h.x, 0.0)).rgb;
+    light += texture(u_source, uv + vec2(0.0, 2.0 * h.y)).rgb + texture(u_source, uv - vec2(0.0, 2.0 * h.y)).rgb;
+    light += 2.0 * (texture(u_source, uv + h).rgb + texture(u_source, uv - h).rgb);
+    light += 2.0 * (texture(u_source, uv + vec2(h.x, -h.y)).rgb + texture(u_source, uv - vec2(h.x, -h.y)).rgb);
+    fragColor = vec4(mix(texture(u_own, uv).rgb, light / 12.0, .7), 1.0);
+#endif
 }

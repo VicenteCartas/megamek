@@ -164,6 +164,13 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         return active ? effects.lights() : List.of();
     }
 
+    /** The strongest light of the weapons and explosions now. */
+    float fire() {
+        float strongest = 0;
+        for (var light : lights()) { strongest = Math.max(strongest, light.power()); }
+        return strongest;
+    }
+
     GpuArtilleryBlast.Flash flash() {
         return effects == null ? GpuArtilleryBlast.Flash.NONE : effects.nuclearFlash();
     }

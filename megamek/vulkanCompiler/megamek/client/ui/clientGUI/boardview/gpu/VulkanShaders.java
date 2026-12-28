@@ -402,11 +402,9 @@ public final class VulkanShaders {
             compiler.compile("heat-grade.frag", shaderc_fragment_shader,
                   once(grade, "#version 450", "#version 450\n#define HEAT_GLOW"));
             String blur = read("heat-blur.frag");
-            String axis = "#version 450\n#define HEAT_AXIS ";
-            compiler.compile("heat-horizontal.frag", shaderc_fragment_shader,
-                  once(blur, "#version 450", axis + 0));
-            compiler.compile("heat-vertical.frag", shaderc_fragment_shader,
-                  once(blur, "#version 450", axis + 1));
+            compiler.compile("heat-narrow.frag", shaderc_fragment_shader,
+                  once(blur, "#version 450", "#version 450\n#define NARROW"));
+            compiler.compile("heat-widen.frag", shaderc_fragment_shader, blur);
             for (String name : new String[] { "smaa-edges.frag", "smaa-weights.frag", "smaa-blend.frag",
                   "fsr-easu.frag", "fsr-rcas.frag" }) {
                 String filter = read(name);

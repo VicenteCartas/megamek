@@ -762,7 +762,7 @@ final class GpuAttackEffects {
         time = age / MUZZLE_BLAST_SECONDS;
         point.set(muzzle).mulAdd(forward, size * (1 + time * 3));
         glare(point, size * (9 + time * 4), 1 - time * time, AMBER);
-        light(point.cpy(), 1.8f * (1 - time * time), MUZZLE_FIRE, size * 15);
+        light(point.cpy(), 2.6f * (1 - time * time), MUZZLE_FIRE, size * 20);
         for (int puff = 0; puff < 7; puff++) {
             float angle = seed + puff * 2.399963f;
             point.set(muzzle).mulAdd(forward, size * (.5f + time * (3 + puff * .6f)))

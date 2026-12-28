@@ -9,65 +9,75 @@ import java.nio.ByteBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
-/** Quarter-resolution heat radiance. Extract using the composite's depth and mask, then blur in two directions. */
+/**
+ * The camera's halo around lava, fire, lamps and weapons. Extract their light at quarter resolution using the composite's
+ * depth and mask, halve it down to a few dozen texels, then widen it back up level by level. The sum of the levels has a
+ * bright core and a long, faint tail.
+ */
 final class VulkanHeatGlow implements AutoCloseable {
     private static final int FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
+    private static final int LEVELS = 5;
     private final VulkanDevice gpu;
     private final VkDevice device;
     private final long[] pipelines = new long[3];
-    private final long[] frames = new long[2];
-    private VulkanScreenFilter blur;
+    /** The levels' light on the way down, then the wider light of every level but the last on the way up. */
+    private final VulkanImage[] images = new VulkanImage[2 * LEVELS - 1];
+    private final long[] frames = new long[images.length];
+    /** One step per image after the first, reading the level above it and, on the way up, its own light. */
+    private final VulkanScreenFilter[] steps = new VulkanScreenFilter[images.length - 1];
     private long pass;
-    private VulkanImage source, work;
     private int width, height;
 
     VulkanHeatGlow(VulkanDevice gpu, long cache, long layout, ByteBuffer vertex, VulkanComposite.Heat heat) {
         this.gpu = gpu;
         device = gpu.handle();
         try (var stack = MemoryStack.stackPush()) {
-            blur = new VulkanScreenFilter(gpu, 2, VK_FILTER_LINEAR);
-            pass = blur.colorPass(FORMAT, false, false);
+            for (int i = 0; i < steps.length; i++) { steps[i] = new VulkanScreenFilter(gpu, 2, VK_FILTER_LINEAR); }
+            pass = steps[0].colorPass(FORMAT, false, false);
             pipelines[0] = VulkanGraphicsPipeline.create(gpu, cache, pass, layout, vertex, heat.extract(),
                   VkPipelineVertexInputStateCreateInfo.calloc(stack).sType$Default(),
                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, null,
                   VkPipelineColorBlendAttachmentState.calloc(1, stack).colorWriteMask(15));
-            pipelines[1] = blur.pipeline(cache, pass, vertex, heat.horizontal(), false);
-            pipelines[2] = blur.pipeline(cache, pass, vertex, heat.vertical(), false);
+            pipelines[1] = steps[0].pipeline(cache, pass, vertex, heat.narrow(), false);
+            pipelines[2] = steps[0].pipeline(cache, pass, vertex, heat.widen(), false);
         } catch (RuntimeException | Error failure) {
             close();
             throw failure;
         }
     }
 
-    long sampler() { return blur.sampler(); }
+    long sampler() { return steps[0].sampler(); }
 
     /** The owner drains submissions before changing scene resolution or retiring this board. */
     VulkanImage prepare(MemoryStack stack, VulkanTarget target) {
         int w = (target.width() + 3) / 4;
         int h = (target.height() + 3) / 4;
-        if (source != null && width == w && height == h) { return source; }
+        int last = images.length - 1;
+        if (images[last] != null && width == w && height == h) { return images[last]; }
         releaseTargets();
         width = w;
         height = h;
         try {
             int usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-            source = new VulkanImage(gpu, w, h, FORMAT, usage, VK_IMAGE_ASPECT_COLOR_BIT);
-            work = new VulkanImage(gpu, w, h, FORMAT, usage, VK_IMAGE_ASPECT_COLOR_BIT);
             var result = stack.mallocLong(1);
-            var info = VkFramebufferCreateInfo.calloc(stack).sType$Default().renderPass(pass)
-                  .width(w).height(h).layers(1);
-            for (int i = 0; i < frames.length; i++) {
-                info.pAttachments(stack.longs((i == 0 ? source : work).view()));
-                check(vkCreateFramebuffer(device, info, null, result), "Create heat glow framebuffer");
+            var info = VkFramebufferCreateInfo.calloc(stack).sType$Default().renderPass(pass).layers(1);
+            for (int i = 0; i <= last; i++) {
+                images[i] = new VulkanImage(gpu, size(w, i), size(h, i), FORMAT, usage, VK_IMAGE_ASPECT_COLOR_BIT);
+                info.width(size(w, i)).height(size(h, i)).pAttachments(stack.longs(images[i].view()));
+                check(vkCreateFramebuffer(device, info, null, result), "Create glow framebuffer");
                 frames[i] = result.get(0);
+                if (i > 0) { steps[i - 1].inputs(images[i - 1], images[level(i)]); }
             }
-            blur.inputs(source, work);
-            return source;
+            return images[last];
         } catch (RuntimeException | Error failure) {
             releaseTargets();
             throw failure;
         }
     }
+
+    private static int level(int image) { return image < LEVELS ? image : 2 * (LEVELS - 1) - image; }
+
+    private static int size(int quarter, int image) { return Math.max(1, quarter >> level(image)); }
 
     void draw(MemoryStack stack, VkCommandBuffer cmd, VulkanTarget depth, long layout, long set, float[] field) {
         if (depth != null) { depth.filterDepth(stack, cmd, true); }
@@ -75,26 +85,23 @@ final class VulkanHeatGlow implements AutoCloseable {
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, stack.floats(field));
         VulkanGraphicsPipeline.viewport(cmd, width, height, stack);
         var info = VkRenderPassBeginInfo.calloc(stack).sType$Default().renderPass(pass);
-        info.renderArea().extent().set(width, height);
-        for (int i = 0; i < pipelines.length; i++) {
-            vkCmdBeginRenderPass(cmd, info.framebuffer(frames[i & 1]), VK_SUBPASS_CONTENTS_INLINE);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i]);
+        for (int i = 0; i < images.length; i++) {
+            if (i > 0) { steps[i - 1].bind(stack, cmd, size(width, i), size(height, i)); }
+            info.renderArea().extent().set(size(width, i), size(height, i));
+            vkCmdBeginRenderPass(cmd, info.framebuffer(frames[i]), VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i == 0 ? 0 : i < LEVELS ? 1 : 2]);
             vkCmdDraw(cmd, 3, 1, 0, 0);
             vkCmdEndRenderPass(cmd);
-            if (i == 0) {
-                if (depth != null) { depth.filterDepth(stack, cmd, false); }
-                blur.bind(stack, cmd, width, height);
-            }
+            if (i == 0 && depth != null) { depth.filterDepth(stack, cmd, false); }
         }
     }
 
     private void releaseTargets() {
-        for (int i = 0; i < frames.length; i++) {
+        for (int i = 0; i < images.length; i++) {
             vkDestroyFramebuffer(device, frames[i], null);
             frames[i] = 0;
+            if (images[i] != null) { images[i].close(); images[i] = null; }
         }
-        if (work != null) { work.close(); work = null; }
-        if (source != null) { source.close(); source = null; }
     }
 
     @Override
@@ -102,6 +109,6 @@ final class VulkanHeatGlow implements AutoCloseable {
         releaseTargets();
         for (long pipeline : pipelines) { vkDestroyPipeline(device, pipeline, null); }
         vkDestroyRenderPass(device, pass, null);
-        if (blur != null) { blur.close(); }
+        for (var step : steps) { if (step != null) { step.close(); } }
     }
 }

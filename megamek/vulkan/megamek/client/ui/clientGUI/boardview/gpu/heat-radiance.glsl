@@ -3,6 +3,8 @@
 // This is a radiance selection, not a material ID; sufficiently hot fire can share the camera halo.
 const float HEAT_FLOOR = 2.0;
 const float HEAT_FULL = 3.0;
+// A clipped channel says no more than that it is bright.
+const float LAMP_LIMIT = 3.0;
 float heatWeight(vec3 radiance) {
     float hot = smoothstep(HEAT_FLOOR, HEAT_FULL, radiance.r);
     float warm = 1.0 - smoothstep(0.18, 0.40, radiance.b / max(radiance.r, 0.0001));

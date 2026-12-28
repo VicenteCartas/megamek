@@ -14,7 +14,7 @@ import org.lwjgl.vulkan.*;
  * Fullscreen triangle over a completed scene. Fragment set 0 provides an optional table of 32-bit words at binding 0,
  * reversed depth at binding 1 (input attachment 0) and the encoded UNORM scene color at binding 2.
  * For a mask overlay, bindings 1 through 5 sample scene depth, mask IDs, mask depth, plume opacity and opaque depth.
- * For a heated scene, bindings 3 and 4 are the sampled depth and the quarter-resolution radiance.
+ * For a glowing scene, bindings 3 and 4 are the sampled depth and the quarter-resolution radiance.
  * Output linear color to the sRGB view. Depth and IDs are preserved.
  */
 public final class VulkanComposite implements AutoCloseable {
@@ -23,7 +23,7 @@ public final class VulkanComposite implements AutoCloseable {
     private static final int[] NO_TABLE = {};
     private static final int[] NO_FIELD = { 0 };
 
-    public record Heat(ByteBuffer extract, ByteBuffer horizontal, ByteBuffer vertical) { }
+    public record Heat(ByteBuffer extract, ByteBuffer narrow, ByteBuffer widen) { }
 
     private final VulkanDevice gpu;
     private final VkDevice device;
