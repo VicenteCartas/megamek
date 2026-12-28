@@ -127,7 +127,6 @@ final class GpuBoardTuning {
     /** Immutable snapshot read by the renderer each frame. */
     private BoardSwitches activeSwitches;
     private final CheckBox depthCues;
-    private final CheckBox vignette;
     private final CheckBox impactShake;
     /** The graphics card rows; null on computers without two cards to choose from. */
     private TuningChoice<GpuGraphicsCard> graphicsCard;
@@ -301,18 +300,6 @@ final class GpuBoardTuning {
             public void changed(ChangeEvent event, Actor actor) {
                 boolean enabled = depthCues.isChecked();
                 SwingUtilities.invokeLater(() -> GUIPreferences.getInstance().setBoardDepthCues(enabled));
-            }
-        });
-        vignette = checkbox(skin, "Vignette", "tuning-vignette");
-        // The saved choice (off until one is saved); like anti-aliasing, Defaults leaves it alone.
-        vignette.setChecked(GUIPreferences.getInstance().getBoardVignette());
-        descriptions.put(vignette, "Darkens the corners of the view a little, as a camera lens does. Prints"
-              + " never take it. The choice is saved for the next session.");
-        vignette.addListener(new ChangeListener() {
-            @Override
-            public void changed(ChangeEvent event, Actor actor) {
-                boolean enabled = vignette.isChecked();
-                SwingUtilities.invokeLater(() -> GUIPreferences.getInstance().setBoardVignette(enabled));
             }
         });
         impactShake = checkbox(skin, "Impact shake", "tuning-impact-shake");
@@ -1108,8 +1095,7 @@ final class GpuBoardTuning {
 
     /** The Display page's effective rendering choices. */
     BoardDisplaySettings displaySettings() {
-        return new BoardDisplaySettings(switches(), renderResolution(), antiAliasing(), normalMaps(), depthCues(),
-              vignette());
+        return new BoardDisplaySettings(switches(), renderResolution(), antiAliasing(), normalMaps(), depthCues());
     }
 
     /** The quality switches the controls hold: a preset's values or a Custom set. */
@@ -1127,11 +1113,6 @@ final class GpuBoardTuning {
     /** The haze that separates nearer surfaces from farther ones (GpuDepthCues). */
     boolean depthCues() {
         return depthCues.isChecked();
-    }
-
-    /** The lens vignette over the composited view (atmosphere-composite.frag). */
-    boolean vignette() {
-        return vignette.isChecked();
     }
 
     boolean impactShake() {

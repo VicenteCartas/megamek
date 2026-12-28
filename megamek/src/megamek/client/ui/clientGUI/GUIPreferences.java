@@ -254,7 +254,6 @@ public class GUIPreferences extends PreferenceStoreProxy {
     /** Whether the 3D board separates nearer surfaces from farther ones by a haze behind the view's focus. */
     public static final String BOARD_DEPTH_CUES = "BoardDepthCues";
     /** Whether the 3D board darkens the corners of the view like a camera lens. */
-    public static final String BOARD_VIGNETTE = "BoardVignette";
     public static final String BOARD_IMPACT_SHAKE = "BoardImpactShake";
     public static final String BOARD_GRASS = "BoardGrass";
     /** The 3D board's UI scale, a choice of its Tuning panel: the share (0.5 to 1) of the scale the window sets. */
@@ -704,7 +703,6 @@ public class GUIPreferences extends PreferenceStoreProxy {
         store.setDefault(BOARD_ANTI_ALIASING, "OFF");
         store.setDefault(BOARD_NORMAL_MAPS, true);
         store.setDefault(BOARD_DEPTH_CUES, false);
-        store.setDefault(BOARD_VIGNETTE, false);
         store.setDefault(BOARD_IMPACT_SHAKE, true);
         store.setDefault(BOARD_GRASS, true);
         store.setDefault(BOARD_UI_SCALE, 1f);
@@ -1457,15 +1455,6 @@ public class GUIPreferences extends PreferenceStoreProxy {
 
     public void setBoardDepthCues(boolean enabled) {
         store.setValue(BOARD_DEPTH_CUES, enabled);
-    }
-
-    /** Whether the 3D board's lens vignette is on. */
-    public boolean getBoardVignette() {
-        return store.getBoolean(BOARD_VIGNETTE);
-    }
-
-    public void setBoardVignette(boolean enabled) {
-        store.setValue(BOARD_VIGNETTE, enabled);
     }
 
     public boolean getBoardImpactShake() {

@@ -134,11 +134,6 @@ void main() {
         color = air + (1.0 - air.a) * color;
     }
     if (u_sunGlare.z > 0.0) color.rgb += shoulder(sunGlare());
-    if (lens.w > 0.0) {
-        // Approximate the display-space vignette in linear light within the same blend.
-        float gain = pow(vignetteGain(edge, lens.w), 2.2);
-        color = vec4(color.rgb * gain, 1.0 - (1.0 - color.a) * gain);
-    }
     if (color.a <= 0.0 && u_sunGlare.z <= 0.0) discard;
     outColor = color;
 }

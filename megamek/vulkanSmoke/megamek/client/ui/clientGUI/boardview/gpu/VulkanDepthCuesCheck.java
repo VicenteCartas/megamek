@@ -28,13 +28,11 @@ final class VulkanDepthCuesCheck {
         var board = view.board();
         var check = new VulkanDepthCuesCheck(view, camera, readback);
         board.atmosphere(BoardAtmosphere.DEFAULTS);
-        board.vignette(false);
         for (boolean perspective : new boolean[] { true, false }) {
             camera.setPerspective(perspective);
             camera.reset(board.scene());
             check.projection();
         }
-        check.vignette();
         check.colorGrading();
         camera.setTactical(true, board.scene());
         check.excluded("Tactical");
@@ -147,22 +145,6 @@ final class VulkanDepthCuesCheck {
         return changed;
     }
 
-    private void vignette() {
-        baseline();
-        view.board().vignette(true);
-        var result = frame(0);
-        geometry(result);
-        int center = height / 2 * width + width / 2;
-        if (result.get(center) != reference.get(center)) { throw new AssertionError("Vignette changed the center"); }
-        for (int i : new int[] { 0, width - 1, pixels - width, pixels - 1 }) {
-            if (brightness(result.get(i)) >= brightness(reference.get(i))) {
-                throw new AssertionError("Vignette did not darken corner " + i);
-            }
-        }
-        view.board().vignette(false);
-        if (!reference.equals(frame(0))) { throw new AssertionError("Vignette did not switch off"); }
-    }
-
     private IntBuffer grade(float balance, float tint, float saturation, float contrast) {
         view.board().tuneWeather(new GpuAtmosphere.Options(0, false, 0, 0, 0, 0, 0, 0, 0, 0,
               balance, tint, saturation, contrast));
@@ -210,9 +192,5 @@ final class VulkanDepthCuesCheck {
         view.board().tuneWeather(GpuAtmosphere.Options.DEFAULTS);
         if (!reference.equals(frame(0))) { throw new AssertionError("Resetting color did not restore the scene"); }
         System.out.printf("Verified white balance, tint, saturation, contrast and reset on %d pixels%n", pixels);
-    }
-
-    private static int brightness(int color) {
-        return (color & 255) + ((color >>> 8) & 255) + ((color >>> 16) & 255);
     }
 }

@@ -41,7 +41,7 @@ final class VulkanWeather implements AutoCloseable {
     private final Vector3 whiteBalanceShift = new Vector3();
     private final float[] gradeParameters = new float[32];
     private boolean scattering;
-    boolean depthCues, vignette;
+    boolean depthCues;
     private final Color haze = new Color();
     private final float[] lens = new float[16];
     private boolean focused;
@@ -218,15 +218,12 @@ final class VulkanWeather implements AutoCloseable {
             calls += glow(cmd, target, visibility, exposure);
             glow = false;
         }
-        // The vignette follows display contrast. Without a grade it can stay in the cheaper weather blend.
         float night = showWeather ? source.nightVision(settings.moonlight()) : 0;
         boolean grading = glow || night > 0 || !whiteBalanceShift.isZero() || options.saturation() != 1
               || options.contrast() != 1 || flash.intensity() > 0;
-        boolean blendVignette = vignette && !grading;
-        if (measure || scatter || blendVignette || flare > 0) {
+        if (measure || scatter || flare > 0) {
             lens[7] = measure ? GpuDepthCues.STRENGTH : 0;
             lens[10] = scatter ? 1 : 0;
-            lens[11] = blendVignette ? 1 : 0;
             volumes.draw(cmd, target, layer, inverse.val, lens, measure, field);
             calls++;
         }
@@ -238,7 +235,6 @@ final class VulkanWeather implements AutoCloseable {
             gradeParameters[0] = whiteBalanceShift.x;
             gradeParameters[1] = whiteBalanceShift.y;
             gradeParameters[2] = whiteBalanceShift.z;
-            gradeParameters[3] = vignette ? 1 : 0;
             gradeParameters[4] = options.saturation() - 1;
             gradeParameters[5] = options.contrast() - 1;
             gradeParameters[6] = night;

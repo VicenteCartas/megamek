@@ -7,7 +7,6 @@ layout(binding=4) uniform sampler2D u_heatGlow;
 #endif
 layout(push_constant) uniform ColorGrade {
     vec3 u_whiteBalanceShift;
-    float u_vignette;
     vec2 u_colorAdjust;
     float u_nightVision;
     vec4 u_flash;
@@ -25,7 +24,7 @@ void main() {
 #ifdef HEAT_GLOW
     vec3 glow = texture(u_heatGlow, uv).rgb;
     // On a clear or hazy day the halo is all this pass adds. Most of the screen has none.
-    if (glow == vec3(0.0) && u_nightVision == 0.0 && u_flash.r == 0.0 && u_vignette == 0.0
+    if (glow == vec3(0.0) && u_nightVision == 0.0 && u_flash.r == 0.0
           && u_colorAdjust == vec2(0.0) && u_whiteBalanceShift == vec3(0.0)) discard;
 #endif
     vec4 scene = texelFetch(u_color, ivec2(gl_FragCoord.xy), 0);
@@ -39,8 +38,6 @@ void main() {
     linear += glow * (onBoard ? u_heatGlowStrength * scene.a : 0.0);
 #endif
     if (u_flash.r > 0.0) linear += flashGlare(vec2(uv.x, 1.0 - uv.y), u_flash, u_flashCentre);
-    vec3 display = displayScene(linear);
-    display *= vignetteGain((uv - 0.5) * 2.0, u_vignette);
     // The destination is the sRGB view of the scene attachment.
-    outColor = vec4(toLinear(display), scene.a);
+    outColor = vec4(toLinear(displayScene(linear)), scene.a);
 }
