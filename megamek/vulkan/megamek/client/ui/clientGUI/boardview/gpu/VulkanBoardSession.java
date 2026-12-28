@@ -2,6 +2,7 @@
 package megamek.client.ui.clientGUI.boardview.gpu;
 
 import static megamek.client.ui.clientGUI.boardview.gpu.VulkanSpirv.shader;
+import static org.lwjgl.vulkan.VK11.VK_FALSE;
 import static org.lwjgl.vulkan.VK11.VK_TRUE;
 
 import java.io.Closeable;
@@ -23,6 +24,8 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
     private static final int SHADOW_SIZE = 2048;
     // mesh.frag specialization 0. The default range also accepts terrain and Classic tiles.
     private static final int MODELS = 1, FOLIAGE = 2, PLAIN_FOLIAGE = 3;
+    // The share of the triangles in mesh.vert.
+    static final int SOLID = 1, HOLES = 2;
 
     record Filters(VulkanSmaa smaa, VulkanFsr fsr, VulkanHexInk ink, Shadows shadows, long cache) { }
 
@@ -299,6 +302,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
             boolean crystals = revision.textures().crystals();
             var modelVertex = crystals ? shader("crystal.vert") : vertex;
             var fragment = shader(crystals ? "crystal.frag" : "mesh.frag");
+            var early = shader(crystals ? "early-crystal.frag" : "early-mesh.frag");
             int foliageRange = revision.treeSurfaceTable() ? FOLIAGE : PLAIN_FOLIAGE;
             // Trees follow all solid models. Use the same shading path for their translucent edges
             // unless the edge pass also contains an earlier cutout such as a building decoration.
@@ -350,9 +354,13 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                         modelVertex, fragment, false);
                   var models = revision.modelRanges().length == 0 ? null
                         : VulkanMeshPass.specialized(gpu, cache.handle(), target.renderPass(), materials,
-                              modelVertex, fragment, MODELS);
+                              modelVertex, early, MODELS, VK_FALSE, SOLID);
+                  var solids = VulkanMeshPass.specialized(gpu, cache.handle(), target.renderPass(), materials,
+                        modelVertex, early, 0, VK_FALSE, SOLID);
+                  var cutouts = VulkanMeshPass.specialized(gpu, cache.handle(), target.renderPass(), materials,
+                        modelVertex, fragment, 0, VK_FALSE, HOLES);
                   var occluders = hasBuildings ? VulkanMeshPass.occluders(gpu, cache.handle(), target.renderPass(),
-                        materials, shader("depth-mesh.vert"), shader("depth-mesh.frag")) : null;
+                        materials, shader("depth-mesh.vert"), 0, VK_FALSE, SOLID) : null;
                   var foliage = revision.trees().firstDraw() == revision.meshDraws() ? null
                         : VulkanMeshPass.specialized(gpu, cache.handle(), target.renderPass(), materials,
                               modelVertex, fragment, foliageRange);
@@ -360,6 +368,8 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                         cache.handle(), target.renderPass(), materials, vertex, shader("road.frag"), 0) : null;
                   var depth = new VulkanMeshPass(gpu, cache.handle(), shadow.renderPass(), materials,
                         shader("shadow.vert"), shader("shadow.frag"), true);
+                  var solidShadow = new VulkanMeshPass(gpu, cache.handle(), shadow.renderPass(), materials,
+                        shader("shadow.vert"), null, true);
                   var impostors = revision.firstMagma() == revision.meshDraws() ? null
                         : new VulkanMeshPass(gpu, cache.handle(), target.renderPass(), materials,
                               shader("impostor.vert"), shader("impostor.frag"), false);
@@ -387,11 +397,13 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                         : new VulkanCover(gpu, cache.handle(), target.renderPass(), materials, revision, offsets);
                   var board = VulkanBoardRenderer.install(gpu, commands, camera, revision,
                         new VulkanBoardRenderer.Passes(
-                              new VulkanBoardRenderer.Terrain(visibility, mesh, roads, cover, models, foliage,
+                              new VulkanBoardRenderer.Terrain(visibility, mesh, solids, roads, cover, models,
+                                    cutouts, foliage, () -> VulkanMeshPass.primed(gpu, cache.handle(), target.renderPass(),
+                                          materials, modelVertex, early, foliageRange),
                                     impostors, fringe, occluders),
                               new VulkanBoardRenderer.Liquids(volcanic, magma, shimmer, waves, ice, water, spray),
                               glass, edges, paneEdges, new VulkanBoardRenderer.Actors(units, tokens, ghost, unitDepth),
-                              shadow, depth, background, filters, weather, effects ? combat : null, damage),
+                              shadow, depth, solidShadow, background, filters, weather, effects ? combat : null, damage),
                         offsets, retain ? assets.geometry : null)) {
                 board.prepareOcclusion();
                 if (dynamic) { units.casualtyPass(gpu, cache.handle(), target, materials); }

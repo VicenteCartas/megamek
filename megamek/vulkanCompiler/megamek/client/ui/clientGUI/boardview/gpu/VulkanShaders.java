@@ -68,6 +68,10 @@ public final class VulkanShaders {
             file = file.replace("fade.", "mesh.");
             prefix += "#define FADE_PASS\n";
         }
+        if (file.startsWith("early-")) {
+            file = file.substring("early-".length());
+            prefix += "#define EARLY_DEPTH\n";
+        }
         boolean crystal = file.startsWith("crystal.");
         if (crystal) {
             file = file.replace("crystal.", "mesh.");
@@ -497,7 +501,8 @@ public final class VulkanShaders {
                 compiler.compile(name + ".vert", shaderc_vertex_shader, mesh("mesh.vert", shadow));
                 compiler.compile(name + ".frag", shaderc_fragment_shader, mesh("mesh.frag", shadow));
             }
-            for (String name : new String[] { "crystal.vert", "crystal.frag", "impostor.vert", "impostor.frag",
+            for (String name : new String[] { "crystal.vert", "crystal.frag", "early-mesh.frag", "early-crystal.frag",
+                  "impostor.vert", "impostor.frag",
                   "transmission.vert", "transmission.frag", "ice.vert", "ice.frag", "ice-coat.frag",
                   "water.vert", "water.frag", "magma.vert", "magma.frag", "eid.vert", "eid.frag",
                   "unit.vert", "unit.frag", "casualty.vert", "casualty.frag", "map.vert", "map.frag", "cover.frag",

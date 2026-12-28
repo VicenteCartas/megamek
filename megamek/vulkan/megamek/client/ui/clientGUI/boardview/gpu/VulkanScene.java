@@ -196,7 +196,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
           VulkanMagma magma, VulkanIce.Plan ice, VulkanMaterials.Water water,
           BoundingBox[] waterBoxes, BoundingBox[] iceBoxes, Map<Coords, BoardFlow.Current> currents,
           VulkanWater.Spray spray, VulkanFlags flags,
-          VulkanTrees trees, BitSet transmitting, BitSet fading, VulkanLod.Group[] groups,
+          VulkanTrees trees, BitSet transmitting, BitSet fading, BitSet cutout, VulkanLod.Group[] groups,
           Map<Coords, BoundingBox> roofs, VulkanElevators elevators, VulkanCutaways cutaways, VulkanFalls falls,
           BoardAtmosphere.Settings atmosphere, VulkanMaterials.Cover cover, GroundCoverPlan planting,
           VulkanReeds.Plan reeds, BoardSkyVisibility.Field sky, VulkanLocalLights.Visibility lights,
@@ -210,6 +210,28 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
             if (params.length == 0 || params[DESERT_SLOT] < 0) { return 0; }
             return params[HARDPAN_SLOT] < 0 ? 1 : 2;
         }
+    }
+
+    /**
+     * Draws with any triangle whose coverage only the depth passes' fragment stage can tell (mesh.frag).
+     * Read them before the wireframe and the geometry sections move the indices to their device addresses.
+     */
+    private static BitSet cutouts(float[] vertices, int[] indices, List<Draw> draws, int ground, int end) {
+        var result = new BitSet(end);
+        for (int i = 0; i < end; i++) {
+            var draw = draws.get(i);
+            for (int at = draw.start(); at < draw.start() + draw.count(); at++) {
+                int vertex = 16 * (draw.base() + indices[at]);
+                // A negative layer is mixed ground, whose tags are no cutoff.
+                if (vertices[vertex + 15] >= 0 && (vertices[vertex + 14] != 0 || vertices[vertex + 13] == SKY)) {
+                    result.set(i);
+                    break;
+                }
+            }
+        }
+        // Clustering the flat tops reorders the ground. One sky plane then speaks for all of it.
+        if (result.previousSetBit(ground - 1) >= 0) { result.set(0, ground); }
+        return result;
     }
 
     /** {@code projected}: rock, which takes its material from the ground's projections instead of UVs of its own. */
@@ -2603,6 +2625,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         int[] order = indices.shrink();
         load.check();
         var points = vertices.shrink();
+        var cutout = cutouts(points, order, draws, firstRoad, meshDraws);
         // EID reuses the indexed stream through the last physical pane. Leave the entire water and
         // decal tail out of its storage windows on boards without glass.
         int wireDraws = firstPane == draws.size() ? opaqueDraws : draws.size();
@@ -2641,7 +2664,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         return new Revision(picking, batch, textures, atlas, terrain.toArray(), terrainMetalMaps, projectedOnly,
               altitudeLayers, scorch, extent, firstRoad, afterRoad, plain, modelRanges.toArray(), treeSurfaceTable,
               meshDraws, firstMagma, opaqueDraws, draws.size() - firstTranslucent, paintDraws, volcanic, frozen, liquid,
-              waterBoxes, iceBoxes, currents, water.spray(), flags, trees, transmitting, fading,
+              waterBoxes, iceBoxes, currents, water.spray(), flags, trees, transmitting, fading, cutout,
               groups.toArray(VulkanLod.Group[]::new),
               Collections.unmodifiableMap(roofs), elevators, cutaways, falls, atmosphere, groundCover, planting, reeds, sky,
               visibility, scenery.geysers(), scenery.spores());

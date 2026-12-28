@@ -483,6 +483,44 @@ packs buildings and ground for about 5 s and textures for about 1 s. The workers
 fitted concrete outline (`BoardConcrete`) is built once by one worker while the others wait, about 1.5 s, and the Java
 compiler keeps about four cores busy through the first load of a session.
 
+## Models test depth before they shade (2026-12-28)
+
+`mesh.frag` can discard, and a pass that also writes depth then has to test it after the shader. The RTX shaded every hidden wall of a city
+in full, although the occlusion pre-pass already held the nearest depth. The colour pass now draws models in two shares, chosen by a
+specialization constant in `mesh.vert`:
+
+- **Solid triangles of settled instances** discard nothing. They ask for early tests and write depth, so the first of coplanar surfaces still
+  wins.
+- **Cutouts, open sky and both levels of a detail switch** have holes. They keep the late test and write depth, so there too the first of coplanar
+  surfaces wins.
+
+Trees, shrubs and fungi are mostly cutouts and draw in one pass. Two passes cost the Iris Xe 3 ms of vertex work. After a pre-pass they test early
+for exactly its depth and never write (`VulkanMeshPass.primed`), so the empty part of a leaf card is not shaded either. Without one (occlusion off,
+tactical board, mirror images) they keep the late test.
+`VulkanScene.Revision.cutout()` marks the draws with holes, so a city's solid models are not walked twice.
+
+RTX 4070 Laptop, 3840x2160, High, whole GPU frame in milliseconds:
+
+| View | Before | After | Pre-pass in shares |
+| --- | ---: | ---: | ---: |
+| `48x48.board`, close | 15.8 | 10.3 | 9.2 |
+| `48x48.board`, middle distance | 28.4 | 18.4 | 18.5 |
+| `48x48.board`, middle distance at night | 26.8 | 15.8 | 14.7 |
+| `48x48.board`, whole board | 22.5 | 17.6 | 16.8 |
+| `16x17 Grassland 3`, close | 26.7 | 24.0 | 23.6 |
+| `16x17 Grassland 3`, whole board | 15.7 | 14.1 | 13.9 |
+
+The last column comes from a later run, in which the middle distance took 19.9 ms before that change.
+
+The Iris Xe at 1920x1080 stays level within its spread of about 3 ms. Two more pipelines are built at install, about one second more on the RTX
+with an empty driver cache.
+
+The pre-pass draws the same shares (`VulkanBoardRenderer.drawShares`). Its solid triangles have no fragment stage. A fixed depth bias leaves them and
+the props' holes four steps (about 1.7 mm) behind their surface, so the first of coplanar ones wins the strict test of the color pass, which writes the
+exact depth. Impostors compute their depth in the shader and step it back there. Plants store their exact depth. Where two leaf cards lie at exactly
+the same depth, the last one drawn shows: single pixels, up to 0.02 % of a forest view. Solid shadow casters and the occluders of Medium and Low have
+no fragment stage either.
+
 ## Preparation and replacement
 
 `BoardSource` publishes immutable scene/frame data. `GpuTerrain` captures that

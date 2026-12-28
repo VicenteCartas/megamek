@@ -35,6 +35,9 @@ layout(location=10) flat out vec2 stoneTurn;
 #if !defined(SOIL_PASS) && !defined(LIQUID_PASS)
 #define CROWN_WIND
 layout(location=13) in vec4 crownWavesData;
+// The triangles this pipeline draws: 0 for all, 1 for the solid ones of settled instances, 2 for the rest: cutouts,
+// open sky and both levels of a dissolve. Their holes rule out a depth write before the fragment stage.
+layout(constant_id=2) const int share = 0;
 #endif
 #if !defined(SHADOW_PASS) && !defined(CAMERA_DEPTH) && !defined(LIQUID_PASS)
 layout(location=12) flat out vec2 structure;
@@ -47,6 +50,10 @@ void main() {
     if (material.z <= 1.0) { gl_Position = vec4(0.0, 0.0, -1.0, 1.0); return; }
 #endif
 #ifdef CROWN_WIND
+    if (share != 0) {
+        bool holes = turn.w != 0.0 || material.w >= 0.0 && (material.z != 0.0 || material.y == -10.0);
+        if (holes == (share == 1)) { gl_Position = vec4(0.0, 0.0, -1.0, 1.0); return; }
+    }
     precise vec3 placed = boardPoint(place, turn, crownWavesData, recordData, position);
 #else
     precise vec3 placed = placePoint(place, turn, position);
