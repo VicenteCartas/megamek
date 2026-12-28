@@ -136,15 +136,17 @@ The 3D views then take a film's response (`Lighting.filmGain`, `contrast` and `s
   the slope in a hill's shadow stays visible. It needs lit ground to work against, so it ends at night, and under a
   closed sky with a low sun.
 - *Split tone.* The deepened shades turn cool, at the luminance of a grey surface, and set off the warm lights. Water
-  leaves it out and keeps the colours of its depths. Without air there is no blue sky to fill the shade, so there is
-  none.
+  leaves it out and keeps the colours of its depths. Snow shows the blue of its shade by itself, and without air there
+  is no blue sky to fill the shade, so neither takes it.
 
 Refraction undoes it (`undeveloped`, within a few percent) to read the board through water. The night takes half of the
 split tone. The Tactical View and the previews keep the plain levels.
 
-Rain, snow and hail close the sky (`overcast`): the beam loses up to 35% of its light and most of its colour, and
-the skylight turns grey. The cloud field above still draws its own shadows. Clouds without precipitation,
-haze and fog leave the light alone.
+Rain, snow and hail close the sky (`overcast`): the beam loses up to 35% of its light and most of its colour, and the
+skylight turns grey. The cloud field above still draws its own shadows. Clouds without precipitation, haze and fog
+leave the light alone. Rain clouds are thinnest toward the sun (`RAIN_SKY` in `environment-lighting.glsl`): level
+ground keeps its light, wet ground and roads shine on that side, and steps that face away lie in shade. Corners and
+the ground under trees are darker too, because the sky gives almost all of the light. Open water keeps its even sky.
 
 Scene material evaluation, interpolation and
 blending stay linear. Exact piecewise sRGB conversion is shared by `GpuColor`
@@ -166,15 +168,14 @@ Imported glTF factors and vertex colors are already linear; `GpuLinearColors`
 marks that contract. Procedural display-authored vertex colors decode before
 interpolation. Packed vertex metadata is explicitly excluded.
 
-The illustrated background retains UI-authored color interpolation in
-`BoardAtmosphere.skyPalette`. Its display mapping is confined to the background;
-it is decoded for linear scene composition and encoded with the final frame.
+The illustrated background retains UI-authored color interpolation in `BoardAtmosphere.skyPalette`. Its display
+mapping is confined to the background; it is decoded for linear scene composition and encoded with the final frame.
 Both camera modes use the screen-height gradient around the finite board. Behind a board seen from above it is a
-backcloth (`SkyPalette.backcloth`): the same colours, darker and greyer, so that the lit board stands out. Free Flight
-shows the sky itself, and the Tactical View its own fixed colours.
-Time and clouds change its endpoints; taint keeps its lower band at night and
-twilight while preserving endpoint luminance. These colors do not illuminate
-materials. The native compositor checks the authored palette in both cameras.
+backcloth (`SkyPalette.backcloth`): the same colours, darker and greyer, so that the lit board stands out. `BACKCLOTH`
+alone sets how much, and 0 gives the sky's own colours. Free Flight shows the sky itself, and the Tactical View its
+own fixed colours. Time and clouds change its endpoints; taint keeps its lower band at night and twilight while
+preserving endpoint luminance. These colors do not illuminate materials. The native compositor checks the authored
+palette in both cameras.
 
 The generated incident environment instead uses world directions and linear
 radiance. Its upper hemisphere supplies diffuse and roughness-filtered specular

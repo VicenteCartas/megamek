@@ -333,8 +333,11 @@ void settledSnow(vec3 face, inout vec3 pigment, inout float rough, inout vec3 no
 // Some rooms are dim and some are bright, some warm and some cool.
 vec3 roomLight(vec3 face) {
     vec2 p = vec2(dot(world.xy, vec2(-face.y, face.x)), world.z) / u_boardScale.z;
-    vec2 room = smoothstep(.38, .62, textureLod(u_surfaceNoise, rainNoiseAt(p / 60.0), 0.0).rg);
-    return mix(.2, 1.0, room.r) * mix(vec3(1.1, .78, .5), vec3(.85, 1.0, 1.7), room.g);
+    vec2 room = textureLod(u_surfaceNoise, rainNoiseAt(p / 60.0), 0.0).rg;
+    // Whole buildings differ too, or a city seen from afar is all one amber.
+    room.g += textureLod(u_surfaceNoise, rainNoiseAt(world.xy / u_boardScale.z / 700.0), 0.0).b - .5;
+    room = smoothstep(.38, .62, room);
+    return mix(.2, 1.0, room.r) * mix(vec3(1.15, .66, .36), vec3(.8, 1.0, 1.8), room.g);
 }
 #endif
 

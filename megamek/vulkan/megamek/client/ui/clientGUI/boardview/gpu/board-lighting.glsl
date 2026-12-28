@@ -226,6 +226,7 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
     vec3 indirect = ambient * occlusion + reflection * tip;
 #else
     float diffuseAO = min(occlusion, skyOcclusion);
+    diffuseAO *= mix(1.0, diffuseAO, u_wetness); // Under rain clouds almost all light is the sky's.
     vec3 indirect = ambient * diffuseAO + reflection * occlusion;
 #endif
 #ifdef THIN_LIGHTING

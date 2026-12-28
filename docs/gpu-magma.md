@@ -177,9 +177,9 @@ a visible neighbour. The final composite retains its normal FoV treatment.
 
 Lamps, lit windows, fires, weapons and explosions share the halo (`GpuAtmosphere.lampFloor`, `lampGlow`). At night
 everything brighter than any moonlit ground glows. By day only light above whatever the sun lights does, while weapons
-fire. The warm part of a lamp's light spreads furthest. Lit windows differ from room to room in brightness and in warmth
-(`roomLight` in `mesh.frag`); the artwork alone decides which windows are lit. The quality switch **Light glow** (`BoardSwitch.LIGHT_GLOW`) turns
-these off and is off in Low; lava keeps its halo.
+fire. The warm part of a lamp's light spreads furthest. Lit windows differ in brightness and in warmth from room to
+room and from building to building (`roomLight` in `mesh.frag`); the artwork alone decides which windows are lit. The
+quality switch **Light glow** (`BoardSwitch.LIGHT_GLOW`) turns these off and is off in Low; lava keeps its halo.
 
 The halo models camera glare. Its warm-radiance selector is an approximation rather than a material
 mask: sufficiently bright warm fire may also glow on a molten board, while ordinary

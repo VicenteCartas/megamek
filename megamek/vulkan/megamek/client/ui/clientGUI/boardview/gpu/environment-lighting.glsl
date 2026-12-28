@@ -2,6 +2,7 @@
 // Analytic split-sum lighting with optional directional sky reflections.
 
 #ifdef importedEnvironmentFlag
+const float RAIN_SKY = .9, RAIN_SHINE = 2.5;
 vec3 imageEnvironment(vec3 direction, float roughness) {
     float longitude = dot(direction.xy, direction.xy) > 1e-12 ? atan(direction.y, direction.x) : 0.0;
     vec2 uv = vec2(longitude / (2.0 * PI) + .5,
@@ -56,6 +57,11 @@ vec3 diffuseReflectance(vec3 normal, vec3 light, vec3 view, float roughness, vec
 vec3 environmentRadiance(vec3 direction, float roughness, vec3 ground, vec3 fallbackSky) {
 #ifdef importedEnvironmentFlag
     if (u_environmentGain >= 0.0) return imageEnvironment(direction, roughness);
+#ifndef WATER_PASS
+    // Rain clouds are thinnest toward the sun: wet ground shines on that side, and steps that face away lie in shade.
+    float sunward = -dot(direction.xy, normalize(u_light[2].xyz).xy), shine = max(sunward, 0.0);
+    fallbackSky *= 1.0 + u_wetness * (RAIN_SKY * sunward + RAIN_SHINE * (1.0 - roughness) * shine * shine);
+#endif
 #endif
     fallbackSky *= .9; // Level with the prefiltered sky's mean over a board's lit ground.
     return mix(ground, fallbackSky, clamp(direction.z * .5 + .5, 0.0, 1.0));

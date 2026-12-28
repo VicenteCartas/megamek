@@ -87,6 +87,8 @@ final class BoardAtmosphere {
     private static final float FILM_GAIN = 1.8f, NIGHT_GAIN = 1.6f;
     private static final float FILM_CONTRAST = .62f;
     private static final float NIGHT_SPLIT = .5f;
+    /** How much darker and greyer the space behind the board is than the sky it stands for. 0 shows the sky's own blue. */
+    private static final float BACKCLOTH = .45f;
     /** Under rain, snow or hail the closed deck takes this share of the beam and greys the skylight. */
     private static final float DECK_SHADE = .35f;
     private static final Color DECK_TINT = rgb(.97f, 1, 1.09f);
@@ -247,9 +249,13 @@ final class BoardAtmosphere {
             return FILM_CONTRAST * sunny() * (1 - overcast * (1 - smooth(.2f, .6f, -direction.z)));
         }
 
-        /** The film cools the shades. Shade is blue under a sky, so it leaves them alone without air. */
-        float split() {
-            return MathUtils.lerp(NIGHT_SPLIT, 1, sunny()) * (skySource == null ? 1 : Math.min(1, skySource.density()));
+        /**
+         * The film cools the shades. Snow shows the blue of its shade by itself, under a closed sky everything is shade,
+         * and without air there is no blue sky to light it.
+         */
+        float split(float brightGround, float overcast) {
+            float air = skySource == null ? 1 : Math.min(1, skySource.density());
+            return MathUtils.lerp(NIGHT_SPLIT, 1, sunny()) * (1 - brightGround) * (1 - .5f * overcast) * air;
         }
 
         /** Exposure that goes with {@link #contrast}. {@link #brightGround} closes the aperture again. */
@@ -694,12 +700,14 @@ final class BoardAtmosphere {
     record SkyPalette(Color sky, Color horizon, Color taint, float taintStrength) {
         /** The same sky behind a board seen from above: darker and greyer than the board, which stands lit in front of it. */
         SkyPalette backcloth() {
-            return new SkyPalette(backcloth(sky, .58f), backcloth(horizon, .72f), taint, taintStrength);
+            return new SkyPalette(backcloth(sky, 1 - .95f * BACKCLOTH), backcloth(horizon, 1 - .6f * BACKCLOTH),
+                  taint, taintStrength);
         }
 
         private static Color backcloth(Color color, float light) {
-            float grey = .45f * luminance(color);
-            return rgb(light * (grey + .55f * color.r), light * (grey + .55f * color.g), light * (grey + .55f * color.b));
+            float grey = luminance(color);
+            return rgb(light * MathUtils.lerp(color.r, grey, BACKCLOTH), light * MathUtils.lerp(color.g, grey, BACKCLOTH),
+                  light * MathUtils.lerp(color.b, grey, BACKCLOTH));
         }
     }
 

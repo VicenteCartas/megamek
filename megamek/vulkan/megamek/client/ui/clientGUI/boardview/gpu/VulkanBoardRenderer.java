@@ -814,14 +814,15 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         boolean softShadows = switches.on(BoardSwitch.CONTACT_SHADOWS);
         float grassPixels = cover == null ? 0 : cover.grassPixels();
         var radiance = background.radiance(sourceLight.environmentImage());
-        float contrast = board.tactical() ? 0 : sourceLight.contrast(BoardAtmosphere.overcast(atmosphere));
+        float overcast = BoardAtmosphere.overcast(atmosphere);
+        float contrast = board.tactical() ? 0 : sourceLight.contrast(overcast);
         float daylight = tacticalShadow ? BoardAtmosphere.TACTICAL.daylight() : sourceLight.daylight();
         materials.lighting(cmd, light, camera.camera, nearShadow, shadowCrop, clouds, projection,
               coverParameters, phase, grassPixels, daylight, contrast,
               normalMaps, switches.on(BoardSwitch.ROCK_RELIEF), specularAA, softShadows);
         materials.environment(radiance, sourceLight.environmentGain());
         float[] tints = GpuColor.gains(scene().tint());
-        tints[3] = board.tactical() ? 0 : sourceLight.split();
+        tints[3] = board.tactical() ? 0 : sourceLight.split(brightGround, overcast);
         materials.boardView(BoardGeometry.gridShade(), detailTime, tints);
         int[] hidden = lights == null ? null : lights.hidden(units.scene().fieldOfView());
         flashes.write(materials, hidden, combat == null ? List.of() : combat.lights());
