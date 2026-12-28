@@ -250,7 +250,8 @@ final class BoardAtmosphere {
             // that a meadow is as bright in the morning as at noon. Under a closed sky the gloom stays.
             float low = (float) Math.pow(-direction.z,
                   film.lowSun() * (ADAPTATION - 1) * day / film.gain() * (1 - overcast));
-            return MathUtils.lerp(look.night().gain(), day * low, sunny());
+            // Even in stops, so that the picture darkens at one pace through the dusk.
+            return (float) (Math.pow(look.night().gain(), 1 - sunny()) * Math.pow(day * low, sunny()));
         }
 
         /** Local preview controls leave the visible sky and the atmospheric palette alone. */
