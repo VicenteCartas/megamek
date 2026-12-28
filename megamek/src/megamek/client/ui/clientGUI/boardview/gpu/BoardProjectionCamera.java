@@ -8,6 +8,16 @@ final class BoardProjectionCamera extends Camera {
     /** How far the orbit pivot lies ahead along the view; BoardCamera sets it as it places the camera. */
     float pivotDepth;
 
+    /** The view being drawn: its axes and scale, the pixels of its scene, and its offset. */
+    final float[] held = new float[13];
+    /** Whole pixels it was moved by since. */
+    int panX, panY;
+    /** Whether it has been turning or zooming for a few frames, or shakes from an impact. */
+    boolean restless;
+    private int turned;
+    private boolean shaken;
+    private float drawnX, drawnY;
+
     BoardProjectionCamera() { fieldOfView = BoardCamera.DEFAULT_FIELD_OF_VIEW; }
 
     /**
@@ -42,11 +52,57 @@ final class BoardProjectionCamera extends Camera {
         view.translate(-position.x, -position.y, -position.z);
         combined.set(projection);
         Matrix4.mul(combined.val, view.val);
+        shaken = pixelsX != 0 || pixelsY != 0;
+        if (!perspective && !shaken && holds()) {
+            panX = pan(0);
+            panY = pan(1);
+        }
         if (updateFrustum) {
             invProjectionView.set(combined);
             Matrix4.inv(invProjectionView.val);
             updateFrustum();
         }
+    }
+
+    /**
+     * The renderer draws this view now. While only its position changes it moves by whole pixels from here, so that a pan
+     * shows the same pixels of the ground again (VulkanGroundStore). The pose stays exact: nothing drifts, and a view that
+     * turns, zooms or jumps is drawn just where it is.
+     */
+    void hold(int width, int height) {
+        boolean changed = !shaken && (!holds() || held[9] != width || held[10] != height);
+        turned = changed ? turned + 1 : 0;
+        restless = shaken || turned > 3;
+        if (shaken) { return; }
+        drawnX = combined.val[Matrix4.M03];
+        drawnY = combined.val[Matrix4.M13];
+        if (!changed) { return; }
+        for (int i = 0; i < 9; i++) { held[i] = combined.val[i / 3 * 4 + i % 3]; }
+        held[9] = width;
+        held[10] = height;
+        held[11] = drawnX;
+        held[12] = drawnY;
+        panX = panY = 0;
+    }
+
+    /** Whether the view only moved since the last frame, by less than half a picture. A jump shows other ground. */
+    private boolean holds() {
+        for (int i = 0; i < 9; i++) {
+            if (held[i] != combined.val[i / 3 * 4 + i % 3]) { return false; }
+        }
+        return Math.abs(combined.val[Matrix4.M03] - drawnX) < 1 && Math.abs(combined.val[Matrix4.M13] - drawnY) < 1;
+    }
+
+    private int pan(int axis) {
+        int offset = Matrix4.M03 + axis;
+        float pixels = .5f * held[9 + axis], moved = (combined.val[offset] - held[11 + axis]) * pixels;
+        // An orbit first moves its pivot along the view. That is no pan, but leaves rounding errors here.
+        if (Math.abs(moved) < .05f) { return 0; }
+        int steps = Math.round(moved);
+        float whole = held[11 + axis] + steps / pixels;
+        projection.val[offset] += whole - combined.val[offset];
+        combined.val[offset] = whole;
+        return steps;
     }
 
     /** Editor previews and side views need both the pick inverse and frustum after positioning their camera. */

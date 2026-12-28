@@ -88,6 +88,8 @@ void waterLight(sampler2DArray detail, vec3 face, vec3 wx, vec3 wy, vec2 profile
     }
 }
 
+bool moving = false; // Whether waves, spray or wind move this ground, now or in other weather. VulkanGroundStore omits it.
+
 // Pigment stays dark after the reflective film drains. Reconstruct the last wash from the same
 // phase as the breakers so pause, rewind and camera motion need no persistent wetness buffer.
 vec4 shoreWetting(vec3 position, vec3 normal, vec2 profile, int owner, float rim, float pixel,
@@ -107,6 +109,7 @@ vec4 shoreWetting(vec3 position, vec3 normal, vec2 profile, int owner, float rim
         spray = cliffSpray(owner, pool);
         // Taller falls throw spray higher. A wind blowing into the cliff carries more mist onto it.
         if (spray > 0.0) {
+            moving = true; // The wind decides how far up the wall it goes.
             ivec2 source = ivec2((owner - 1) / u_board.y, (owner - 1) % u_board.y);
             float drop = round(boardHex(source).a * 255.0) - 64.0 - level;
             float drift = dot(normal.xy, u_seaWind.xy) * u_seaWind.z;
@@ -116,6 +119,7 @@ vec4 shoreWetting(vec3 position, vec3 normal, vec2 profile, int owner, float rim
         }
     }
     if (above < -.55 || above > (2.3 + 9.0 * spray) * tall) return vec4(0.0);
+    moving = true;
 
     vec2 grain = (position.xy + position.z * vec2(.57, -.82)) / u_metre;
     float patchiness = biomeNoise(grain * 1.6) - .5;

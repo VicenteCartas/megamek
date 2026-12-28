@@ -81,6 +81,7 @@ FieldFloor fieldFloor(vec2 worldXY, vec2 dx, vec2 dy, float pixelSize, float vie
           * cover / max(fringe, .0001) * .95;
     vec2 slope = direction * sin(row * 6.2831853) * .3 * visible * cover * tilled;
     if (canopy > 0.0) {
+        moving = true;
         float tilt = sqrt(max(0.0, 1.0 - viewZ * viewZ));
         earth = mix(earth, cropCanopy(maize, broad, tilt) * mix(.62, 1.0, thinned), canopy);
         // As the stalks thin out, carry their gust through the canopy highlights. The soil and headlands stay still.

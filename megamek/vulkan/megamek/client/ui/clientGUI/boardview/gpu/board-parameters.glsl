@@ -88,6 +88,9 @@ layout(std140, binding=5) uniform Board {
     float u_rootDirectory;  // Matching ranges for trees in meadows, negative when absent.
     float u_wallDirectory;  // Base segments of structures and courts, negative when absent.
     float u_kerbDirectory;  // Where paving meets natural ground on its own level, negative when absent.
+    ivec4 u_store; // Pixel offset and size of the ground store. All zero where the material is not rounded for it.
+    ivec2 u_storeStep; // How far the view went since the frame before.
+    int u_storeKeeps; // Zero in the first frame after a change: it only computes.
 #endif
 };
 #ifdef SOIL_PASS
@@ -103,7 +106,11 @@ const bool dryLight = false;
 #endif
 #define u_filters (dryLight ? 0.0 : boardFilters)
 #define u_normalMaps (dryLight ? 1.0 : boardNormals)
+#ifdef GROUND_STORE
+#define u_wetness 0.0
+#else
 #define u_wetness (dryLight ? 0.0 : boardWetness)
+#endif
 #define u_specularAA float(int(u_filters) & 1)
 
 // The six low bits are the main material slot, followed by four packed family IDs.

@@ -1,0 +1,90 @@
+/* Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later */
+package megamek.client.ui.clientGUI.boardview.gpu;
+
+import static org.lwjgl.vulkan.VK11.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+import java.io.IOException;
+
+import megamek.common.Hex;
+import megamek.common.board.Board;
+import megamek.common.board.Coords;
+import org.megamek.render.vulkan.VulkanBuffer;
+import org.megamek.render.vulkan.VulkanTarget;
+
+/** A view at rest reads its ground back (VulkanGroundStore). It must show a changed hex, a new crater and another look
+ * at once. */
+final class VulkanGroundStoreCheck {
+    private static final int WIDTH = 960, HEIGHT = 540;
+    private static final Coords AT = new Coords(4, 4);
+
+    static void verify(String device, boolean offsets) throws IOException {
+        var scenes = new BoardScene[2];
+        for (int level = 0; level < scenes.length; level++) {
+            var board = Board.createEmptyBoard(9, 9);
+            board.setHex(AT, new Hex(level));
+            scenes[level] = GpuEditorTerrainPreviews.scene(board);
+        }
+        var camera = new BoardCamera();
+        camera.resize(WIDTH, HEIGHT);
+        camera.setPerspective(false);
+        camera.setIsometric(true);
+        camera.camera.zoom = 3 * BoardGeometry.width() / WIDTH;
+        camera.center(BoardGeometry.center(AT, 0));
+        var light = new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0);
+        int[][] shown = new int[1][];
+        VulkanBoardSession.run(device, null, VulkanTarget.Mode.READBACK, camera,
+              ignored -> new VulkanScene.Load(scenes[shown[0] == null ? 0 : 1], camera, light).build(), false, offsets,
+              null, view -> {
+                  try (var buffer = new VulkanBuffer(view.gpu(), view.target().readbackBytes(),
+                        VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
+                      draw(view, buffer, 1);
+                      if (!view.board().cover().storing()) { throw new AssertionError("The ground was not stored"); }
+                      boolean changed = shown[0] != null;
+                      shown[0] = compare(view, buffer, camera, shown[0], "changed hex");
+                      if (!changed) { return true; }
+                      // The second only deepens the first, which changes the layers and none of the settings.
+                      for (float crater : new float[] { 3, 9, 15 }) {
+                          view.board().damage().scorch(new GpuGroundDamage.Scorch(BoardGeometry.center(AT, 1),
+                                BoardRelief.metres(12), BoardRelief.metres(crater)));
+                          shown[0] = compare(view, buffer, camera, shown[0], "crater of " + crater + " m");
+                          if (crater == 9) {
+                              view.board().look(BoardLook.NEUTRAL);
+                              shown[0] = compare(view, buffer, camera, shown[0], "change of the look");
+                          }
+                      }
+                  }
+                  return false;
+              });
+        System.out.println("Verified a changed hex, craters and both looks under a view that reads its ground back");
+    }
+
+    /** Look at the board as it rests, then once more after a visit far away, which leaves nothing to read back. */
+    private static int[] compare(VulkanBoardSession view, VulkanBuffer buffer, BoardCamera camera, int[] before, String what) {
+        int[] now = draw(view, buffer, 1);
+        if (differences(now, draw(view, buffer, 2)) > 0) { throw new AssertionError("The ground changed as it was read back"); }
+        camera.center(BoardGeometry.center(AT, 0).add(6 * WIDTH * camera.camera.zoom, 0, 0));
+        int[] far = draw(view, buffer, 2);
+        if (differences(now, far) < now.length / 2) { throw new AssertionError("The view did not leave"); }
+        camera.center(BoardGeometry.center(AT, 0));
+        int stale = differences(now, draw(view, buffer, 3));
+        if (stale > 0) { throw new AssertionError(stale + " pixels of the ground were kept from before a " + what); }
+        if (before != null && differences(before, now) < 500) { throw new AssertionError("Missing " + what); }
+        return now;
+    }
+
+    private static int[] draw(VulkanBoardSession view, VulkanBuffer buffer, int frames) {
+        var pixels = buffer.mapped();
+        for (int i = 0; i < frames; i++) {
+            pixels = VulkanBoardPreview.render(view.board(), view.target(), view.commands(), buffer, 0);
+        }
+        var colors = new int[WIDTH * HEIGHT];
+        pixels.asIntBuffer().get(colors);
+        return colors;
+    }
+
+    private static int differences(int[] a, int[] b) {
+        int count = 0;
+        for (int i = 0; i < a.length; i++) { if (a[i] != b[i]) { count++; } }
+        return count;
+    }
+}

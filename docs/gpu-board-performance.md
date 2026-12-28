@@ -545,6 +545,79 @@ Water that no current reaches is drawn with a form of `water.frag` that needs ha
 up 24.6 -> 20.9 ms, the whole board 25.3 -> 23.9; Large Lakes 1 20.5 -> 19.4. River boards stay as they were. Iris Xe at 1920x1080, High, water stage
 of the coast close up: 89 -> 50 ms.
 
+## Even input at the pace of the screen (2026-12-28)
+
+With VSync and a card faster than the screen the board ran at 60 pictures a second, yet a dragged board moved unevenly: `vkAcquireNextImageKHR`
+returns before the image is free and only the graphics card waited for it, so the card worked ahead twice, then waited once, and the input was read
+after 24, 13 and 13 ms by turns. `VulkanSwapchain.awaitFrame` now takes the next image and sleeps on a fence until the screen has given it back,
+before the input is read.
+
+RTX 4070 Laptop, High, 60 Hz with VSync, the real client in a hidden window (it shows the same 24/13/13 ms as a visible one), Grassland 3 dragged by
+an even hand; medians of 8 or 9 runs (3456x1944: 4, half of them at rest):
+
+| View | Card needs | Time between two inputs, 1 % to 99 % of the pictures | Spread of the camera's steps | Input to finished picture |
+| --- | ---: | ---: | ---: | ---: |
+| Whole board, 3840x2160 | 13 ms | 11.1-28.0 -> 14.1-20.0 ms, 16.7 on average | 31 -> 5 % | 33 -> 16 ms |
+| Close, 3840x2160 | 23 ms | 21.4-25.7 -> 21.2-25.3 ms | 5 -> 6 % | 46 -> 46 ms |
+| Close, 3456x1944 | 19 ms | 17.1-28.6 -> 17.2-22.7 ms | | 41 -> 39 ms |
+
+A slower card never waits here: by the time it is done, the screen has given an image back. The same with VSync off (76 pictures a second whole,
+before and now) and on the Iris Xe. The window thread uses 2 to 4 ms of processor a picture, as before. In a visible window only parts of one run can
+be used, because another program drew on the card meanwhile: there the spread of the camera's steps fell from 35 to 9 %.
+
+## The ground's material kept per pixel (2026-12-28)
+
+At 3840x2160 and High the ground takes up to 15 of 22 ms, nearly all of it for its material: layers, blends, relief, wear. Under a parallel view
+that rests or pans none of that changes, only the light does. `VulkanGroundStore` keeps the result at each pixel (normal, pigment, roughness,
+occlusion, relief shade, turf, cover shares: 12 bytes, 95 MiB at 3840x2160) and `mesh.frag` only lights it in the next frames. A pan wraps around
+the edges of the store and computes just what came into view. **Medium, the default preset, gains nothing from this, and neither does Low:** the
+store needs the depth High draws first for the ambient occlusion. Both allocate nothing.
+
+Graphics time per frame, High, median, in ms:
+
+| Card and size | View | Before | At rest and panning | Turning or zooming |
+| --- | --- | ---: | ---: | ---: |
+| RTX 4070 Laptop, 3840x2160 | Grassland 3 close | 22.1 | 10.1 | +0.4 |
+| | Grassland 3 whole | 13.4 | 5.5 | +0.0 |
+| | Box Canyon close | 18.6 | 8.7 | +0.8 |
+| | Box Canyon whole | 16.3 | 7.2 | +0.8 |
+| | Coastal A Bay close | 21.2 | 18.3 | +0.8 |
+| | Coastal A Bay whole | 23.6 | 14.0 | +0.6 |
+| | 48x48 city, middle distance | 14.3 | 13.5 | +0.2 |
+| Iris Xe, 1920x1080 | Grassland 3 close | 94.9 | 30.0 | +1.4 (-1.1 to +3.2) |
+| | Grassland 3 whole | 78.9 | 28.8 | +1.4 (+0.5 to +2.5) |
+| | Coastal A Bay whole | 126.3 | 68.9 | +0.0 to +5.5 |
+
+- **Whether it still holds** is decided by `VulkanMaterials.groundStore` alone. The store starts anew when one of these changes: the view's
+  direction or scale, the direction of the sun, normal maps, rock relief, ground layers, filtering, wave or blade detail, daylight, tints, wetness,
+  snow and the other cover values, the grid's shade, the settings and uploads of the ground damage, the target's size, a jump of half a picture, a
+  pan beyond three. It does not see how deep the view stands: a parallel camera belongs outside the board, as `BoardCamera` places it.
+  A new board has a new store. A new input of the ground's material belongs in that list. A value that moves by itself sets `moving` in the
+  shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails when a changed hex or a new crater is
+  missed, and when a picture changes as it is read back.
+- **The camera** (`BoardProjectionCamera.hold`): a view that turns or zooms is drawn exactly where it is, and so is the shake of an impact. From there
+  a pan moves it by whole pixels of the scene, otherwise no pixel would find its own material again. Picture, picks and labels use that one matrix,
+  and the camera's own position stays exact, so nothing drifts. With the render resolution at 100 % the board stays exactly under the mouse, at 50 %
+  it can be one pixel of the screen behind (0.5 on average), and the pan keys, 12.5 pixels a frame at 60 Hz, take steps of 12 and 13.
+- **Turning and zooming** compute every pixel in every frame. The buffer in the shader costs time even unused, so after three frames of a turn the
+  ordinary pipelines take over (`restless`) until the view stops. The frames before that only compute (1.0 to 1.2 ms more on the RTX 4070 at
+  3840x2160), and the first frame that repeats the one before it writes the store (2.0 to 2.6 ms more, once). The ordinary pipelines round the
+  material to the same words, so the picture does not change when the store takes over, but for single pixels: the two compiled shaders differ in at
+  most 50 of 8.3 million, by 1 to 4 of 255.
+- **Waiting is what a write costs.** The shader first read the old words, to find two surfaces in one pixel, and then wrote: 6.4 to 10.9 ms more a
+  frame. It now exchanges one word and reads the others only when that one says so.
+- **Two surfaces in one plane** (the tops of quay extensions cross) share a pixel, and the one drawn last shows. Such a pixel is found as it is
+  written and computed in every frame.
+- **No gain:** rain and wet ground, perspective, the board editor, prints, field crops, walls a waterfall sprays. Shores gain less, because the
+  reach of the waves is computed every frame, and so do cities, where little ground shows.
+- **Pipelines:** one more per board, two where lava crust and plain ground meet. They build in the background while the ordinary ones draw: with an
+  empty driver cache 6 to 16 s on the RTX 4070, 36 to 70 s on the Iris Xe, afterwards nothing. Leaving the board or changing the quality waits
+  for them, as it already did for the ones of dry ground in Medium.
+- **Memory:** the store goes with the board or a change of quality. A card with less than four times its size to spare draws without it.
+- **Pictures:** of the pixels at 3840x2160 0.2 to 0.8 % differ by more than 1/255 from the picture before this change (0.0 to 0.1 % in the city), the
+  most by 53, single pixels at the edges of leaves, stones and relief. Side by side at 1:1 and 4x no difference shows. Without the rounding every
+  picture is the one from before, bit for bit.
+
 ## Preparation and replacement
 
 `BoardSource` publishes immutable scene/frame data. `GpuTerrain` captures that
