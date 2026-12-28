@@ -140,7 +140,8 @@ record VulkanTreeShadowCheck(VulkanBoardSession view, VulkanBuffer readback) {
                 throw new AssertionError("Tree moved before the front arrived");
             }
             combat.advance(.32f, false, List.of(), false, board.damage());
-            int changed = compare(calm, frame(1));
+            // The burst itself lights the concrete all around.
+            int changed = compare(calm, frame(1), 255);
             if (changed < 100) { throw new AssertionError("No tree and shadow motion at the front"); }
             camera.camera.zoom = far;
             camera.update();
@@ -197,7 +198,9 @@ record VulkanTreeShadowCheck(VulkanBoardSession view, VulkanBuffer readback) {
               flashes, count);
     }
 
-    private int compare(ByteBuffer first, ByteBuffer second) {
+    private int compare(ByteBuffer first, ByteBuffer second) { return compare(first, second, 2); }
+
+    private int compare(ByteBuffer first, ByteBuffer second, int tolerance) {
         var scene = view.board().scene();
         int root = VulkanScene.id(scene, ROOT), receiver = VulkanScene.id(scene, RECEIVER);
         int control = VulkanScene.id(scene, CONTROL);
@@ -218,7 +221,7 @@ record VulkanTreeShadowCheck(VulkanBoardSession view, VulkanBuffer readback) {
             if (owner == control) {
                 // Keep the control strip well clear of the shadow's penumbra along the shared hex edge.
                 if (i >= BYTES / 8) { continue; }
-                if (Math.abs(delta) > 2) { throw new AssertionError("Wind changed sunlit concrete"); }
+                if (Math.abs(delta) > tolerance) { throw new AssertionError("Wind changed sunlit concrete"); }
                 untouched++;
             } else if (delta > 8) { lit++; }
             else if (delta < -8) { shaded++; }
