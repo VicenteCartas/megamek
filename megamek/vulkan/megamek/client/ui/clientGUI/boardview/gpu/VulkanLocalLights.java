@@ -159,7 +159,7 @@ final class VulkanLocalLights {
         private int[] data;
         private int word, bit;
 
-        void write(VulkanMaterials materials, int[] hidden, List<GpuLavaLighting.Source> sources) {
+        void write(VulkanMaterials materials, int[] hidden, List<GpuLavaLighting.Source> sources, float gain) {
             if (sources.isEmpty()) {
                 materials.localLights(hidden, null, 0);
                 return;
@@ -183,7 +183,7 @@ final class VulkanLocalLights {
                 bit = 1 << (i & 31);
                 grid.overlapped(source, this);
                 int at = first + i * SOURCE;
-                vector(at, source.position(), source.end() == null ? source.power() : -source.power());
+                vector(at, source.position(), gain * (source.end() == null ? source.power() : -source.power()));
                 vector(at + 4, source.color(), source.size());
                 if (source.end() != null) {
                     vector(at + 8, source.end(), source.radius() / Math.max(.001f, source.size()));

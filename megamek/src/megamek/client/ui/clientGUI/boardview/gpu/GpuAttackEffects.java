@@ -94,6 +94,8 @@ final class GpuAttackEffects {
      * charges.
      */
     static final float PPC_BEAM_LIGHT = 18, PPC_STRIKE_LIGHT = 2, PPC_CHARGE_LIGHT = 8;
+    /** What flashes at night shows against the sun only with this much more light. */
+    static final float DAY_LIGHT = 2.5f;
     /** This frame's weapon lights: muzzle blasts, laser and PPC light, flamer streams. */
     private final List<GpuLavaLighting.Source> weaponLights = new ArrayList<>();
     private final GpuArtilleryBlast artilleryBlasts = new GpuArtilleryBlast();
@@ -762,7 +764,7 @@ final class GpuAttackEffects {
         time = age / MUZZLE_BLAST_SECONDS;
         point.set(muzzle).mulAdd(forward, size * (1 + time * 3));
         glare(point, size * (9 + time * 4), 1 - time * time, AMBER);
-        light(point.cpy(), 2.6f * (1 - time * time), MUZZLE_FIRE, size * 24);
+        light(point.cpy(), 2.2f * (1 - time * time), MUZZLE_FIRE, size * 24);
         for (int puff = 0; puff < 7; puff++) {
             float angle = seed + puff * 2.399963f;
             point.set(muzzle).mulAdd(forward, size * (.5f + time * (3 + puff * .6f)))

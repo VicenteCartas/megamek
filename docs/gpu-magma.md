@@ -214,7 +214,8 @@ the strike 0.55: 1.1 along a medium laser and 0.6 at its strike
 (`GpuAttackEffects.BEAM_LIGHT`, `STRIKE_LIGHT`), 18 and 2 for a standard PPC's bolt
 (`PPC_BEAM_LIGHT`, `PPC_STRIKE_LIGHT`), a bright
 band along it and a broad glow on its target. A charging PPC lights the ground round
-it with 8 (`PPC_CHARGE_LIGHT`). A laser's or PPC's lights scale linearly with its
+it with 8 (`PPC_CHARGE_LIGHT`). Against the sun all these effects shine 2.5 times as bright
+(`DAY_LIGHT`), or nobody would see them. A laser's or PPC's lights scale linearly with its
 positive damage at the shot's range in hexes against these, 5 and 10, held between
 0.4 and 3 times (`GpuAttackEffects.beamScale`); weapons without positive damage keep
 the reference power. PPC arcs and TAG lines do not light. The list grows with the
