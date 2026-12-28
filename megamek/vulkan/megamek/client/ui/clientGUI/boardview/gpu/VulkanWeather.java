@@ -184,13 +184,15 @@ final class VulkanWeather implements AutoCloseable {
         float flare = GpuAtmosphere.sunGlare(camera.camera, showWeather, settings, options, source, oriented, glareRight, glare);
         System.arraycopy(glare, 0, layer, 56, 4);
         layer[57] = 1 - glare[1];
-        if (measure) {
+        if (measure || layer[51] > 0) {
             var view = camera.camera;
             lens[0] = view.far;
             lens[1] = view.near - view.far;
             lens[2] = view.pivotDepth;
             lens[3] = view.perspective ? view.near / (view.far - view.near) : 0;
-            lens[8] = GpuDepthCues.inverseSpan(view);
+        }
+        if (measure) {
+            lens[8] = GpuDepthCues.inverseSpan(camera.camera);
             lens[9] = GpuDepthCues.focusBlend(focused, elapsedFocus);
         }
         focused = measure;

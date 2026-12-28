@@ -313,6 +313,7 @@ void main() {
     vec4 weights = vec4(0.0, 0.0, 0.0, 0.0);
 
     vec2 e = textureLod(u_edges, texcoord, 0.0).rg;
+    if (e == vec2(0.0)) discard; // The target is cleared to no weight.
 
     if (e.g > 0.0) { // Edge at north
         // Diagonals have both north and west edges, so searching for them in one of the boundaries is enough.

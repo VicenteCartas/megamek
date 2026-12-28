@@ -525,6 +525,12 @@ exact depth. Impostors compute their depth in the shader and step it back there.
 the same depth, the last one drawn shows: single pixels, up to 0.02 % of a forest view. Solid shadow casters and the occluders of Medium and Low have
 no fragment stage either.
 
+## Full-screen passes in Vulkan (2026-12-28)
+
+At 3840x2160 a full-screen pass costs even where it changes nothing. Sun shafts are walked at a quarter of the width and height and blended by depth,
+as the OpenGL board did. SMAA and the heat glow's grade discard the pixels they leave alone. RTX 4070 Laptop, High with SMAA: city in fog 17.5 -> 15.5 ms,
+in rain 18.0 -> 16.6, at night 16.0 -> 15.3; grassland 22.8 -> 21.6; coast 26.4 -> 25.1.
+
 ## Preparation and replacement
 
 `BoardSource` publishes immutable scene/frame data. `GpuTerrain` captures that

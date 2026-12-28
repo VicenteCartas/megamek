@@ -50,7 +50,7 @@ void main() {
 
     // Is there any blending weight with a value greater than 0.0?
     if (dot(a, vec4(1.0, 1.0, 1.0, 1.0)) < 1e-5) {
-        fragColor = texelFetch(u_color, ivec2(gl_FragCoord.xy), 0);
+        discard; // The target already holds this pixel.
     } else {
         bool h = max(a.x, a.z) > max(a.y, a.w); // max(horizontal) > max(vertical)
 

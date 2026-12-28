@@ -112,7 +112,8 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
               var fsr = new VulkanFsr(gpu, cache.handle());
               var shadows = new Shadows();
               var volumes = new VulkanVolumes(gpu, cache.handle(), target, assets.noise,
-                    shader("ground-weather.vert"), shader("ground-weather.frag"), shader("depth-focus"));
+                    shader("ground-weather.vert"), shader("ground-weather.frag"), shader("sun-shafts.frag"),
+                    shader("depth-focus"));
               var grade = new VulkanComposite(gpu, cache.handle(), target, shader("fov.vert"), shader("color-grade.frag"));
               // Prints draw their own grid on each strip (GpuBoardPrint.drawGrid).
               var ink = new VulkanHexInk(gpu, cache.handle(), target, window != null);

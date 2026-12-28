@@ -18,6 +18,16 @@ void main() {
     // emitters at full weight there. Even the next red code (254) is below the knee of this selection.
     float exposure = clamp(u_fovOptions.x, 0.0001, inverseShoulder(vec3(1.0)).r / HEAT_FULL);
     float threshold = toDisplay(shoulder(vec3(HEAT_FLOOR * exposure))).r;
+    // Most of the screen is cool. Four gathers see the red of all sixteen pixels.
+    float hottest = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec4 red = textureGather(u_color, (vec2(first) + vec2(1 + 2 * (i & 1), 1 + (i & 2))) / vec2(size));
+        hottest = max(hottest, max(max(red.x, red.y), max(red.z, red.w)));
+    }
+    if (hottest < threshold) {
+        outColor = vec4(sum, 1.0);
+        return;
+    }
     for (int y = 0; y < 4; y++) {
         for (int x = 0; x < 4; x++) {
             ivec2 pixel = min(first + ivec2(x, y), size - 1);

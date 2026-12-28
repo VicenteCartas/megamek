@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 import org.megamek.render.vulkan.VulkanMaterials;
+import org.megamek.render.vulkan.VulkanVolumes;
 import org.megamek.render.vulkan.tools.InstanceShaders;
 import org.megamek.render.vulkan.tools.SpirvCompiler;
 
@@ -364,12 +365,16 @@ public final class VulkanShaders {
             var vignette = read("lens-vignette.glsl");
             compiler.compile("depth-focus", shaderc_compute_shader, read("depth-focus.glsl").replace("// DEPTH_CUES", cues));
             compiler.compile("ground-weather.vert", shaderc_vertex_shader, read("ground-weather.vert"));
-            compiler.compile("ground-weather.frag", shaderc_fragment_shader, read("ground-weather.frag")
+            String air = read("ground-weather.frag")
                   .replace("// DEPTH_CUES", cues)
                   .replace("// WEATHER", String.join("\n", vignette, read("tone-curve.glsl"), read("ground-layer.glsl"),
                         read("scattering-phase.glsl"), read("weather-fog.glsl"), read("weather-sand.glsl"),
                         read("cloud-shadow.glsl"), read("atmosphere-glare.glsl")
-                              .replace("// SUN_VISIBILITY", read("sun-visibility.glsl")))));
+                              .replace("// SUN_VISIBILITY", read("sun-visibility.glsl"))));
+            String step = "#version 450\n#define SHAFT_STEP " + VulkanVolumes.SHAFT_STEP;
+            compiler.compile("ground-weather.frag", shaderc_fragment_shader, once(air, "#version 450", step));
+            compiler.compile("sun-shafts.frag", shaderc_fragment_shader,
+                  once(air, "#version 450", step + "\n#define SHAFT_PASS"));
             var falling = read("weather-particles.vert");
             var particle = read("weather-particles.frag")
                   .replace("// LIGHT_MODEL", read("color-space.glsl") + "\n" + read("tone-curve.glsl"));

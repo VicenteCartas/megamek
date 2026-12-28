@@ -26,7 +26,7 @@ final class VulkanHeatGlow implements AutoCloseable {
         device = gpu.handle();
         try (var stack = MemoryStack.stackPush()) {
             blur = new VulkanScreenFilter(gpu, 2, VK_FILTER_LINEAR);
-            pass = blur.colorPass(FORMAT, false, false);
+            pass = VulkanScreenFilter.colorPass(device, FORMAT, VK_ATTACHMENT_LOAD_OP_DONT_CARE, false);
             pipelines[0] = VulkanGraphicsPipeline.create(gpu, cache, pass, layout, vertex, heat.extract(),
                   VkPipelineVertexInputStateCreateInfo.calloc(stack).sType$Default(),
                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, null,
