@@ -15,7 +15,7 @@ layout(push_constant) uniform ColorGrade {
 #ifdef HEAT_GLOW
     float u_heatGlowStrength;
 #endif
-    layout(offset=64) vec4 u_rods;
+    layout(offset=64) vec3 u_rods;
 };
 layout(location=0) out vec4 outColor;
 

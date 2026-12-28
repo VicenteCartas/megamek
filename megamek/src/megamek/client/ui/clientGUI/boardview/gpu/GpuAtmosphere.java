@@ -28,16 +28,20 @@ final class GpuAtmosphere {
     static final float MAX_SAND_OPACITY = 0.25f;
     static final float HEAT_GLOW_STRENGTH = 0.12f;
 
-    /** Lamps and lit windows shine out against the night this much more than fire does by day. */
-    private static final float NIGHT_GLOW = 2.5f;
+    /** Lamps, fire and weapons shine out against the night this much more than fire does by day. */
+    private static final float NIGHT_GLOW = 4;
 
     /** Exposed light from which lamps, fire and weapons glow. By day it lies above anything the sun lights. */
-    static float lampFloor(BoardAtmosphere.Lighting lighting) { return MathUtils.lerp(.6f, 2, lighting.sunny()); }
+    static float glowFloor(BoardAtmosphere.Lighting lighting) { return MathUtils.lerp(.6f, 2, lighting.sunny()); }
 
-    /** Lamps glow as the daylight goes. By day only the {@code fire} of weapons and explosions does, while it lasts. */
-    static float lampGlow(BoardAtmosphere.Lighting lighting, float fire) {
-        return lighting.look().fire().glow() * Math.max(NIGHT_GLOW * (1 - lighting.sunny()), Math.min(1, fire));
+    /** Lamps and lit windows glow as the daylight goes, in the looks that show it. */
+    static float lampGlow(BoardAtmosphere.Lighting lighting) {
+        return lighting.look().night().glow() * NIGHT_GLOW * (1 - lighting.sunny());
     }
+
+    /** Burning things, weapons and explosions glow at any hour. */
+    static float fireGlow(BoardAtmosphere.Lighting lighting) { return MathUtils.lerp(NIGHT_GLOW, 1, lighting.sunny()); }
+
     /** Particle colors are authored bright, so they take this share of the light on level ground. */
     private static final float PARTICLE_ALBEDO = 0.4f;
     /** Below this display brightness each hex uses white neutral ink; otherwise black. Zero disables adaptation. */

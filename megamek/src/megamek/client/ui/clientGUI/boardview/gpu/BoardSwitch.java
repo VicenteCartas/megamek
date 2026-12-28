@@ -41,8 +41,8 @@ enum BoardSwitch {
           "Give cliffs and fallen stone their depth: blocks hide and shade the hollows behind them. Off is flatter "
                 + "and faster where rock fills the screen."),
     LIGHT_GLOW("Light glow", 0, 1, 1, 0, 1, 1,
-          "Let lamps, fires, weapons and explosions shine into the air around them, as in a camera. Only the Cinematic "
-                + "look has this glow. Lava always glows.");
+          "Let fires, weapons and explosions shine into the air around them, as in a camera, and in the Cinematic look "
+                + "lamps and lit windows too. Lava always glows.");
 
     final String label;
     final String help;

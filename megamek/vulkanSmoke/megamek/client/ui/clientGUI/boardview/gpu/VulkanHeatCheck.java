@@ -57,10 +57,10 @@ record VulkanHeatCheck(VulkanBoardSession view, VulkanBuffer readback) {
             int clear = halo(BoardAtmosphere.DEFAULTS);
             cells.set(centre - 1, new BoardFieldOfView.Hex(BoardFieldOfView.Visibility.BLOCKED, 0));
             visibility.mask(new BoardFieldOfView(scene.width(), scene.height(), cells, 255, 0, true, false, false));
-            // Neither the lava's halo nor the glow of weapons may give a hidden hex away.
+            // Neither the lava's halo nor the glow of fire and weapons may give a hidden hex away.
             int blocked = blocked(visibility, 0, 0);
             var light = BoardAtmosphere.lighting(BoardAtmosphere.DEFAULTS);
-            int fired = blocked(visibility, GpuAtmosphere.lampFloor(light), GpuAtmosphere.lampGlow(light, 1));
+            int fired = blocked(visibility, GpuAtmosphere.glowFloor(light), GpuAtmosphere.fireGlow(light));
             System.out.printf("Heat on dark rock: %d clear, %d fog, %d sand, %d and %d hidden pixels%n",
                   clear, mist, dust, blocked, fired);
             if (clear < 100 || mist == 0 || dust == 0 || mist >= clear || dust >= clear || blocked != 0 || fired != 0) {
@@ -196,15 +196,15 @@ record VulkanHeatCheck(VulkanBoardSession view, VulkanBuffer readback) {
     }
 
     /** Re-grade the unchanged bright scene with a blocked source, before any LOS tint can hide leaked light. */
-    private int blocked(VulkanFieldOfView visibility, float floor, float lamps) throws IOException {
+    private int blocked(VulkanFieldOfView visibility, float floor, float fire) throws IOException {
         var target = view.target();
         var grade = view.board().weather().molten(view.gpu(), view.filters().cache(), target, true);
         var base = reference();
         var parameters = new float[32];
         parameters[15] = GpuAtmosphere.HEAT_GLOW_STRENGTH;
         var field = new float[32];
+        field[21] = fire;
         field[22] = floor;
-        field[23] = lamps;
         var cells = visibility.heat(field);
         field[20] = BoardAtmosphere.lighting(BoardAtmosphere.DEFAULTS).exposure(0);
         var cmd = view.commands().begin();

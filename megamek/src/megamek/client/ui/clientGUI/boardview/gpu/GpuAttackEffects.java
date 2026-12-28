@@ -96,7 +96,6 @@ final class GpuAttackEffects {
     static final float PPC_BEAM_LIGHT = 12, PPC_STRIKE_LIGHT = 1.5f, PPC_CHARGE_LIGHT = 8;
     /** This frame's weapon lights: muzzle blasts, laser and PPC light, flamer streams. */
     private final List<GpuLavaLighting.Source> weaponLights = new ArrayList<>();
-    private BoardLook.Fire fire = BoardLook.NEUTRAL.fire();
     private final GpuArtilleryBlast artilleryBlasts = new GpuArtilleryBlast();
     private final GpuEffectBatch flames = new GpuEffectBatch(2048);
     private final GpuEffectBatch beams = new GpuEffectBatch(MAX_MUZZLES * 4);
@@ -448,7 +447,7 @@ final class GpuAttackEffects {
      */
     List<GpuLavaLighting.Source> lights() {
         List<GpuLavaLighting.Source> lights = new ArrayList<>(weaponLights);
-        explosions.lights(lights, fire);
+        explosions.lights(lights);
         if (lights.size() > MAX_LIGHTS) {
             lights.sort(Comparator.comparingDouble((GpuLavaLighting.Source light) -> light.power() * light.size()
                   * light.size()).reversed());
@@ -479,10 +478,7 @@ final class GpuAttackEffects {
         explosions.setSmokeLight(light);
     }
 
-    void setLighting(BoardAtmosphere.Lighting lighting) {
-        explosions.setLightDirection(lighting.direction());
-        fire = lighting.look().fire();
-    }
+    void setLightDirection(Vector3 direction) { explosions.setLightDirection(direction); }
     void setWind(BoardAtmosphere.Effects weather, float windSeconds) { explosions.setWind(weather, windSeconds); }
 
     /** How fuel-air rounds burn in the board's atmosphere, which their blast follows as the rules do. */
@@ -766,7 +762,7 @@ final class GpuAttackEffects {
         time = age / MUZZLE_BLAST_SECONDS;
         point.set(muzzle).mulAdd(forward, size * (1 + time * 3));
         glare(point, size * (9 + time * 4), 1 - time * time, AMBER);
-        light(point.cpy(), 1.8f * fire.light() * (1 - time * time), MUZZLE_FIRE, size * 15 * fire.reach());
+        light(point.cpy(), 2.9f * (1 - time * time), MUZZLE_FIRE, size * 22);
         for (int puff = 0; puff < 7; puff++) {
             float angle = seed + puff * 2.399963f;
             point.set(muzzle).mulAdd(forward, size * (.5f + time * (3 + puff * .6f)))

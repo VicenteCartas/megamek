@@ -32,6 +32,8 @@ layout(location=2) in vec2 texCoord;
 layout(location=3) in vec4 tint;
 #endif
 layout(location=4) flat in vec4 surface;
+// What the glow of the camera reads from alpha: 2 for lamps and lit windows, 3 for lava, 0 for everything else.
+float glowMark = 0.0;
 bool clampedUV() { return surface.w >= 0.0 && fract(surface.w) >= .5; }
 #ifdef IMPOSTOR_PASS
 layout(binding=8) uniform sampler2DArray u_albedo;
@@ -331,14 +333,14 @@ void settledSnow(vec3 face, inout vec3 pigment, inout float rough, inout vec3 no
 #endif
 
 #if defined(THIN_LIGHTING) && !defined(IMPOSTOR_PASS)
-// Some rooms are dim and some are bright, some warm and some cool.
+// Some rooms are dim and some are bright, and most of them amber.
 vec3 roomLight(vec3 face) {
     vec2 p = vec2(dot(world.xy, vec2(-face.y, face.x)), world.z) / u_boardScale.z;
     vec2 room = textureLod(u_surfaceNoise, rainNoiseAt(p / 60.0), 0.0).rg;
-    // Whole buildings differ too, or a city seen from afar is all one amber.
+    // Whole buildings differ too, or a city seen from afar has one light.
     room.g += textureLod(u_surfaceNoise, rainNoiseAt(world.xy / u_boardScale.z / 700.0), 0.0).b - .5;
-    room = smoothstep(.38, .62, room);
-    return mix(.2, 1.0, room.r) * mix(vec3(1.15, .66, .36), vec3(.8, 1.0, 1.8), room.g);
+    room = smoothstep(vec2(.38, .5), vec2(.62, .72), room);
+    return mix(.45, 1.35, room.r) * mix(vec3(1.12, .78, .45), vec3(.95, 1.0, 1.15), room.g);
 }
 #endif
 
@@ -365,7 +367,10 @@ vec3 materialEmission(int at, vec2 uv, float lod, vec3 face, float facing, inout
     vec4 pigment = materialVector(at);
     if (pigment.w >= 0.0) { glow.rgb += pigment.rgb * modelSample(albedoMap, vec3(uv, pigment.w), lod).rgb; }
 #if defined(THIN_LIGHTING) && !defined(IMPOSTOR_PASS)
-    if (glow.w == 1.0) { glow.rgb *= roomLight(face); }
+    if (glow.w == 1.0) {
+        glow.rgb *= u_lamps * roomLight(face);
+        glowMark = 2.0;
+    }
 #endif
     return glow.rgb * strength;
 }
@@ -2087,6 +2092,7 @@ void main() {
 #ifdef CRUST_PASS
     volcanic = min(volcanic, 1.0);
     emission = heat;
+    if (max(heat.r, max(heat.g, heat.b)) > .05) { glowMark = 3.0; }
 #endif
 #ifdef SOIL_PASS
     if (hasFungus && natural && fungus > 0.0) {
@@ -2524,6 +2530,9 @@ void main() {
 #else
     // The editor composites card cutouts later. Opaque materials may carry height in the same channel.
     outColor = vec4(toDisplay(exposed(linear)), editorCard && surface.z > 0.0 ? base.a : 1.0);
+    // The camera's glow (heat-sources.frag) has rules of its own for lamps and lit windows, two codes below opaque, and for
+    // lava, three below.
+    if (glowMark > 0.0) { outColor.a = 1.0 - glowMark / 255.0; }
 #endif
 #ifdef ROAD_PASS
     if (blendRoad) { outColor.a = roadOpacity; }

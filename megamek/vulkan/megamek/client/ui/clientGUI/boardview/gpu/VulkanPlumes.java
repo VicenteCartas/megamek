@@ -11,6 +11,8 @@ final class VulkanPlumes {
     private final Vector3 sun = new Vector3();
     private Color light;
     float[] instances = new float[0];
+    /** Whether a packed hex burns. The others only smoke. */
+    boolean flames;
 
     void install(VulkanScene.Picking picking) {
         var surfaces = new BoardSurface.Cache();
@@ -30,6 +32,7 @@ final class VulkanPlumes {
     int pack(Camera camera) {
         field.collect(camera);
         int count = field.visibleCount();
+        flames = false;
         if (count == 0) { return 0; }
         if (instances.length < count * STRIDE) {
             instances = new float[Math.max(count * STRIDE, instances.length * 2)];
@@ -43,6 +46,7 @@ final class VulkanPlumes {
             var origin = volume.origin;
             var effect = volume.effect;
             int at = i * STRIDE;
+            flames |= effect.flame() > 0;
             put(at, origin.x, origin.y, origin.z, volume.radius);
             put(at + 4, volume.height, effect.flame(), effect.density(), effect.palette());
             put(at + 8, wind.x, wind.y, BoardPlumes.SPREAD, volume.lod);

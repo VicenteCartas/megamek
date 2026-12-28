@@ -239,7 +239,7 @@ final class BoardAtmosphere {
          */
         float split(float brightGround, float overcast) {
             float air = skySource == null ? 1 : Math.min(1, skySource.density());
-            return look.film().split() * MathUtils.lerp(.5f, 1, sunny()) * (1 - brightGround) * (1 - .5f * overcast) * air;
+            return look.film().split() * sunny() * (1 - brightGround) * (1 - .5f * overcast) * air;
         }
 
         /** Exposure that goes with {@link #contrast}. {@link #brightGround} closes the aperture again. */
@@ -250,7 +250,7 @@ final class BoardAtmosphere {
             // that a meadow is as bright in the morning as at noon. Under a closed sky the gloom stays.
             float low = (float) Math.pow(-direction.z,
                   film.lowSun() * (ADAPTATION - 1) * day / film.gain() * (1 - overcast));
-            return MathUtils.lerp(MathUtils.lerp(film.nightGain(), film.nightSnowGain(), brightGround), day * low, sunny());
+            return MathUtils.lerp(1, day * low, sunny());
         }
 
         /** Local preview controls leave the visible sky and the atmospheric palette alone. */
@@ -560,8 +560,8 @@ final class BoardAtmosphere {
         float night = nightLevel / (1 + MOON_KEY) * (1 - daylight) / luminance(NIGHT_TINT);
         float moon = settings.moonlight() ? night * MOON_KEY / NOON_INCIDENCE : 0;
         // Moonlight whose shadows the twilight sky washes out still lights the ground, as fill. The moon contrast
-        // moves night-sky fill into the shadow-casting moonlight; lit level ground keeps its luminance.
-        float transfer = moonShadowContrast * moonShadows;
+        // moves night-sky fill into the shadow-casting moonlight; lit level ground keeps its luminance. So does the look.
+        float transfer = MathUtils.lerp(moonShadowContrast, 1, look.night().moon()) * moonShadows;
         float moonlight = moon * moonShadows * moonTransmissionGain + night * moonScatter * transfer / incidence;
         // The no-moon source and backdrop keep their own readability budget; adjusting full-moon brightness
         // or contrast must not change them. The live moon-contrast control still affects only moonlight.

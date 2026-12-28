@@ -126,7 +126,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         if (terrain != null) { terrain.lighting(sun); }
         if (effects != null) {
             effects.setSmokeLight(light);
-            effects.setLighting(sun);
+            effects.setLightDirection(sun.direction());
             effects.setFuelAirStrength(AreaEffectHelper.fuelAirStrength(atmosphere.pressure(), false));
         }
     }
@@ -164,12 +164,8 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         return active ? effects.lights() : List.of();
     }
 
-    /** The strongest light of the weapons and explosions now. */
-    float fire() {
-        float strongest = 0;
-        for (var light : lights()) { strongest = Math.max(strongest, light.power()); }
-        return strongest;
-    }
+    /** Whether something shoots, explodes or burns in this view. */
+    boolean fire() { return plumeCount > 0 && terrain.flames || !lights().isEmpty(); }
 
     GpuArtilleryBlast.Flash flash() {
         return effects == null ? GpuArtilleryBlast.Flash.NONE : effects.nuclearFlash();

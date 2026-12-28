@@ -242,7 +242,7 @@ final class GpuBoardTuning {
         look.setSelected(BoardLook.saved(GUIPreferences.getInstance()));
         syncing = false;
         descriptions.put(look, "Neutral shows the light as it is. Cinematic shows it as a film camera would: deeper and "
-              + "cooler shades, a golden low sun, and brighter nights in which lamps, fires and weapons glow. The choice "
+              + "cooler shades, a golden low sun, and nights with darker shadows in which lamps and windows glow. The choice "
               + "is saved for the next session.");
         displayMode = choice(skin, "Display mode", "tuning-display-mode", new String[] { "Windowed", "Fullscreen" },
               this::applyDisplayMode);
@@ -1234,13 +1234,11 @@ final class GpuBoardTuning {
         boolean secondLayer = switches().on(BoardSwitch.GROUND_SECOND_LAYER);
         switchBoxes.get(BoardSwitch.GROUND_WEAR_THROUGH).setDisabled(!secondLayer);
         switchBoxes.get(BoardSwitch.WATER_REFLECTIONS).setDisabled(!switches().on(BoardSwitch.WATER_EFFECTS));
-        switchBoxes.get(BoardSwitch.LIGHT_GLOW).setDisabled(look().fire().glow() == 0);
     }
 
     /** The view reads the choice each frame; it is also saved for later sessions, on the Swing thread. */
     private void applyLook() {
         String choice = look().name();
-        updateSwitchOptions();
         SwingUtilities.invokeLater(() -> GUIPreferences.getInstance().setBoardLook(choice));
     }
 

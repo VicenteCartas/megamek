@@ -19,16 +19,18 @@ void main() {
     // At night the meter can exceed the maximum light recoverable from RGBA8. Preserve clipped warm
     // emitters at full weight there. Even the next red code (254) is below the knee of this selection.
     float exposure = clamp(u_fovOptions.x, 0.0001, inverseShoulder(vec3(1.0)).r / HEAT_FULL);
-    float threshold = toDisplay(shoulder(vec3(HEAT_FLOOR * exposure))).r;
-    // The free words of the mask's options: the exposed light from which lamps, fire and weapons glow, and their share.
-    float lampFloor = u_fovEdge, lamps = u_dimmedDesaturation;
-    float dimmest = lamps > 0.0 ? toDisplay(shoulder(vec3(lampFloor))).r : 1.0;
+    // Without lava on the board nothing passes for it.
+    float threshold = u_fovOptions.x > 0.0 ? toDisplay(shoulder(vec3(HEAT_FLOOR * exposure))).r : 2.0;
+    // The free words of the mask's options: the exposed light from which things glow, the share of lamps and lit windows,
+    // and that of everything else as bright: fire, weapons and explosions. mesh.frag marks lamps and lava in the alpha.
+    float glowFloor = u_fovEdge, lamps = u_dimmedDesaturation, fire = u_fovOptions.y;
+    float dimmest = fire > 0.0 ? toDisplay(shoulder(vec3(glowFloor))).r : 1.0;
     // Most of the screen is cool and dark. Four gathers see a channel of all sixteen pixels. Heat is red, a lamp any colour.
     float hottest = 0.0, brightest = 0.0;
     for (int i = 0; i < 4; i++) {
         vec2 at = (vec2(first) + vec2(1 + 2 * (i & 1), 1 + (i & 2))) / vec2(size);
         vec4 red = textureGather(u_color, at), peak = red;
-        if (lamps > 0.0) { peak = max(red, max(textureGather(u_color, at, 1), textureGather(u_color, at, 2))); }
+        if (fire > 0.0) { peak = max(red, max(textureGather(u_color, at, 1), textureGather(u_color, at, 2))); }
         hottest = max(hottest, max(max(red.x, red.y), max(red.z, red.w)));
         brightest = max(brightest, max(max(peak.x, peak.y), max(peak.z, peak.w)));
     }
@@ -52,10 +54,13 @@ void main() {
             vec3 light = inverseShoulder(toLinear(src.rgb));
             float weight = hot ? heatWeight(light / exposure) : 0.0;
             if (peak > dimmest) {
-                light = min(light, vec3(LAMP_LIMIT));
+                float brightest = max(light.r, max(light.g, light.b));
+                light *= min(1.0, LAMP_LIMIT / brightest);
                 // Film spreads the warm part of a lamp's light furthest: its halo is deeper than the lamp.
                 light *= mix(vec3(1.0), HALO, clamp(light.r / max(light.b, .001) - 1.0, 0.0, 1.0));
-                weight = max(weight, lamps * smoothstep(lampFloor, 2.0 * lampFloor, max(light.r, max(light.g, light.b))));
+                float mark = round((1.0 - src.a) * 255.0);
+                float share = mark == 3.0 ? 0.0 : mark == 2.0 ? lamps : fire;
+                weight = max(weight, share * smoothstep(glowFloor, 2.0 * glowFloor, brightest));
             }
             sum += light * (weight * visibility * src.a);
         }

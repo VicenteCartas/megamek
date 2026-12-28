@@ -12,7 +12,7 @@ vec3 incidentRadiance(vec3 display) {
 // The light from below at a pixel, and how much of the pixel is a unit, which unit.frag marks in the snapshot's alpha.
 vec3 incident(vec2 pixel, out float unit) {
     vec4 below = textureLod(u_scene, pixel / vec2(textureSize(u_scene, 0)), 0.0);
-    unit = clamp((1.0 - below.a) * 255.0, 0.0, 1.0);
+    unit = max(0.0, 1.0 - abs((1.0 - below.a) * 255.0 - 1.0));
     return incidentRadiance(below.rgb);
 }
 vec3 incident(vec2 pixel) {

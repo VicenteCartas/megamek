@@ -33,7 +33,7 @@ class BoardLookTest {
         var night = light(NIGHT, BoardLook.NEUTRAL);
         assertEquals(1, night.filmGain(0, 0));
         assertEquals(1, night.filmGain(1, 0));
-        assertEquals(0, GpuAtmosphere.lampGlow(night, 1), "Only lava glows");
+        assertEquals(0, GpuAtmosphere.lampGlow(night), "Lamps and windows have no halo");
         var sky = BoardAtmosphere.skyPalette(CLEAR_DAY, 1, false);
         assertArrayEquals(rgb(sky.sky()), rgb(sky.backcloth(BoardLook.NEUTRAL.backcloth()).sky()));
     }
@@ -46,7 +46,22 @@ class BoardLookTest {
         assertTrue(film.contrast(0) > 2 * neutral.contrast(0));
         assertTrue(film.split(0, 0) > .9f, "Cool shades");
         assertTrue(film.ambient().b / film.ambient().r > 1.1f * neutral.ambient().b / neutral.ambient().r, "A bluer sky");
-        assertTrue(GpuAtmosphere.lampGlow(light(NIGHT, BoardLook.CINEMATIC), 0) > 1);
+    }
+
+    @Test
+    void atNightCinematicDeepensShadowsAndLetsLampsGlowButLiftsNothing() {
+        var neutral = light(NIGHT, BoardLook.NEUTRAL);
+        var film = light(NIGHT, BoardLook.CINEMATIC);
+        assertEquals(0, film.split(0, 0), "Roofs keep their colour");
+        assertEquals(levelGround(neutral), levelGround(film), .02f * levelGround(neutral));
+        assertTrue(film.ambient().g < .9f * neutral.ambient().g, "Deeper shadows");
+        assertTrue(GpuAtmosphere.lampGlow(film) > 1);
+        assertEquals(GpuAtmosphere.fireGlow(neutral), GpuAtmosphere.fireGlow(film), "Fire glows in both");
+    }
+
+    /** What level ground shows of the light, exposure included. */
+    private static float levelGround(BoardAtmosphere.Lighting light) {
+        return light.exposure(0) * light.filmGain(0, 0) * (light.ambient().g - light.direction().z * light.direct().g);
     }
 
     @Test

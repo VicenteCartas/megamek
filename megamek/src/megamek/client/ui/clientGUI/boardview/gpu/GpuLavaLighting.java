@@ -23,13 +23,13 @@ final class GpuLavaLighting {
         }
     }
 
-    /** A burning hex's flames: warmer and dimmer than molten lava, reaching about two hexes. */
+    /** A burning hex's flames: warmer than molten lava, reaching about two hexes. */
     private static final Vector3 FIRE = new Vector3(2f, .8f, .22f);
 
     static Source fire(int index, BoardScene.Tile tile) {
         var flames = BoardGeometry.center(tile.coords(), tile.elevation());
         flames.z += BoardRelief.metres(4);
-        return new Source(index, flames, .2f + .08f * tile.fireSmoke().fire(), FIRE, BoardGeometry.width() * .9f);
+        return new Source(index, flames, .32f + .13f * tile.fireSmoke().fire(), FIRE, BoardGeometry.width());
     }
 
     static Source lava(int index, BoardScene.Tile tile, GpuAssets assets) {

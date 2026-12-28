@@ -57,7 +57,7 @@ final class VulkanWeather implements AutoCloseable {
         this.grade = grade;
     }
 
-    /** The grade with the camera's glow. A molten field needs it at any hour, lamps and weapons only while they shine. */
+    /** The grade with the camera's glow. A molten field needs it at any hour, lamps, fire and weapons only while they shine. */
     VulkanComposite molten(VulkanDevice gpu, long cache, VulkanTarget target, boolean enabled) throws IOException {
         molten = enabled;
         if (glowGrade == null) {
@@ -168,13 +168,15 @@ final class VulkanWeather implements AutoCloseable {
 
     int draw(VkCommandBuffer cmd, VulkanTarget target, BoardCamera camera, float[] projection, BoardScene scene,
           BoardAtmosphere.Settings settings, float seconds, boolean eid, float exposure,
-          VulkanFieldOfView visibility, GpuArtilleryBlast.Flash flash, float fire, boolean lampGlow) {
+          VulkanFieldOfView visibility, GpuArtilleryBlast.Flash flash, boolean fire, boolean lightGlow) {
         boolean showWeather = !eid && !camera.tactical();
-        glowField[22] = GpuAtmosphere.lampFloor(source);
-        // Without lamps the halo of lava stays as narrow as it is there.
-        boolean lamps = lampGlow && source.look().fire().glow() > 0;
-        glowField[23] = showWeather && lamps ? GpuAtmosphere.lampGlow(source, fire) : 0;
-        boolean glow = !eid && (molten || glowField[23] > 0);
+        lightGlow &= showWeather;
+        glowField[23] = lightGlow ? GpuAtmosphere.lampGlow(source) : 0;
+        // Where only lava glows its halo stays narrow.
+        boolean wide = lightGlow && fire || glowField[23] > 0;
+        glowField[21] = wide ? GpuAtmosphere.fireGlow(source) : 0;
+        glowField[22] = GpuAtmosphere.glowFloor(source);
+        boolean glow = !eid && (molten || wide);
         int calls = 0;
         boolean measure = showWeather && depthCues;
         layer[51] = showWeather && direct && oriented.sunlight() ? scatteringDensity * options.rays() : 0;
@@ -217,7 +219,7 @@ final class VulkanWeather implements AutoCloseable {
         // In clear air extract and grade with a single colour copy.
         if (glow && (scatter || measure)) {
             Arrays.fill(gradeParameters, 0);
-            calls += glow(cmd, target, visibility, exposure, lamps);
+            calls += glow(cmd, target, visibility, exposure, wide);
             glow = false;
         }
         // The vignette follows display contrast. Without a grade it can stay in the cheaper weather blend.
@@ -245,10 +247,9 @@ final class VulkanWeather implements AutoCloseable {
             gradeParameters[5] = options.contrast() - 1;
             gradeParameters[6] = night;
             System.arraycopy(source.look().night().rods(), 0, gradeParameters, 16, 3);
-            gradeParameters[19] = source.look().night().cones();
             GpuAtmosphere.projectFlash(camera.camera, flash, glareRight, gradeParameters, 8);
             if (glow) {
-                calls += glow(cmd, target, visibility, exposure, lamps);
+                calls += glow(cmd, target, visibility, exposure, wide);
             } else {
                 grade.draw(cmd, target, gradeParameters);
                 calls++;
@@ -262,7 +263,8 @@ final class VulkanWeather implements AutoCloseable {
         gradeParameters[15] = GpuAtmosphere.HEAT_GLOW_STRENGTH;
         glowField[16] = 0;
         int[] cells = visibility == null ? null : visibility.heat(glowField);
-        glowField[20] = exposure;
+        // Zero keeps the rule for lava out of it: on such a board it takes lit windows for lava.
+        glowField[20] = molten ? exposure : 0;
         glowGrade.drawHeat(cmd, target, gradeParameters, glowField, cells,
               visibility == null ? 0 : visibility.revision(), wide);
         return wide ? 10 : 4;

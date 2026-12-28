@@ -10,14 +10,12 @@ import megamek.client.ui.clientGUI.GUIPreferences;
 enum BoardLook {
     NEUTRAL("Neutral",
           new Air(new float[] { .11f, .2f, .36f }, new float[] { .86f, 1, 1.22f }, .3f, .1f),
-          new Film(.6f, 1, 1.35f, 1.05f, 1, 1, 1, 0, 0, 1, .22f, 1.4f, 0),
-          new Night(new float[] { .72f, .9f, 1.2f }, .25f, 1),
-          new Fire(1, 1, 0), 0),
+          new Film(.6f, 1, 1.35f, 1.05f, 1, 0, 0, 1, .22f, 1.4f, 0),
+          new Night(0, new float[] { .72f, .9f, 1.2f }, 1, 0), 0),
     CINEMATIC("Cinematic",
           new Air(new float[] { .07f, .21f, .5f }, new float[] { .8f, 1, 1.36f }, .28f, .05f),
-          new Film(.3f, .75f, 1.8f, 1, 1.6f, .88f, 2.5f, .45f, 1, .67f, .62f, .7f, 1),
-          new Night(new float[] { .56f, .89f, 1.5f }, .45f, 1.8f),
-          new Fire(1.6f, 1.5f, 1), .45f);
+          new Film(.3f, .75f, 1.8f, 1, 2.5f, .45f, 1, .67f, .62f, .7f, 1),
+          new Night(.25f, new float[] { .66f, .9f, 1.3f }, 1.5f, 1), .45f);
 
     /** What the board shows until the player chooses. */
     static final BoardLook DEFAULT = CINEMATIC;
@@ -31,12 +29,11 @@ enum BoardLook {
     record Air(float[] extinction, float[] sky, float horizon, float glow) { }
 
     /**
-     * The response ({@code developed} in tone-curve.glsl) to the light: exposure, deeper shades, cooler shades. It
-     * changes from night to day between the daylights {@code dusk} and {@code day}.
+     * The response ({@code developed} in tone-curve.glsl) to the day's light: exposure, deeper shades, cooler shades. It
+     * sets in between the daylights {@code dusk} and {@code day}. The night keeps its own levels.
      *
-     * @param gain      exposure by day against the light itself
+     * @param gain      exposure against the light itself
      * @param snowGain  the same with snow in the frame, which burns out first
-     * @param nightGain and {@code nightSnowGain}: the same by night
      * @param snow      how much of the frame a share of snow counts for, and {@code sand} a share of sand
      * @param lowSun    share of the light that level ground loses under a low sun which the exposure makes up for
      * @param glare     share of the extra exposure that glare and solar flares get
@@ -44,41 +41,35 @@ enum BoardLook {
      * @param lift      how far the darkest shades rise again, against the contrast
      * @param split     how cool the shades are
      */
-    record Film(float dusk, float day, float gain, float snowGain, float nightGain, float nightSnowGain, float snow,
-          float sand, float lowSun, float glare, float contrast, float lift, float split) { }
+    record Film(float dusk, float day, float gain, float snowGain, float snow, float sand, float lowSun, float glare,
+          float contrast, float lift, float split) { }
 
     /**
-     * {@code rods}: the hue dim surfaces take at night. A surface whose brightest channel reaches {@code cones} keeps its
-     * own colour. {@code lamps}: the light of lamps and lit windows against what they were made for.
+     * @param moon  the share of the night sky's light that moves into the moonlight: deeper shadows, brighter edges, and
+     *              level ground as bright as before
+     * @param rods  the hue dim surfaces take
+     * @param lamps the light of lamps and lit windows against what they were made for
+     * @param glow  the share of it that spreads in the camera. Fires and weapons glow in every look
      */
-    record Night(float[] rods, float cones, float lamps) { }
-
-    /**
-     * Muzzle flashes and explosions: the {@code light} and {@code reach} they throw on the ground, and the share of
-     * {@code glow} that they, fires, lamps and windows spread in the camera. Without it only lava glows.
-     */
-    record Fire(float light, float reach, float glow) { }
+    record Night(float moon, float[] rods, float lamps, float glow) { }
 
     private final String label;
     private final Air air;
     private final Film film;
     private final Night night;
-    private final Fire fire;
     private final float backcloth;
 
-    BoardLook(String label, Air air, Film film, Night night, Fire fire, float backcloth) {
+    BoardLook(String label, Air air, Film film, Night night, float backcloth) {
         this.label = label;
         this.air = air;
         this.film = film;
         this.night = night;
-        this.fire = fire;
         this.backcloth = backcloth;
     }
 
     Air air() { return air; }
     Film film() { return film; }
     Night night() { return night; }
-    Fire fire() { return fire; }
 
     /** How much darker and greyer the space behind the board is than the sky it stands for. 0 shows the sky's own blue. */
     float backcloth() { return backcloth; }

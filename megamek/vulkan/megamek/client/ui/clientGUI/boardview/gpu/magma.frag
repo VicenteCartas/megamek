@@ -77,6 +77,7 @@ void main() {
     if (!blendStreams) radiance = mix(skin, radiance, coverage);
     // The usual line would drown in the glare.
     if (surface.x != 1.0) { radiance *= pow(terrainGrid(world.xy / u_boardScale.x), 4.0); }
-    outColor = vec4(toDisplay(exposed(radiance)), blendStreams ? coverage : 1.0);
+    // The mark of lava for the camera's glow (heat-sources.frag).
+    outColor = vec4(toDisplay(exposed(radiance)), blendStreams ? coverage : 252.0 / 255.0);
     outID = objectID;
 }

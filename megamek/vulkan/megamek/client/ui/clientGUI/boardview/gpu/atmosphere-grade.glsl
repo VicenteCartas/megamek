@@ -11,13 +11,13 @@ vec3 flashGlare(vec2 uv, vec4 flash, vec3 centre) {
 // Night vision (the Purkinje shift): in dim light the eye's rods take over, which see no colour and favour blue-green.
 // The night stays as bright as the light model makes it, for a readable board: a dim exposed pixel turns toward a cool
 // blue at its own luminance, while one with any bright channel (fires, lamps, flashes, coloured emitters) keeps
-// the cones' colour. The rods' hue and the light from which the cones see everything come from BoardLook.Night.
-vec3 nightVision(vec3 linear, float share, vec4 rods) {
+// the cones' colour. The rods' hue comes from BoardLook.Night.
+vec3 nightVision(vec3 linear, float share, vec3 rods) {
     linear = max(linear, vec3(0.0));
     float luminance = dot(linear, vec3(0.2126, 0.7152, 0.0722));
-    share *= 1.0 - smoothstep(.2 * rods.w, rods.w, max(linear.r, max(linear.g, linear.b)));
+    share *= 1.0 - smoothstep(.05, .25, max(linear.r, max(linear.g, linear.b)));
     if (share <= 0.0) return linear;
-    vec3 shifted = mix(linear, dot(linear, vec3(.04, .46, .50)) * rods.rgb, share);
+    vec3 shifted = mix(linear, dot(linear, vec3(.04, .46, .50)) * rods, share);
     return shifted * (luminance / max(dot(shifted, vec3(0.2126, 0.7152, 0.0722)), 1e-6));
 }
 
