@@ -85,15 +85,15 @@ final class GpuAttackEffects {
     /** The current laser's or PPC's light power against its family's reference: {@link #beamScale(WeaponType, int)}. */
     private float beamScale = 1;
     /**
-     * The power of a medium laser's light along its beam and of its glow where it strikes, both sized .35 hex. The
-     * light along a beam is spread over its length (lava-lighting.glsl).
+     * The power of a medium laser's light along its beam, sized .35 hex, and of its glow where it strikes, sized .55 hex.
+     * The light along a beam is spread over its length (lava-lighting.glsl).
      */
-    static final float BEAM_LIGHT = .45f, STRIKE_LIGHT = .5f;
+    static final float BEAM_LIGHT = 1.1f, STRIKE_LIGHT = .6f;
     /**
      * A standard PPC's, far brighter: a band along its bolt, a broad glow on its target, and round the weapon as it
      * charges.
      */
-    static final float PPC_BEAM_LIGHT = 12, PPC_STRIKE_LIGHT = 1.5f, PPC_CHARGE_LIGHT = 8;
+    static final float PPC_BEAM_LIGHT = 18, PPC_STRIKE_LIGHT = 2, PPC_CHARGE_LIGHT = 8;
     /** This frame's weapon lights: muzzle blasts, laser and PPC light, flamer streams. */
     private final List<GpuLavaLighting.Source> weaponLights = new ArrayList<>();
     private final GpuArtilleryBlast artilleryBlasts = new GpuArtilleryBlast();
@@ -658,7 +658,7 @@ final class GpuAttackEffects {
                     } else if ("energy".equals(effect)) {
                         glow(target, 6 + (1 - flash) * 8, ENERGY_GLOW, 1 - flash, flash);
                         glare(target, 22, flash * flash, ION);
-                        light(target.cpy(), 1.6f * flash * flash, PPC_LIGHT, 29);
+                        light(target.cpy(), 2.4f * flash * flash, PPC_LIGHT, 40);
                     } else if ("spray".equals(effect) || "screen".equals(effect)) {
                         mist(start, target, "screen".equals(effect), 1 - flash, true);
                     } else if (!"laser".equals(effect) || !emitted[index].infantryFigure()) {
@@ -696,7 +696,7 @@ final class GpuAttackEffects {
                         float size = gauss ? gaussSize(profiles[index]) : Math.max(.7f, cannon);
                         projectiles.ribbon(camera, end, point, 1.2f * size, gauss ? ENERGY_TRAIL : TRACER, 1);
                         glare(point, 4 * size, .85f, gauss ? ION : AMBER);
-                        if (size > 1) { light(point.cpy(), .38f * size, gauss ? PPC_LIGHT : MUZZLE_FIRE, 13 * size); }
+                        if (size > 1) { light(point.cpy(), .5f * size, gauss ? PPC_LIGHT : MUZZLE_FIRE, 15 * size); }
                     }
                 }
             }
@@ -762,7 +762,7 @@ final class GpuAttackEffects {
         time = age / MUZZLE_BLAST_SECONDS;
         point.set(muzzle).mulAdd(forward, size * (1 + time * 3));
         glare(point, size * (9 + time * 4), 1 - time * time, AMBER);
-        light(point.cpy(), 2.9f * (1 - time * time), MUZZLE_FIRE, size * 22);
+        light(point.cpy(), 2.6f * (1 - time * time), MUZZLE_FIRE, size * 24);
         for (int puff = 0; puff < 7; puff++) {
             float angle = seed + puff * 2.399963f;
             point.set(muzzle).mulAdd(forward, size * (.5f + time * (3 + puff * .6f)))
@@ -952,9 +952,8 @@ final class GpuAttackEffects {
      */
     private static void beamLights(Vector3 start, Vector3 finish, float width, Vector3 color, float beam, float strike,
           List<GpuLavaLighting.Source> lights) {
-        float size = BoardGeometry.width() * .35f;
-        light(lights, start.cpy(), finish.cpy(), beam, color, size, width);
-        light(lights, finish.cpy(), null, strike, color, size, 0);
+        light(lights, start.cpy(), finish.cpy(), beam, color, BoardGeometry.width() * .35f, width);
+        light(lights, finish.cpy(), null, strike, color, BoardGeometry.width() * .55f, 0);
     }
 
     /** A short stream of growing, rolling flame packets; all positions come from the shared attack clock. */
@@ -970,7 +969,7 @@ final class GpuAttackEffects {
         flameUp.set(flameSide).crs(direction).nor();
         float burning = Math.clamp(time, 0, 1) * fade;
         // The stream lights from the nozzle to its leading packet, growing with it, as wide as its packets midway.
-        light(weaponLights, start.cpy(), start.cpy().mulAdd(direction, Math.min(1, time)), .9f * burning, FLAMER_LIGHT,
+        light(weaponLights, start.cpy(), start.cpy().mulAdd(direction, Math.min(1, time)), 1.5f * burning, FLAMER_LIGHT,
               size * 10, size * 2);
         point.set(start).mulAdd(direction, Math.min(1, time));
         glare(point, size * 10, burning * .7f, AMBER);
@@ -1138,7 +1137,7 @@ final class GpuAttackEffects {
             point.set(center).add(0, 0, targetHit ? 0 : size);
             glow(point, size * (2 + age * 4), CONTACT_GLOW, age, heat);
             glare(point, Math.min(38, size * (10 + age * 6)), heat * heat, AMBER);
-            light(point.cpy(), Math.min(1, size * .3f) * heat, MUZZLE_FIRE, Math.min(36, size * 9));
+            light(point.cpy(), Math.min(2, size * .6f) * heat, MUZZLE_FIRE, Math.min(54, size * 14));
         }
     }
 

@@ -209,9 +209,10 @@ its power divided by 1 + 0.7 × its length in sizes: in all, a flamer stream lig
 about as much as one point of that power, a thin laser beam about two thirds. It
 glints from its point nearest the mirrored ray (Karis 2013, tube lights), widened
 across by its tube and normalized along its length, so calm water mirrors a beam all
-along it. A beam also has a point light where it strikes, both at 0.35 hex: 0.45 along
-a medium laser and 0.5 at its strike (`GpuAttackEffects.BEAM_LIGHT`, `STRIKE_LIGHT`),
-12 and 1.5 for a standard PPC's bolt (`PPC_BEAM_LIGHT`, `PPC_STRIKE_LIGHT`), a bright
+along it. A beam also has a point light where it strikes. The beam is 0.35 hex in size,
+the strike 0.55: 1.1 along a medium laser and 0.6 at its strike
+(`GpuAttackEffects.BEAM_LIGHT`, `STRIKE_LIGHT`), 18 and 2 for a standard PPC's bolt
+(`PPC_BEAM_LIGHT`, `PPC_STRIKE_LIGHT`), a bright
 band along it and a broad glow on its target. A charging PPC lights the ground round
 it with 8 (`PPC_CHARGE_LIGHT`). A laser's or PPC's lights scale linearly with its
 positive damage at the shot's range in hexes against these, 5 and 10, held between
