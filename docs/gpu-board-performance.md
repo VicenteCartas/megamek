@@ -531,6 +531,9 @@ shadow filter then holds fewer values in registers, and the RTX shades more pixe
 light's space per pixel. Soil still interpolates it, because there the calculation costs 0.5 ms on a close coast. A road quad that its mask leaves
 open is dropped before it shades. RTX 4070 Laptop, 3840x2160, High: `48x48.board` close 7.5 -> 6.9 ms, middle distance 16.0 -> 14.8, at night
 14.1 -> 13.2, whole board 14.8 -> 14.1. Soil is unchanged.
+On the Iris Xe at 1920x1080 only the wide city view gains clearly, about 2 ms. That chip slows down when hot, so a loss of a few ms in another
+view could go unseen. Without the driver's cache the model and road pipelines built more slowly in all four comparisons, 1.1 to 2.0 times. The
+cause is unknown.
 
 ## Full-screen passes in Vulkan (2026-12-28)
 
