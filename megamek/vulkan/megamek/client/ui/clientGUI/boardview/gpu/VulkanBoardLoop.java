@@ -137,6 +137,7 @@ final class VulkanBoardLoop {
     }
 
     private boolean poll(VulkanBoardSession view) {
+        view.chain().awaitFrame();
         while (!source.isClosed() && events(view)) {
             if (window.updateTarget(view.target(), view.chain())) { return true; }
             if (view.input().battle() != null) { view.input().battle().services.frameRate.reset(); }
