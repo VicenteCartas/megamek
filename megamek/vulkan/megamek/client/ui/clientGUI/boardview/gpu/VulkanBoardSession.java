@@ -374,8 +374,12 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                   var impostors = revision.firstMagma() == revision.meshDraws() ? null
                         : new VulkanMeshPass(gpu, cache.handle(), target.renderPass(), materials,
                               shader("impostor.vert"), shader("impostor.frag"), false);
-                  var water = refractive ? VulkanMeshPass.coverage(gpu, cache.handle(), target.renderPass(),
-                        materials, shader("water.vert"), shader("water.frag"), sceneTarget.snapshotLayout()) : null;
+                  var stillWater = refractive && revision.water().still() > 0 ? VulkanMeshPass.coverage(gpu,
+                        cache.handle(), target.renderPass(), materials, shader("water.vert"), shader("water.frag"),
+                        sceneTarget.snapshotLayout(), true) : null;
+                  var water = refractive && revision.water().flowing() ? VulkanMeshPass.coverage(gpu,
+                        cache.handle(), target.renderPass(), materials, shader("water.vert"), shader("water.frag"),
+                        sceneTarget.snapshotLayout()) : null;
                   var spray = revision.spray() == null ? null : new VulkanAirPass(gpu, cache.handle(), target,
                         materials, weather.volumes, revision.spray().launches(), shader("spray.vert"), shader("spray.frag"));
                   var fringe = firstFade < 0 ? null : VulkanMeshPass.fringe(gpu, cache.handle(),
@@ -402,7 +406,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                                     cutouts, foliage, () -> VulkanMeshPass.primed(gpu, cache.handle(), target.renderPass(),
                                           materials, modelVertex, early, foliageRange),
                                     impostors, fringe, occluders),
-                              new VulkanBoardRenderer.Liquids(volcanic, magma, shimmer, waves, ice, water, spray),
+                              new VulkanBoardRenderer.Liquids(volcanic, magma, shimmer, waves, ice, stillWater, water, spray),
                               glass, edges, paneEdges, new VulkanBoardRenderer.Actors(units, tokens, ghost, unitDepth),
                               shadow, depth, solidShadow, background, filters, weather, effects ? combat : null, damage),
                         offsets, retain ? assets.geometry : null)) {

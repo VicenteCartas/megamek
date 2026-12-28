@@ -6,6 +6,7 @@ import java.nio.IntBuffer;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +31,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
         void water(Coords owner, float[] vertices, int[] indices, Layout atlas);
     }
 
-    private record Patch(Coords owner, float[] vertices, int[] indices, Spray spray) {
+    private record Patch(Coords owner, float[] vertices, int[] indices, Spray spray, boolean still) {
         long bytes() {
             return 96L + 4L * vertices.length + 4L * indices.length
                   + (spray == null ? 0 : 160L + 4L * spray.launches.length);
@@ -151,9 +152,9 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
 
     // A stream seen edge-on can have a different hex's pool behind it. Resolve all pools
     // before blending the falling water, independent of chunk order and cached sections.
-    // The loose strands fly in front of all curtains.
+    // The loose strands fly in front of all curtains. Pools that stand still come first, for their own pipeline.
     private Stream<Patch> ordered() {
-        return Stream.concat(patches.stream(),
+        return Stream.concat(patches.stream().sorted(Comparator.comparing(Patch::still).reversed()),
               Stream.concat(curtains.stream().map(Curtain::sheet), curtains.stream().map(Curtain::strands)));
     }
 
@@ -258,17 +259,18 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
         var detail = ByteBuffer.allocate(bytes);
         for (int i = 0; i < waves.length; i++) { detail.put(waves[i]).put(curtain[i]); }
         if (layout == null) { return new VulkanMaterials.Water(0, 0, null, size, detail.flip(), exposure); }
+        int still = (int) patches.stream().filter(Patch::still).count();
         return new VulkanMaterials.Water(layout.width(), layout.height(), field, size, detail.flip(), exposure,
-              layout.digest(), layout.firstX(), layout.firstY());
+              layout.digest(), layout.firstX(), layout.firstY(), still, still < patches.size() || hasWaterfalls());
     }
 
     record Spray(float[] launches, BoundingBox bounds) { }
 
-    private Patch patch(Coords owner, float[] points, int[] order) {
+    private Patch patch(Coords owner, float[] points, int[] order, boolean still) {
         Spray spray = launches.size == 0 ? null : new Spray(launches.toArray(), new BoundingBox(sprayBounds));
         launches.clear();
         sprayBounds.inf();
-        return new Patch(owner, points, order, spray);
+        return new Patch(owner, points, order, spray, still);
     }
 
     /** One instance per launch. The vertex stage expands its four corners from the same seeds as the water sheet. */
@@ -399,7 +401,8 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
                     if (slope != null) { GpuWaterfall.cascadeSpray(surface, edge, slope, this); }
                 }
             }
-            patches.add(patch(tile.coords(), vertices, order));
+            boolean still = !molten && impacts.isEmpty() && field.still(tile.coords());
+            patches.add(patch(tile.coords(), vertices, order, still));
         }
         if (!tile.frozen() && !picking.waterfalls().isEmpty()) {
             if (falls == null) {
@@ -439,7 +442,7 @@ final class VulkanWater implements GpuWaterfall.SpraySink {
             }
         }
         mesh.clear();
-        return patch(owner, sheet, order);
+        return patch(owner, sheet, order, false);
     }
 
     private int index(Vector3 p, Map<Vector3, Vector3> normals, BoardSurface surface) {

@@ -532,6 +532,10 @@ At 3840x2160 a full-screen pass costs even where it changes nothing. Sun shafts 
 as the OpenGL board did. SMAA and the heat glow's grade discard the pixels they leave alone. RTX 4070 Laptop, High with SMAA: city in fog 17.5 -> 15.5 ms,
 in rain 18.0 -> 16.6, at night 16.0 -> 15.3; grassland 22.8 -> 21.6; coast 26.4 -> 25.1.
 
+Water that no current reaches is drawn with a form of `water.frag` that needs half the registers (128 instead of 255 on the RTX). Coastal A Bay close
+up 24.6 -> 20.9 ms, the whole board 25.3 -> 23.9; Large Lakes 1 20.5 -> 19.4. River boards stay as they were. Iris Xe at 1920x1080, High, water stage
+of the coast close up: 89 -> 50 ms.
+
 ## Preparation and replacement
 
 `BoardSource` publishes immutable scene/frame data. `GpuTerrain` captures that

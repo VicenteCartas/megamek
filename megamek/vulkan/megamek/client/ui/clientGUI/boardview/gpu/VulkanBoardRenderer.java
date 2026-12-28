@@ -97,7 +97,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private VulkanOcean ocean;
     private final BoundingBox heatBounds;
     private final float[] heatParams = new float[32];
-    private final VulkanMeshPass mesh, solids, cutouts, roads, models, foliage, impostors, magma, water, fringe;
+    private final VulkanMeshPass mesh, solids, cutouts, roads, models, foliage, impostors, magma, stillWater, water, fringe;
     private final VulkanMeshPass glass, tokens;
     private final VulkanMeshPass edges, paneEdges;
     private final VulkanAirPass spray, shimmer;
@@ -127,7 +127,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private final GpuLavaMotion melt;
     private final VulkanLocalLights.Visibility lights;
     private final VulkanLocalLights.Effects flashes = new VulkanLocalLights.Effects();
-    private final int meshDraws, firstMagma, firstIce, opaqueDraws, waterDraws, paintDraws, totalDraws;
+    private final int meshDraws, firstMagma, firstIce, opaqueDraws, waterDraws, stillDraws, paintDraws, totalDraws;
     private final BoundingBox[] waterBoxes, iceBoxes;
     private final VulkanWaterRegions regions = new VulkanWaterRegions();
     private final VulkanWaterReflection mirror;
@@ -160,7 +160,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
           VulkanMeshPass occluders) { }
 
     record Liquids(VulkanMaterials volcanic, VulkanMeshPass magma, VulkanAirPass shimmer, VulkanWaveField waves,
-          VulkanIcePass ice, VulkanMeshPass water, VulkanAirPass spray) { }
+          VulkanIcePass ice, VulkanMeshPass stillWater, VulkanMeshPass water, VulkanAirPass spray) { }
 
     record Actors(VulkanUnits units, VulkanMeshPass tokens, VulkanMeshPass ghost, VulkanMeshPass depth) { }
 
@@ -205,7 +205,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
                 if (river && melt) { break; }
             }
             float density = BoardGeometry.width() / WaterField.defaultSpacing();
-            if (passes.liquids.water != null && revision.water() != null && revision.water().hasField()) {
+            if (revision.water() != null && revision.water().hasField()) {
                 materials.prepareTransport(filters.cache(), shader("liquid-transport"), density,
                       revision.water(), false, river);
             }
@@ -290,6 +290,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         firstIce = ice == null ? revision.opaqueDraws() : ice.first;
         waves = passes.liquids.waves;
         firstMagma = revision.firstMagma();
+        stillWater = passes.liquids.stillWater;
         water = passes.liquids.water;
         spray = passes.liquids.spray;
         sprayBounds = spray == null ? null : revision.spray().bounds();
@@ -301,6 +302,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         opaqueDraws = revision.opaqueDraws();
         totalDraws = revision.trees().firstCaster();
         waterDraws = totalDraws - opaqueDraws - revision.translucentDraws();
+        stillDraws = waterDraws == 0 ? 0 : revision.water().still();
         paintDraws = revision.paintDraws();
         this.batch = batch;
         picking = revision.picking();
@@ -677,7 +679,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         seconds = time.seconds();
         gust = time.gust();
         magmaTime = time.magma();
-        ocean = water == null ? null : time.ocean();
+        ocean = waterDraws == 0 ? null : time.ocean();
     }
 
     void advance(double elapsed) { advance(elapsed, 1); }
@@ -942,9 +944,15 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
             long set = target.beginOverlay(cmd, regions.bounds, regions.copies, regions.count);
             if (visibleWater) {
                 camera.camera[19] = liquidSeconds;
-                water.bindWater(cmd, target.width(), target.height(), camera.camera, set);
+                if (stillWater != null) {
+                    stillWater.bindWater(cmd, target.width(), target.height(), camera.camera, set);
+                    calls += batch.draw(cmd, stillWater, opaqueDraws, stillDraws);
+                }
+                if (water != null) {
+                    water.bindWater(cmd, target.width(), target.height(), camera.camera, set);
+                    calls += batch.draw(cmd, water, opaqueDraws + stillDraws, waterDraws - stillDraws);
+                }
                 camera.camera[19] = seconds;
-                calls += batch.draw(cmd, water, opaqueDraws, waterDraws);
             }
             if (visibleIce) {
                 calls += ice.sheets(cmd, batch, target.width(), target.height(), camera.camera, set, null);
@@ -1322,15 +1330,21 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
             view[19] = camera.camera[19];
         }
         int transparent = opaqueDraws + waterDraws;
-        boolean wet = water != null && cut.has(opaqueDraws, transparent);
+        boolean wet = cut.has(opaqueDraws, transparent);
         boolean frozen = firstIce < opaqueDraws && cut.has(firstIce, opaqueDraws);
         if (ice != null) { ice.coat(cmd, batch, width, height, view, cut); }
         target.end(cmd);
         if (wet || frozen) {
             long set = target.beginOverlay(cmd);
             if (wet) {
-                water.bindWater(cmd, width, height, view, set);
-                cut.draw(cmd, batch, opaqueDraws, transparent);
+                if (stillWater != null) {
+                    stillWater.bindWater(cmd, width, height, view, set);
+                    cut.draw(cmd, batch, opaqueDraws, opaqueDraws + stillDraws);
+                }
+                if (water != null) {
+                    water.bindWater(cmd, width, height, view, set);
+                    cut.draw(cmd, batch, opaqueDraws + stillDraws, transparent);
+                }
             }
             if (frozen) { ice.sheets(cmd, batch, width, height, view, set, cut); }
             target.end(cmd);

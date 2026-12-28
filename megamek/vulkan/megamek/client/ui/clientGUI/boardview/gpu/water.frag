@@ -13,6 +13,8 @@ layout(location=15) flat in vec4 rowBearing;
 layout(location=0) out vec4 outColor;
 layout(location=1) out uint outID;
 layout(constant_id=0) const bool blendStreams = false;
+// The hex holds no water that flows or falls (VulkanWater).
+layout(constant_id=1) const bool stillWater = false;
 
 layout(set=0,binding=6) uniform sampler2DArray u_field;
 layout(set=0,binding=7) uniform sampler2DArray u_detail;
@@ -151,7 +153,7 @@ vec3 spraySun(vec3 sunlight, float strand) {
 }
 
 void main() {
-    bool fall = surface.x > 0.0;
+    bool fall = !stillWater && surface.x > 0.0;
     bool cut = surface.x < 0.0;
     bool effects = u_waterEffects > 0.0;
     vec3 V = towardEye(world);
@@ -228,11 +230,11 @@ void main() {
         }
     }
     bool pool = !cut && spill < 1.0;
-    vec2 current = effects ? waterSurfaceCurrent(field) : vec2(0.0);
+    vec2 current = effects && !stillWater ? waterSurfaceCurrent(field) : vec2(0.0);
     // A steep runnel between rock and bank can be narrower than a field texel.
     // Recover the surface slip lost to the stationary taps on either side, in
     // the direction of the local fall. Keep the faster jets and eddies intact.
-    if (effects && pool && !fall) {
+    if (effects && pool && !fall && !stillWater) {
         float slip = smoothstep(.19, .62, length(N.xy)) * smoothstep(.0, .12, depth)
               * smoothstep(-.004, .012, shore) * (1.0 - smoothstep(.013, .13, length(current)));
         current += .116 * slip * N.xy;
@@ -241,7 +243,7 @@ void main() {
     if (effects && pool && u_transportMix >= 0.0 && (dot(current, current) > .002 * .002 || (!fall && field.r < .90))) {
         carried = liquidHistory(uv);
         carried.ba = waterSigned(carried.ba);
-        current += currentShape.zw * length(current);
+        if (!stillWater) { current += currentShape.zw * length(current); }
     }
     float paletteIndex = round(tint.w);
     vec4 palette = waterPalette(fall ? surface.x - 1.0 : paletteIndex);
@@ -254,9 +256,9 @@ void main() {
               habitat, fringe, connected);
         if (dot(connected, vec4(1.0)) > .5) palette = connected;
     }
-    float flowing = waterFlowShare(current);
+    float flowing = stillWater ? 0.0 : waterFlowShare(current);
     float wetShore = waterWetShore(habitat, depth, palette);
-    float running = pool ? flowing * smoothstep(0.0, .04, depth) * (1.0 - wetShore) : 0.0;
+    float running = pool && !stillWater ? flowing * smoothstep(0.0, .04, depth) * (1.0 - wetShore) : 0.0;
     // The curved sheet normal would also trigger the river's sloping-bed rapids on the flat approach.
     float tilt = fall ? 0.0 : length(N.xy);
     float steepBank = riverWall(depth, shore);
@@ -510,7 +512,7 @@ void main() {
                 foamLoad = .32 * run + .28 * leap;
             }
             float boil = 0.0, landing = 0.0, submergedAir = 0.0, churned = 0.0;
-            if (!fall && tint.x < 3.0) {
+            if (!fall && !stillWater && tint.x < 3.0) {
                 // The impact lattice stores distance to the closest landing in radii. Recover its
                 // outward direction on the water plane, independent of camera azimuth and zoom.
                 vec2 outward = waterOutward(gapSlope, dx, dy);

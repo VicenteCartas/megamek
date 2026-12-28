@@ -2,6 +2,7 @@
 package megamek.client.ui.clientGUI.boardview.gpu;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -35,6 +36,15 @@ class GpuWaterFlowTest {
         }
         assertTrue(previous < Math.abs(original.v()) * .2f, "The distant tail must be small before it ends");
         assertEquals(null, spread.get(mouth.translated(3, 5)), "Distant lake water has no invented current");
+        var surfaces = new HashMap<Coords, BoardSurface>();
+        for (int distance = 0; distance <= 6; distance++) {
+            Coords at = mouth.translated(3, distance);
+            surfaces.put(at, new BoardSurface(scene, scene.tile(at)));
+        }
+        var field = WaterField.prepare(scene, spread, surfaces);
+        assertFalse(field.still(mouth), "The mouth needs the river shader");
+        assertFalse(field.still(mouth.translated(3, 3)), "So does the tail of its ripples");
+        assertTrue(field.still(mouth.translated(3, 6)), "Water beyond them stands still");
         var left = new WaterField.Pools(scene, spread, Map.of(mouth, new BoardSurface(scene, scene.tile(mouth))));
         Coords lake = mouth.translated(3, 3);
         var right = new WaterField.Pools(scene, spread, Map.of(lake, new BoardSurface(scene, scene.tile(lake))));

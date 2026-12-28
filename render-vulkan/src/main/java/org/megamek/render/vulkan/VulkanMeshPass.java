@@ -143,9 +143,15 @@ public final class VulkanMeshPass implements AutoCloseable {
      */
     public static VulkanMeshPass coverage(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
           ByteBuffer vertex, ByteBuffer fragment, long set1Layout) {
+        return coverage(gpu, cache, renderPass, textures, vertex, fragment, set1Layout, false);
+    }
+
+    /** Fragment constant 1 tells the water shader that nothing it draws flows or falls. */
+    public static VulkanMeshPass coverage(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
+          ByteBuffer vertex, ByteBuffer fragment, long set1Layout, boolean still) {
         boolean blend = gpu.independentBlend();
         return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, false, set1Layout,
-              blend ? Input.COVERAGE : Input.MESH, blend ? VK_TRUE : VK_FALSE);
+              blend ? Input.COVERAGE : Input.MESH, blend ? VK_TRUE : VK_FALSE, still ? VK_TRUE : VK_FALSE);
     }
 
     /** Replay a material only on samples where its exact support survived cutouts and depth testing. */

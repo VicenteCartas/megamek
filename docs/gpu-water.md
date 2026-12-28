@@ -530,6 +530,9 @@ displaces the surface, `water-river.glsl` carries foam and ripples with the
 current and `water-sheet.glsl` shapes free falls. The spray pass uses
 `water-spray.glsl` for flight and `water-spray.frag` for shading.
 
+Vulkan draws the hexes that no current reaches (`WaterField.still`) first, with `water.frag` built without its river and waterfall
+parts (`stillWater`).
+
 `WaterField.palette` selects clear, Mars, volcanic or hazardous water. A board file's water tint (`BoardTint`) is a
 dye: the purer its colour, the more it replaces the water's own green and blue (`waterDyed`), and a grey one only
 lightens or darkens it. It also takes the place of the Mars and volcanic stains (`waterPalette`). Hazardous liquid

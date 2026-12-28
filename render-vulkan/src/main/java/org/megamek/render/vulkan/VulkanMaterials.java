@@ -93,11 +93,14 @@ public final class VulkanMaterials implements AutoCloseable {
         }
     }
 
-    /** Optional world-aligned RGBA8 field and repeating square RGBA8 details, largest mip first with all layers of each. */
+    /**
+     * Optional world-aligned RGBA8 field and repeating square RGBA8 details, largest mip first with all layers of each.
+     * The first draws hold water that stands still. The rest is flowing or falling.
+     */
     public record Water(int width, int height, Supplier<ByteBuffer> fieldPixels, int size, ByteBuffer detail,
-          Exposure exposure, byte[] fieldDigest, int firstX, int firstY) {
+          Exposure exposure, byte[] fieldDigest, int firstX, int firstY, int still, boolean flowing) {
         public Water(int width, int height, ByteBuffer field, int size, ByteBuffer detail, Exposure exposure) {
-            this(width, height, field == null ? null : () -> field, size, detail, exposure, null, 0, 0);
+            this(width, height, field == null ? null : () -> field, size, detail, exposure, null, 0, 0, 0, false);
         }
 
         public boolean hasField() { return fieldPixels != null; }
