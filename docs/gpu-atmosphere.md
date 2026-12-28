@@ -135,11 +135,12 @@ The 3D views then take a film's response (`Lighting.filmGain`, `contrast` and `s
 - *Contrast.* A power curve on luminance deepens the shades below 0.3 and lifts the darkest, under 0.13, again, so
   the slope in a hill's shadow stays visible. It needs lit ground to work against, so it ends at night, and under a
   closed sky with a low sun.
-- *Split tone.* The deepened shades turn cool, at the luminance of a grey surface, and set off the warm lights. Water
-  leaves it out and keeps the colours of its depths. Snow shows the blue of its shade by itself, and without air there
-  is no blue sky to fill the shade, so neither takes it.
+- *Split tone.* The deepened shades turn cool, at the luminance of a grey surface, and set off the warm lights. Only
+  shade takes it, by the share of the light that is not the sun's (`shadeShare` in `board-lighting.glsl`), so a dark
+  pigment in the sun keeps its hue. Water and its bed leave it out and keep the colours of the depths. Snow shows the
+  blue of its shade by itself, and without air there is no blue sky to fill the shade, so neither takes it.
 
-Refraction undoes it (`undeveloped`, within a few percent) to read the board through water. The night takes half of the
+Refraction undoes exposure and contrast (`undeveloped`) to read the board through water. The night takes half of the
 split tone. The Tactical View and the previews keep the plain levels.
 
 Rain, snow and hail close the sky (`overcast`): the beam loses up to 35% of its light and most of its colour, and the

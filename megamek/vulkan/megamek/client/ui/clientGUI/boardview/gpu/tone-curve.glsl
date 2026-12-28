@@ -16,12 +16,11 @@ vec3 developed(vec3 light, float contrast, float split) {
     float stops = shadeStops(light), gain = shadeGain(stops, contrast);
     return light * coolShade(stops + gain, split) * exp2(gain);
 }
-// Exact for grey, within a few percent for the colours of the ground.
-vec3 undeveloped(vec3 light, float contrast, float split) {
+// Without the split tone, which the bed of a water does not take.
+vec3 undeveloped(vec3 light, float contrast) {
     float stops = shadeStops(light);
     float deep = (stops - (1.0 + LIFT) * contrast * DEEP) / (1.0 - LIFT * contrast);
-    float gain = shadeGain(deep < DEEP ? deep : stops / (1.0 + contrast), contrast);
-    return light / (coolShade(stops, split) * exp2(gain));
+    return light * exp2(-shadeGain(deep < DEEP ? deep : stops / (1.0 + contrast), contrast));
 }
 
 vec3 shoulder(vec3 c) {

@@ -6,7 +6,7 @@ layout(set=1,binding=1) uniform sampler2D u_depth;
 // lower edge so the inverse shoulder cannot amplify quantization into bright streaks under the surface.
 vec3 incidentRadiance(vec3 display) {
     vec3 light = inverseShoulder(toLinear(min(display, vec3(254.51 / 255.0))));
-    return undeveloped(light, u_contrast, u_split) / u_illumination[1].w;
+    return undeveloped(light, u_contrast) / u_illumination[1].w;
 }
 
 // The light from below at a pixel, and how much of the pixel is a unit, which unit.frag marks in the snapshot's alpha.

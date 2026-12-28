@@ -19,11 +19,14 @@ float boardRoughness(float roughness, float variance) {
     return u_specularAA > .5 ? antialiasedRoughness(roughness, variance) : roughness;
 }
 
+// 0 in full sun, 1 where none of a surface's light is the sun's. Only shade turns cool: a dark pigment in the sun keeps
+// its hue.
+float shadeShare = 1.0;
 vec3 exposed(vec3 radiance) {
 #ifdef WATER_PASS
     const float split = 0.0; // Water keeps the colours of its depths.
 #else
-    float split = u_split;
+    float split = u_split * shadeShare;
 #endif
     return shoulder(developed(radiance * u_illumination[1].w, u_contrast, split));
 }
@@ -295,6 +298,7 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
         // passes to the water surface over the last hand's depth, where that surface thins out too.
         vec3 scattered = sky * occlusion + (sunlight + sun * caustic) * max(L.z, 0.0);
         vec3 wet = sheen * (1.0 - smoothstep(0.0, .035, bedDepth));
+        shadeShare = 0.0;
         return submergedLight(indirect + sun * (1.0 + caustic) * (matte + wet), base, scattered, bedDepth);
     }
     indirect += sunlight * diffuse * vec3(.73, .95, 1.0) * (waterBounce * occlusion);
@@ -303,5 +307,7 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
 #ifdef MAGMA_PASS
     indirect = mix(ambient * occlusion, indirect, bankLighting);
 #endif
-    return indirect + sun * (matte + sheen);
+    sun *= matte + sheen;
+    shadeShare = smoothstep(.2, 1.0, dot(indirect, vec3(1.0)) / max(dot(indirect + sun, vec3(1.0)), 1e-6));
+    return indirect + sun;
 }

@@ -49,6 +49,7 @@ final class VulkanFungalGroundCheck {
 
     private static void verifyLayers(BoardScene scene, ByteBuffer pixels, int hour) {
         int[] samples = new int[3], cool = new int[3], cyan = new int[3];
+        long[][] sums = new long[3][3];
         for (int i = 0; i < WIDTH * HEIGHT; i++) {
             int id = pixels.getInt(4 * (WIDTH * HEIGHT + i));
             if (id == 0) { continue; }
@@ -59,14 +60,27 @@ final class VulkanFungalGroundCheck {
             int r = pixels.get(4 * i) & 255;
             int g = pixels.get(4 * i + 1) & 255;
             int b = pixels.get(4 * i + 2) & 255;
+            sums[band][0] += r;
+            sums[band][1] += g;
+            sums[band][2] += b;
             if (b > r + 18) { cool[band]++; }
             if (g > r + 14 && b > r + 22) { cyan[band]++; }
         }
-        // The sunken felt is plum. Pale blue lichen is common on level ground, and only the raised crust turns
-        // cyan. Allow for filtering and GPU differences.
         for (int count : samples) {
             if (count < 20000) { throw new AssertionError("Missing fungal plateau"); }
         }
+        if (hour == 0) {
+            // The moon's light is blue itself. Compare the felt and the crust with the level ground between them.
+            float felt = ratio(sums[0], 2) / ratio(sums[1], 2);
+            float crust = ratio(sums[2], 1) / ratio(sums[1], 1);
+            if (felt > .98f || crust < 1.1f) {
+                throw new AssertionError("Fungal cover by night, felt " + felt + " as blue and crust " + crust
+                      + " as green as level ground");
+            }
+            return;
+        }
+        // The sunken felt is plum. Pale blue lichen is common on level ground, and only the raised crust turns
+        // cyan. Allow for filtering and GPU differences.
         float low = (float) cool[0] / samples[0];
         float mid = (float) cool[1] / samples[1];
         float plain = (float) cyan[1] / samples[1];
@@ -76,4 +90,6 @@ final class VulkanFungalGroundCheck {
                   + ", cyan shares " + plain + ", " + high);
         }
     }
+
+    private static float ratio(long[] sums, int channel) { return (float) sums[channel] / sums[0]; }
 }
