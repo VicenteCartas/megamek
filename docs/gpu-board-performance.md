@@ -137,6 +137,10 @@ The isolated original/fixed comparisons, timings and captures are
 the scoped Checkstyle and Spotless checks. The stage profiler now separates hex
 grid, hex labels and later overlay labels from the surrounding tactical overlays.
 
+A zoom that leaves the laid-out area lays the hex labels out again. The atlas keeps shaped texts (`GlyphAtlas.RUN_LIMIT`), and
+that limit has to stay above the number of different hex numbers in view: with 1,024 a 48x48 board (2,304 numbers) shaped every
+one again in each layout, 7 MB of garbage and up to 32 ms of processor time in one frame. 16,384 texts take 5 to 26 MiB of heap.
+
 ## Instanced labels and Tidewater loading
 
 The next text change combines elevations, outlines, ink and font atlas pages in
@@ -482,6 +486,64 @@ What Koryo still spends (profiled): the main thread waits 8 s for the ground sec
 packs buildings and ground for about 5 s and textures for about 1 s. The workers' time has no single large item left. The
 fitted concrete outline (`BoardConcrete`) is built once by one worker while the others wait, about 1.5 s, and the Java
 compiler keeps about four cores busy through the first load of a session.
+
+## Models test depth before they shade (2026-12-28)
+
+`mesh.frag` can discard, and a pass that also writes depth then has to test it after the shader. The RTX shaded every hidden wall of a city
+in full, although the occlusion pre-pass already held the nearest depth. The colour pass now draws models in two shares, chosen by a
+specialization constant in `mesh.vert`:
+
+- **Solid triangles of settled instances** discard nothing. They ask for early tests and write depth, so the first of coplanar surfaces still
+  wins.
+- **Cutouts, open sky and both levels of a detail switch** have holes. They keep the late test and write depth, so there too the first of coplanar
+  surfaces wins.
+
+Trees, shrubs and fungi are mostly cutouts and draw in one pass. Two passes cost the Iris Xe 3 ms of vertex work. After a pre-pass they test early
+for exactly its depth and never write (`VulkanMeshPass.primed`), so the empty part of a leaf card is not shaded either. Without one (occlusion off,
+tactical board, mirror images) they keep the late test.
+`VulkanScene.Revision.cutout()` marks the draws with holes, so a city's solid models are not walked twice.
+
+RTX 4070 Laptop, 3840x2160, High, whole GPU frame in milliseconds:
+
+| View | Before | After | Pre-pass in shares |
+| --- | ---: | ---: | ---: |
+| `48x48.board`, close | 15.8 | 10.3 | 9.2 |
+| `48x48.board`, middle distance | 28.4 | 18.4 | 18.5 |
+| `48x48.board`, middle distance at night | 26.8 | 15.8 | 14.7 |
+| `48x48.board`, whole board | 22.5 | 17.6 | 16.8 |
+| `16x17 Grassland 3`, close | 26.7 | 24.0 | 23.6 |
+| `16x17 Grassland 3`, whole board | 15.7 | 14.1 | 13.9 |
+
+The last column comes from a later run, in which the middle distance took 19.9 ms before that change.
+Its close Grassland gain is not proven: the same build measured against a copy of itself differs by up to 0.7 ms in that view.
+
+The Iris Xe at 1920x1080 stays level within its spread of about 3 ms. Two more pipelines are built at install, about one second more on the RTX
+with an empty driver cache.
+
+The pre-pass draws the same shares (`VulkanBoardRenderer.drawShares`). Its solid triangles have no fragment stage. A fixed depth bias leaves them and
+the props' holes four steps (about 1.7 mm) behind their surface, so the first of coplanar ones wins the strict test of the color pass, which writes the
+exact depth. Impostors compute their depth in the shader and step it back there. Plants store their exact depth. Where two leaf cards lie at exactly
+the same depth, the last one drawn shows: single pixels, up to 0.02 % of a forest view. Solid shadow casters and the occluders of Medium and Low have
+no fragment stage either.
+
+`boardSurface` looks the sun's shadow up last, after searchlights, lightning and lamps, and only where the surface reflects any sunlight. The
+shadow filter then holds fewer values in registers, and the RTX shades more pixels at once. Models, leaves and roads compute their point in the
+light's space per pixel. Soil still interpolates it, because there the calculation costs 0.5 ms on a close coast. A road quad that its mask leaves
+open is dropped before it shades. RTX 4070 Laptop, 3840x2160, High: `48x48.board` close 7.5 -> 6.9 ms, middle distance 16.0 -> 14.8, at night
+14.1 -> 13.2, whole board 14.8 -> 14.1. Soil is unchanged.
+On the Iris Xe at 1920x1080 only the wide city view gains clearly, about 2 ms. That chip slows down when hot, so a loss of a few ms in another
+view could go unseen. Without the driver's cache the model and road pipelines built more slowly in all four comparisons, 1.1 to 2.0 times. The
+cause is unknown.
+
+## Full-screen passes in Vulkan (2026-12-28)
+
+At 3840x2160 a full-screen pass costs even where it changes nothing. Sun shafts are walked at a quarter of the width and height and blended by depth,
+as the OpenGL board did. SMAA and the heat glow's grade discard the pixels they leave alone. RTX 4070 Laptop, High with SMAA: city in fog 17.5 -> 15.5 ms,
+in rain 18.0 -> 16.6, at night 16.0 -> 15.3; grassland 22.8 -> 21.6; coast 26.4 -> 25.1.
+
+Water that no current reaches is drawn with a form of `water.frag` that needs half the registers (128 instead of 255 on the RTX). Coastal A Bay close
+up 24.6 -> 20.9 ms, the whole board 25.3 -> 23.9; Large Lakes 1 20.5 -> 19.4. River boards stay as they were. Iris Xe at 1920x1080, High, water stage
+of the coast close up: 89 -> 50 ms.
 
 ## Preparation and replacement
 

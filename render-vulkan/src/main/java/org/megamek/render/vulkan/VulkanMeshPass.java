@@ -21,12 +21,17 @@ public final class VulkanMeshPass implements AutoCloseable {
     private static final int COMMAND_SIZE = InstancePass.COMMAND_WORDS * Integer.BYTES;
     private static final int INSTANCE_SIZE = InstancePass.INSTANCE_FLOATS * Float.BYTES;
     private static final int CAMERA_BYTES = 32 * Float.BYTES;
+    /**
+     * Leave a narrow guard band in reversed D32. The first visible fragment must win strict GREATER,
+     * including equal-depth ties for picking.
+     */
+    private static final int OCCLUDER_BIAS = -4;
     private static final int PUSH_STAGES = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     private final VkDevice device;
     private final int limit;
     private final VulkanMaterials materials;
     private enum Input {
-        MESH, PREPASS, OCCLUDER, RIGID, MASK, WIREFRAME, UNIT, TEMPLATE, PLANT, COVERAGE, COAT,
+        MESH, PRIMED, PREPASS, EXACT_DEPTH, OCCLUDER, RIGID, MASK, WIREFRAME, UNIT, TEMPLATE, PLANT, COVERAGE, COAT,
         TRANSMISSION, TRANSLUCENT, FRINGE, OVERLAY, FRAGMENTS
     }
     private final IdentityHashMap<VkCommandBuffer, Pieces> fragments;
@@ -89,19 +94,38 @@ public final class VulkanMeshPass implements AutoCloseable {
         this(gpu, cache, renderPass, textures, vertex, fragment, depthOnly, snapshotLayout, Input.MESH);
     }
 
-    /** Camera depth uses the same cutouts and instance deformation as the shadow pass, with reversed depth. */
+    /**
+     * Camera depth uses the same cutouts and instance deformation as the shadow pass, with reversed depth. It stays
+     * {@link #OCCLUDER_BIAS} behind the surface, so the first of coplanar surfaces wins the strict test of the color
+     * pass, which writes the exact depth. Solid triangles need no fragment stage.
+     */
     public static VulkanMeshPass prepass(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
-          ByteBuffer vertex, ByteBuffer fragment) {
-        return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, true, 0, Input.PREPASS);
+          ByteBuffer vertex, ByteBuffer fragment, int... constants) {
+        return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, true, 0, Input.PREPASS, constants);
     }
 
-    /** Seed the regular color pass with conservative camera depth, leaving color and picking IDs untouched. */
+    /** The exact camera depth that {@link #primed} compares with. */
+    public static VulkanMeshPass exactDepth(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
+          ByteBuffer vertex, ByteBuffer fragment) {
+        return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, true, 0, Input.EXACT_DEPTH);
+    }
+
+    /** Seed the regular color pass with the depth of solid triangles, leaving color and picking IDs untouched. */
     public static VulkanMeshPass occluders(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
-          ByteBuffer vertex, ByteBuffer fragment) {
-        return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, true, 0, Input.OCCLUDER);
+          ByteBuffer vertex, int... constants) {
+        return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, null, true, 0, Input.OCCLUDER, constants);
     }
 
-    /** Deformable meshes can specialize a shared fragment stage at pipeline creation. */
+    /**
+     * Surfaces with holes over their {@link #exactDepth}. They only compare with it, so the empty part of a leaf card
+     * costs nothing and hides nothing. The last of coplanar surfaces shows. The fragment stage has to ask for early tests.
+     */
+    public static VulkanMeshPass primed(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
+          ByteBuffer vertex, ByteBuffer fragment, int... constants) {
+        return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, false, 0, Input.PRIMED, constants);
+    }
+
+    /** Deformable meshes can specialize a shared program at pipeline creation. */
     public static VulkanMeshPass specialized(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
           ByteBuffer vertex, ByteBuffer fragment, int... constants) {
         return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, false, 0, Input.MESH, constants);
@@ -119,9 +143,15 @@ public final class VulkanMeshPass implements AutoCloseable {
      */
     public static VulkanMeshPass coverage(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
           ByteBuffer vertex, ByteBuffer fragment, long set1Layout) {
+        return coverage(gpu, cache, renderPass, textures, vertex, fragment, set1Layout, false);
+    }
+
+    /** Fragment constant 1 tells the water shader that nothing it draws flows or falls. */
+    public static VulkanMeshPass coverage(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
+          ByteBuffer vertex, ByteBuffer fragment, long set1Layout, boolean still) {
         boolean blend = gpu.independentBlend();
         return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, false, set1Layout,
-              blend ? Input.COVERAGE : Input.MESH, blend ? VK_TRUE : VK_FALSE);
+              blend ? Input.COVERAGE : Input.MESH, blend ? VK_TRUE : VK_FALSE, still ? VK_TRUE : VK_FALSE);
     }
 
     /** Replay a material only on samples where its exact support survived cutouts and depth testing. */
@@ -197,25 +227,26 @@ public final class VulkanMeshPass implements AutoCloseable {
     boolean wireframe() { return wireframe; }
 
     private VulkanMeshPass(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
-          ByteBuffer vertex, ByteBuffer fragment, boolean depthOnly, long set1Layout, Input input, int... fragmentConstants) {
+          ByteBuffer vertex, ByteBuffer fragment, boolean depthOnly, long set1Layout, Input input, int... constants) {
         units = input == Input.UNIT || input == Input.FRAGMENTS;
         fragments = input == Input.FRAGMENTS ? new IdentityHashMap<>() : null;
         wireframe = input == Input.WIREFRAME;
         template = input == Input.TEMPLATE;
         overlay = input == Input.OVERLAY;
         receiver = !depthOnly && set1Layout == 0
-              && (input == Input.MESH || input == Input.COVERAGE || input == Input.RIGID || input == Input.FRINGE);
+              && (input == Input.MESH || input == Input.PRIMED
+              || input == Input.COVERAGE || input == Input.RIGID || input == Input.FRINGE);
         // Only target-owned passes and fixed material/receiver layouts. External sets can change independently.
         boolean occluder = input == Input.OCCLUDER;
-        pipelineTarget = (!depthOnly || occluder) && set1Layout == 0 && textures.pipelineTarget != null
+        pipelineTarget = !depthOnly && set1Layout == 0 && textures.pipelineTarget != null
               && textures.pipelineTarget.ownsMeshPass(gpu, renderPass)
-              && vertex.isReadOnly() && fragment != null && fragment.isReadOnly() ? textures.pipelineTarget : null;
+              && vertex.isReadOnly() && fragment.isReadOnly() ? textures.pipelineTarget : null;
         if (receiver) { set1Layout = textures.occlusionLayout(); }
         materials = textures;
         device = gpu.handle();
         limit = gpu.indirectLimit();
         if (pipelineTarget != null) {
-            reusable = take(renderPass, input, fragmentConstants, vertex, fragment);
+            reusable = take(renderPass, input, constants, vertex, fragment);
             if (reusable != null) {
                 layout = reusable.layout;
                 pipeline = reusable.pipeline;
@@ -236,8 +267,8 @@ public final class VulkanMeshPass implements AutoCloseable {
                   .inputRate(VK_VERTEX_INPUT_RATE_VERTEX);
             bindings.get(1).binding(1).stride(INSTANCE_SIZE).inputRate(VK_VERTEX_INPUT_RATE_INSTANCE);
             int instance = wireframe ? 1 : 5;
-            boolean cameraDepth = occluder || input == Input.PREPASS;
-            boolean extra = units || input == Input.MESH || cameraDepth || input == Input.MASK
+            boolean cameraDepth = occluder || input == Input.PREPASS || input == Input.EXACT_DEPTH;
+            boolean extra = units || input == Input.MESH || input == Input.PRIMED || cameraDepth || input == Input.MASK
                   || input == Input.WIREFRAME || input == Input.TRANSMISSION
                   || input == Input.COVERAGE || input == Input.TRANSLUCENT || input == Input.FRINGE;
             var attributes = VkVertexInputAttributeDescription.calloc(instance + (extra ? 4 : 3), stack);
@@ -287,6 +318,7 @@ public final class VulkanMeshPass implements AutoCloseable {
             if (input == Input.COAT) { depth.depthWriteEnable(false).depthCompareOp(VK_COMPARE_OP_EQUAL); }
             if (input == Input.MASK) { depth.depthWriteEnable(false).depthCompareOp(VK_COMPARE_OP_LESS_OR_EQUAL); }
             if (input == Input.FRINGE) { depth.depthWriteEnable(false); }
+            if (input == Input.PRIMED) { depth.depthWriteEnable(false).depthCompareOp(VK_COMPARE_OP_EQUAL); }
             boolean translucent = input == Input.TRANSLUCENT;
             if (translucent) { depth.depthWriteEnable(false).depthCompareOp(VK_COMPARE_OP_GREATER_OR_EQUAL); }
             if (overlay || input == Input.TRANSMISSION) { depth = null; }
@@ -302,9 +334,10 @@ public final class VulkanMeshPass implements AutoCloseable {
             };
             pipeline = VulkanGraphicsPipeline.create(gpu, cache, renderPass, layout, vertex, fragment, inputs,
                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, depth, outputs,
-                  translucent ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE, fragmentConstants);
+                  translucent ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE,
+                  occluder || input == Input.PREPASS ? OCCLUDER_BIAS : 0f, constants);
             if (pipelineTarget != null) {
-                reusable = new Program(renderPass, input, textures.vertexBindings, fragmentConstants.clone(),
+                reusable = new Program(renderPass, input, textures.vertexBindings, constants.clone(),
                       vertex.asReadOnlyBuffer(), fragment.asReadOnlyBuffer(), layout, pipeline);
             }
         } catch (RuntimeException | Error failure) {

@@ -38,7 +38,7 @@ public final class VulkanFsr implements AutoCloseable {
         if (ready()) { return; }
         try {
             filter = new VulkanScreenFilter(gpu, output.hasIds() ? 4 : 3, VK_FILTER_NEAREST);
-            pass = filter.colorPass(VK_FORMAT_R8G8B8A8_UNORM, false, false);
+            pass = VulkanScreenFilter.colorPass(device, VK_FORMAT_R8G8B8A8_UNORM, VK_ATTACHMENT_LOAD_OP_DONT_CARE, false);
             easu = filter.pipeline(cache, pass, vertex, expand, false);
             rcas = filter.pipeline(cache, output.renderPass(), vertex, sharpen, true);
         } catch (RuntimeException | Error failure) {

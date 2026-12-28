@@ -50,18 +50,18 @@ public final class VulkanSmaa implements AutoCloseable {
             staging = new VulkanBuffer(gpu, AREA_BYTES + SEARCH_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
             staging.mapped().put(0, areaTable).put(AREA_BYTES, searchTable);
             filter = new VulkanScreenFilter(gpu, 5, VK_FILTER_LINEAR);
-            createPass(0, RG, vertex, edges);
-            createPass(1, RGBA, vertex, weights);
-            createPass(2, RGBA, vertex, blend);
+            createPass(0, RG, VK_ATTACHMENT_LOAD_OP_CLEAR, vertex, edges);
+            createPass(1, RGBA, VK_ATTACHMENT_LOAD_OP_CLEAR, vertex, weights);
+            createPass(2, RGBA, VK_ATTACHMENT_LOAD_OP_LOAD, vertex, blend);
         } catch (RuntimeException | Error failure) {
             close();
             throw failure;
         }
     }
 
-    private void createPass(int index, int format, ByteBuffer vertex, ByteBuffer fragment) {
-        // Only edge detection discards fragments. The other passes cover every pixel.
-        passes[index] = filter.colorPass(format, index == 0, index == 2);
+    /** Every pass discards the pixels it leaves alone, most of the screen. */
+    private void createPass(int index, int format, int load, ByteBuffer vertex, ByteBuffer fragment) {
+        passes[index] = VulkanScreenFilter.colorPass(device, format, load, index == 2);
         pipelines[index] = filter.pipeline(cache, passes[index], vertex, fragment, false);
     }
 

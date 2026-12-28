@@ -329,6 +329,9 @@ public final class VulkanSwapchain implements AutoCloseable {
         }
     }
 
+    /** Wait for the next frame's slot before reading input. While the GPU is behind, that input would age by a frame. */
+    public void awaitFrame() { awaitSlot(slot); }
+
     /** Once the render and blit submissions complete, their resources can be released or replaced. */
     public void await() {
         for (int i = 0; i < SLOTS; i++) { awaitSlot(i); }

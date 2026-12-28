@@ -1,6 +1,7 @@
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 layout(constant_id=0) const bool blendRoad = false;
 layout(location=10) flat in vec2 roadCentre;
+const float ROAD_COVER = .002; // The least mask coverage that shows.
 
 // The shared noise tile is also sampled by vegetation. Fade unresolved cells to their mean without
 // requiring a second copy of the tile or implicit derivatives in material-dependent branches.
@@ -145,5 +146,5 @@ float roadCoat(vec4 mask, int tag, vec2 m, float pixel, vec3 uv, float lod, floa
     float coverage = trackCoverage(edge, mask.a, dirt);
     orm.rg = vec2(mix(1.0, properties.b, .7), properties.g);
     bump = vec3(slope.x, -slope.y, strength);
-    return mask.a < .002 ? 0.0 : (track ? coverage : alpha);
+    return mask.a < ROAD_COVER ? 0.0 : (track ? coverage : alpha);
 }

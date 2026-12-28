@@ -76,23 +76,25 @@ final class VulkanScreenFilter implements AutoCloseable {
         VulkanGraphicsPipeline.viewport(cmd, width, height, stack);
     }
 
-    long colorPass(int format, boolean clear, boolean output) {
+    static long colorPass(VkDevice device, int format, int load, boolean output) {
         int stage = output ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         int access = output ? VK_ACCESS_TRANSFER_READ_BIT : VK_ACCESS_SHADER_READ_BIT;
         int draw = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, write = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         try (var stack = MemoryStack.stackPush()) {
             var color = VkAttachmentDescription.calloc(1, stack).format(format).samples(VK_SAMPLE_COUNT_1_BIT)
-                  .loadOp(clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                  .loadOp(load)
                   .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
                   .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE).stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
-                  .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED)
+                  .initialLayout(load == VK_ATTACHMENT_LOAD_OP_LOAD ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+                        : VK_IMAGE_LAYOUT_UNDEFINED)
                   .finalLayout(output ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             var subpass = VkSubpassDescription.calloc(1, stack).pipelineBindPoint(VK_PIPELINE_BIND_POINT_GRAPHICS)
                   .colorAttachmentCount(1).pColorAttachments(VkAttachmentReference.calloc(1, stack)
                         .attachment(0).layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
             var deps = VkSubpassDependency.calloc(2, stack);
             deps.get(0).srcSubpass(VK_SUBPASS_EXTERNAL).dstSubpass(0)
-                  .srcStageMask(stage | draw).srcAccessMask(access | write).dstStageMask(draw).dstAccessMask(write);
+                  .srcStageMask(stage | draw).srcAccessMask(access | write).dstStageMask(draw)
+                  .dstAccessMask(load == VK_ATTACHMENT_LOAD_OP_LOAD ? write | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT : write);
             deps.get(1).srcSubpass(0).dstSubpass(VK_SUBPASS_EXTERNAL)
                   .srcStageMask(draw).srcAccessMask(write).dstStageMask(stage).dstAccessMask(access);
             var result = stack.mallocLong(1);

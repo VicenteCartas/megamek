@@ -263,7 +263,19 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
         incidence = abs(incidence);
     }
 #endif
+#ifdef SOIL_PASS
     vec3 sun = directLight(sunlight, incidence);
+#else
+    // The other lights need the material, the shadow only the point. Look it up last.
+    vec3 direct = sunlight * (matte + sheen);
+#endif
+#ifdef PORTAL_LIGHTING
+    // Trade direct sun for diffuse light from the aperture, leaving ambient alone deep inside.
+    if (shelter > 0.0) {
+        indirect += sunlight * diffuse * (.79 * max(L.z, 0.0) * aperture * shelter);
+        direct *= 1.0 - shelter * (1.0 - .045 * aperture);
+    }
+#endif
     indirect += searchlights(N, V, diffuse, f0, rough, compensation);
     if (u_lightning.w > 0.0) {
         // The broad channel catches specular ridges on wet stone and metal as well as the diffuse ground.
@@ -283,13 +295,6 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
         indirect += local * diffuse * (1.0 - specular) + glint * compensation;
     }
 #endif
-#ifdef PORTAL_LIGHTING
-    // Trade direct sun for diffuse light from the aperture, leaving ambient alone deep inside.
-    if (shelter > 0.0) {
-        indirect += sunlight * diffuse * (.79 * max(L.z, 0.0) * aperture * shelter);
-        sun *= 1.0 - shelter * (1.0 - .045 * aperture);
-    }
-#endif
 #ifdef SOIL_PASS
     sun *= clamp(abs(dot(N, L)) + 2.0 * terrainCavity * terrainCavity - 1.0, 0.0, 1.0);
     if (bedDepth > 0.0) {
@@ -307,7 +312,12 @@ vec3 boardSurface(vec3 base, vec3 N, vec3 face, vec3 V, float rough, float metal
 #ifdef MAGMA_PASS
     indirect = mix(ambient * occlusion, indirect, bankLighting);
 #endif
+#ifdef SOIL_PASS
     sun *= matte + sheen;
+#else
+    // A surface turned away from the sun reflects none of it.
+    vec3 sun = direct == vec3(0.0) ? direct : directLight(direct, incidence);
+#endif
     shadeShare = smoothstep(.2, 1.0, dot(indirect, vec3(1.0)) / max(dot(indirect + sun, vec3(1.0)), 1e-6));
     return indirect + sun;
 }

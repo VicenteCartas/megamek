@@ -230,6 +230,24 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
         return pools == null ? this : new WaterField(width, height, spacing, firstX, firstY, pixels, null);
     }
 
+    /** Whether the shader finds no current anywhere in a hex, filter taps included. */
+    boolean still(Coords at) {
+        Vector3 center = BoardGeometry.center(at, 0);
+        float x = BoardGeometry.width() / 2, y = BoardGeometry.height() / 2;
+        int left = (int) Math.floor((center.x - x) / spacing - .5f) - firstX;
+        int right = (int) Math.floor((center.x + x) / spacing + .5f) - firstX;
+        int bottom = (int) Math.floor((center.y - y) / spacing - .5f) - firstY;
+        int top = (int) Math.floor((center.y + y) / spacing + .5f) - firstY;
+        byte rest = WaterDetail.unorm8(.5f);
+        for (int row = bottom; row <= top; row++) {
+            for (int column = left; column <= right; column++) {
+                int i = (row * width + column) * 4;
+                if (pixels[i + 2] != rest || pixels[i + 3] != rest) { return false; }
+            }
+        }
+        return true;
+    }
+
     boolean samePixels(WaterField other) {
         return width == other.width && height == other.height && spacing == other.spacing
               && firstX == other.firstX && firstY == other.firstY && Arrays.equals(pixels, other.pixels);

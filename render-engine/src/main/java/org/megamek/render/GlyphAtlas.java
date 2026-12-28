@@ -33,7 +33,8 @@ public final class GlyphAtlas {
     /** The smallest level still has one clear texel on either side of every glyph. */
     public static final int LEVELS = 4;
     private static final int GUTTER = 1 << (LEVELS - 1);
-    private static final int RUN_LIMIT = 1024;
+    // More than the hex numbers a large board shows at once. A smaller cache shapes every one again on each layout.
+    private static final int RUN_LIMIT = 16384;
     /** Measurements and glyph outlines share fractional, antialiased metrics in unscaled pixel coordinates. */
     public static final FontRenderContext CONTEXT = new FontRenderContext(null, true, true);
 

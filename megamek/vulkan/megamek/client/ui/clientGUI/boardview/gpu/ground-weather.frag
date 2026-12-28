@@ -7,6 +7,9 @@ layout(input_attachment_index=0, binding=0) uniform subpassInput depthImage;
 layout(binding=1) uniform sampler2D u_layerNoise;
 layout(binding=2) uniform sampler2D u_depth;
 layout(set=1, binding=0) uniform sampler2D u_geometryShadow;
+// The shafts change slowly across the screen. One pixel in SHAFT_STEP squared walks through the air (SHAFT_PASS), the others
+// blend the four columns around them that end at a similar depth.
+layout(set=1, binding=1) uniform sampler2D u_shafts;
 layout(location=0) flat in vec4 layer[15];
 layout(location=0) out vec4 outColor;
 
@@ -53,20 +56,52 @@ float sunlight(vec3 position) {
     return light * mix(1.0, visible, u_shadowStrength);
 }
 
-vec3 pointAt(float depth) {
-    vec4 p = pixelToWorld * vec4(gl_FragCoord.xy, depth, 1.0);
+vec3 pointAt(vec2 pixel, float depth) {
+    vec4 p = pixelToWorld * vec4(pixel, depth, 1.0);
     return p.xyz / p.w;
 }
 
-vec4 weather(float depth) {
-    vec3 endpoint = pointAt(depth);
-    // Use native reversed depth for positions. Only the plinth test needs the far-plane flag.
-    bool plinth = groundBaseSide(endpoint, depth == 0.0 ? 1.0 : 0.0, u_fog.z);
-    vec3 origin = pointAt(1.0);
-    vec3 direction = normalize(pointAt(0.0) - origin);
+void boardBounds() {
     vec2 hex = u_groundBoard.zw;
     u_boundsMin = vec3(-hex.x, -(u_groundBoard.y + 1.0) * hex.y, u_fog.z);
     u_boundsMax = vec3((u_groundBoard.x + 1.0) * hex.x * .75, hex.y, u_sand.z + 3.0 * u_sand.y);
+}
+
+#ifdef SHAFT_PASS
+void main() {
+    ivec2 pixel = min(ivec2(gl_FragCoord.xy) * SHAFT_STEP + SHAFT_STEP / 2, textureSize(u_depth, 0) - 1);
+    vec2 centre = vec2(pixel) + .5;
+    float depth = texelFetch(u_depth, pixel, 0).r;
+    vec2 column = vec2(0.0);
+    if (depth > 0.0) {
+        vec3 origin = pointAt(centre, 1.0);
+        vec3 direction = normalize(pointAt(centre, 0.0) - origin);
+        boardBounds();
+        u_boundsMax.z = layer[13].w;
+        column = shaftColumn(origin, direction, groundSegment(origin, pointAt(centre, depth), direction));
+    }
+    outColor = vec4(column, depth, 0.0);
+}
+#else
+vec2 nearbyShafts(float depth) {
+    vec2 at = (gl_FragCoord.xy - float(SHAFT_STEP / 2) - .5) / float(SHAFT_STEP);
+    vec2 blend = fract(at);
+    vec2 uv = (floor(at) + 1.0) / vec2(textureSize(u_shafts, 0));
+    vec4 opacity = textureGather(u_shafts, uv, 0), lit = textureGather(u_shafts, uv, 1), ends = textureGather(u_shafts, uv, 2);
+    vec4 near = vec4((1.0 - blend.x) * blend.y, blend.x * blend.y, blend.x * (1.0 - blend.y), (1.0 - blend.x) * (1.0 - blend.y));
+    vec4 apart = abs(vec4(pivotDistance(ends.x), pivotDistance(ends.y), pivotDistance(ends.z), pivotDistance(ends.w))
+          - pivotDistance(depth)) / u_groundBoard.z;
+    vec4 weights = (near + .001) / (.001 + apart * apart);
+    return vec2(dot(opacity, weights), dot(lit, weights)) / dot(weights, vec4(1.0));
+}
+
+vec4 weather(float depth) {
+    vec3 endpoint = pointAt(gl_FragCoord.xy, depth);
+    // Use native reversed depth for positions. Only the plinth test needs the far-plane flag.
+    bool plinth = groundBaseSide(endpoint, depth == 0.0 ? 1.0 : 0.0, u_fog.z);
+    vec3 origin = pointAt(gl_FragCoord.xy, 1.0);
+    vec3 direction = normalize(pointAt(gl_FragCoord.xy, 0.0) - origin);
+    boardBounds();
     vec4 sand = vec4(0, 0, 0, 1);
     if (u_sand.x > 0.0) sand = sandColumn(origin, direction, groundSegment(origin, endpoint, direction));
     if (plinth || (u_space > .5 && depth == 0.0)) return vec4(0.0);
@@ -80,8 +115,7 @@ vec4 weather(float depth) {
     float alpha = 1.0 - sand.a * (1.0 - fog);
     vec3 light = mix(sand.rgb, u_fogColor, fog);
     if (u_rays > 0.0 && depth > 0.0 && alpha < u_maxOpacity) {
-        u_boundsMax.z = layer[13].w;
-        sunShafts(origin, direction, groundSegment(origin, endpoint, direction), light, alpha);
+        sunShafts(direction, nearbyShafts(depth), light, alpha);
     }
     if (alpha <= 0.0) return vec4(0.0);
     return vec4(shoulder(light / alpha) * alpha, alpha);
@@ -108,3 +142,4 @@ void main() {
     if (color.a <= 0.0 && u_sunGlare.z <= 0.0) discard;
     outColor = color;
 }
+#endif

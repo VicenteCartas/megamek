@@ -23,6 +23,19 @@ void main() {
     // The free words of the mask's options: the exposed light from which lamps, fire and weapons glow, and their share.
     float lampFloor = u_fovEdge, lamps = u_dimmedDesaturation;
     float dimmest = lamps > 0.0 ? toDisplay(shoulder(vec3(lampFloor))).r : 1.0;
+    // Most of the screen is cool and dark. Four gathers see a channel of all sixteen pixels. Heat is red, a lamp any colour.
+    float hottest = 0.0, brightest = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec2 at = (vec2(first) + vec2(1 + 2 * (i & 1), 1 + (i & 2))) / vec2(size);
+        vec4 red = textureGather(u_color, at), peak = red;
+        if (lamps > 0.0) { peak = max(red, max(textureGather(u_color, at, 1), textureGather(u_color, at, 2))); }
+        hottest = max(hottest, max(max(red.x, red.y), max(red.z, red.w)));
+        brightest = max(brightest, max(max(peak.x, peak.y), max(peak.z, peak.w)));
+    }
+    if (hottest < threshold && brightest <= dimmest) {
+        outColor = vec4(sum, 1.0);
+        return;
+    }
     for (int y = 0; y < 4; y++) {
         for (int x = 0; x < 4; x++) {
             ivec2 pixel = min(first + ivec2(x, y), size - 1);

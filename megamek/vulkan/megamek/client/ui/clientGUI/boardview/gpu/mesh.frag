@@ -2,17 +2,13 @@
 #if defined(SOIL_PASS) || defined(CRUST_PASS)
 // These pipelines draw only the opaque prefix before firstRoad. Coats and cutouts need late depth tests.
 #define OPAQUE_GROUND
+#define EARLY_DEPTH
+#endif
+#ifdef EARLY_DEPTH
 layout(early_fragment_tests) in;
 #endif
-#if defined(IMPOSTOR_PASS) || defined(CAMERA_DEPTH)
+#ifdef IMPOSTOR_PASS
 layout(depth_less) out float gl_FragDepth;
-#endif
-#ifdef CAMERA_DEPTH
-// Leave a narrow guard band in reversed D32. The first visible fragment must win strict GREATER,
-// including equal-depth ties for picking. The horizon shader decodes the original depth.
-float occluderDepth(float z) {
-    return intBitsToFloat(max(4, floatBitsToInt(z)) - 4);
-}
 #endif
 #ifdef SOIL_PASS
 layout(constant_id=0) const int biomeLayers = 0;
@@ -31,7 +27,6 @@ const bool topOnly = false;
 #ifdef IMPOSTOR_PASS
 layout(location=3) flat in vec4 tint;
 layout(location=1) flat in vec3 direction;
-vec3 lightPosition;
 #else
 layout(location=2) in vec2 texCoord;
 layout(location=3) in vec4 tint;
@@ -63,7 +58,13 @@ layout(location=0) in vec3 world;
 layout(location=5) flat in uint objectID;
 #ifndef IMPOSTOR_PASS
 layout(location=1) in vec3 direction;
+#endif
+#ifdef SOIL_PASS
 layout(location=6) in vec3 lightPosition;
+#else
+// On models the pixel's own point costs less than another interpolated input.
+vec3 lightPosition;
+vec3 inLight(vec4 point) { return vec3(dot(u_light[0], point), dot(u_light[1], point), dot(u_light[2], point)); }
 #endif
 #ifdef IMPOSTOR_PASS
 layout(binding=9) uniform sampler2DArray u_finish;
@@ -1420,9 +1421,12 @@ void rejectCutout(vec4 base, float lod) {
 // VulkanBoardSession selects a contiguous draw range. Terrain and projected stones stay in range 0.
 layout(constant_id=0) const int meshRange = 0;
 layout(constant_id=1) const bool editorCard = false;
+// As in mesh.vert: 1 leaves only solid triangles of settled instances, which discard nothing.
+layout(constant_id=2) const int share = 0;
 #else
 const int meshRange = 0;
 const bool editorCard = false;
+const int share = 0;
 #endif
 const bool foliageOnly = meshRange >= 2;
 const bool plainFoliage = meshRange == 3;
@@ -1450,9 +1454,10 @@ void main() {
     vec4 clip = u_view * point;
     gl_FragDepth = min(gl_FragCoord.z, clip.z / clip.w);
 #ifdef CAMERA_DEPTH
-    gl_FragDepth = occluderDepth(gl_FragDepth);
+    // Fixed-function bias skips a written depth. Leave the guard band of VulkanMeshPass.OCCLUDER_BIAS here.
+    gl_FragDepth = intBitsToFloat(max(4, floatBitsToInt(gl_FragDepth)) - 4);
 #endif
-    lightPosition = vec3(dot(u_light[0], point), dot(u_light[1], point), dot(u_light[2], point));
+    lightPosition = inLight(point);
     vec3 V = towardEye(point.xyz);
     vec3 meanNormal = (shape.xyz * 255.0 - 128.0) / (127.0 * base.a);
     float coherence = min(1.0, length(meanNormal));
@@ -1507,11 +1512,13 @@ void main() {
 #ifdef CAMERA_DEPTH
     levelDissolve(u_detailTime);
     if (!mixed && surface.y == -10.0) { discard; }
-    gl_FragDepth = occluderDepth(gl_FragCoord.z);
 #endif
     if (mixed || surface.z == 0.0) { return; }
     if (!coat) { base = modelSample(albedoMap, uv, lod) * tint; }
 #else
+#ifndef SOIL_PASS
+    lightPosition = inLight(vec4(world, 1.0));
+#endif
     vec2 du = dFdx(texCoord), dv = dFdy(texCoord);
     vec3 V = towardEye(world);
     vec3 wx = dFdx(world), wy = dFdy(world);
@@ -1544,6 +1551,9 @@ void main() {
     float layer = -1.0 - surface.z;
     int tag = int(round(fract(layer) * 64.0));
     vec4 mask = roadMask(vec3(tint.xy, floor(layer)), surface.y);
+    // The coat reaches further than its mask. Shade nothing where roadCoat leaves the whole quad open.
+    float cover = mask.a + abs(dFdxFine(mask.a));
+    if (cover + abs(dFdyFine(cover)) < ROAD_COVER) { discard; }
     // Differentiate the continuous slab phase before unwrapping it. This keeps the mip and tangent
     // frame stable at the join between two slab periods, including when a section curves.
     vec2 phase = (mask.rg * 255.0 - 128.0) / 127.0;
@@ -1634,7 +1644,7 @@ void main() {
     {
 #if defined(THIN_LIGHTING)
         // Keep helper lanes alive through the final mapped normal derivatives when filtering is enabled.
-        earlyCutout = foliageOnly && surface.z > 0.0 && u_specularAA < .5;
+        earlyCutout = share != 1 && foliageOnly && surface.z > 0.0 && u_specularAA < .5;
         if (earlyCutout) {
             base = modelSample(albedoMap, uv, lod) * tint;
             rejectCutout(base, lod);
@@ -2416,11 +2426,11 @@ void main() {
         if (finish == -5 || finish == -7) { discard; }
         if (textureLod(u_mask, vec3(tint.xy, floor(-1.0 - surface.z)), 0.0).r < .5) { discard; }
 #endif
-    } else if (!mixed && surface.z > 0.0) {
+    } else if (share != 1 && !mixed && surface.z > 0.0) {
         if (!earlyCutout) { rejectCutout(base, lod); }
     }
 #if !defined(SHADOW_PASS) && !defined(ROAD_PASS)
-    levelDissolve(u_detailTime);
+    if (share != 1) { levelDissolve(u_detailTime); }
 #endif
 #endif
 #endif

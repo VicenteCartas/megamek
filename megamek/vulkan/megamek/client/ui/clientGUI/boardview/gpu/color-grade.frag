@@ -21,16 +21,22 @@ layout(location=0) out vec4 outColor;
 // ATMOSPHERE_GRADE
 
 void main() {
+    vec2 uv = gl_FragCoord.xy / vec2(textureSize(u_color, 0));
+#ifdef HEAT_GLOW
+    vec3 glow = texture(u_heatGlow, uv).rgb;
+    // On a clear or hazy day the halo is all this pass adds. Most of the screen has none.
+    if (glow == vec3(0.0) && u_nightVision == 0.0 && u_flash.r == 0.0 && u_vignette == 0.0
+          && u_colorAdjust == vec2(0.0) && u_whiteBalanceShift == vec3(0.0)) discard;
+#endif
     vec4 scene = texelFetch(u_color, ivec2(gl_FragCoord.xy), 0);
     // Vulkan surfaces already applied the shoulder. Recover exposed light for the shared scene grade.
     vec3 linear = inverseShoulder(toLinear(scene.rgb));
     // Reversed depth clears to zero. The sky already carries the time-of-day palette.
     bool onBoard = subpassLoad(u_depth).r > 0.0;
     if (u_nightVision > 0.0 && onBoard) linear = nightVision(linear, u_nightVision);
-    vec2 uv = gl_FragCoord.xy / vec2(textureSize(u_color, 0));
 #ifdef HEAT_GLOW
     // A pool can reach a cut edge. Its heat falls on the scene, leaving the empty backdrop alone.
-    linear += texture(u_heatGlow, uv).rgb * (onBoard ? u_heatGlowStrength * scene.a : 0.0);
+    linear += glow * (onBoard ? u_heatGlowStrength * scene.a : 0.0);
 #endif
     if (u_flash.r > 0.0) linear += flashGlare(vec2(uv.x, 1.0 - uv.y), u_flash, u_flashCentre);
     vec3 display = displayScene(linear);

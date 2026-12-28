@@ -7,8 +7,10 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import megamek.common.Configuration;
 import megamek.common.Hex;
@@ -166,12 +168,12 @@ final class KitFrame {
     }
 
     private static void verifyIndexedPlacement(RigidGlb.Data source, String species) {
-        // These four LOD0 fixtures export every canopy face twice, once in each direction.
+        // Many canopy faces are exported twice, once in each direction. Only one of them may remain.
         // Derive the expected count from the source, independently of the two paths sharing the welder.
         int[] expected = { 0 };
         for (var node : source.nodes) {
             GeneratedMesh.visit(source, node, new Matrix4(), (id, vertices, indices, frame, normals, mirror) ->
-                  expected[0] += BoardFeatures.canopyCard(id) ? indices.length / 2 : indices.length);
+                  expected[0] += BoardFeatures.canopyCard(id) ? 3 * faces(vertices, indices) : indices.length);
         }
         var model = VulkanModel.from(source);
         if (model.corners() != expected[0]) {
@@ -196,6 +198,20 @@ final class KitFrame {
         for (var node : source.nodes) { generated.placed(source, node, new Matrix4()); }
         var reference = VulkanModel.baked(generated.data(source.id, source));
         verifyPlacement(reference, VulkanModel.from(source));
+    }
+
+    /** Triangles with different corners, whichever way they face. */
+    private static int faces(float[] vertices, short[] indices) {
+        var faces = new HashSet<Set<Vector3>>();
+        for (int i = 0; i < indices.length; i += 3) {
+            var corners = new HashSet<Vector3>();
+            for (int k = i; k < i + 3; k++) {
+                int at = Short.toUnsignedInt(indices[k]) * RigidGlb.STRIDE;
+                corners.add(new Vector3(vertices[at], vertices[at + 1], vertices[at + 2]));
+            }
+            faces.add(corners);
+        }
+        return faces.size();
     }
 
     private static void verifyPlacement(VulkanModel reference, VulkanModel indexed) {

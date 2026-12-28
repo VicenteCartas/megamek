@@ -24,7 +24,16 @@ public final class VulkanGraphicsPipeline {
     public static long create(VulkanDevice device, long cache, long renderPass, long layout, ByteBuffer vertex,
           ByteBuffer fragment, VkPipelineVertexInputStateCreateInfo input, int topology,
           VkPipelineDepthStencilStateCreateInfo depth, VkPipelineColorBlendAttachmentState.Buffer attachments,
-          int cullMode, int... fragmentConstants) {
+          int cullMode, int... constants) {
+        return create(device, cache, renderPass, layout, vertex, fragment, input, topology, depth, attachments, cullMode,
+              0f, constants);
+    }
+
+    /** The depth bias counts steps of the depth format at each primitive's largest depth. */
+    static long create(VulkanDevice device, long cache, long renderPass, long layout, ByteBuffer vertex,
+          ByteBuffer fragment, VkPipelineVertexInputStateCreateInfo input, int topology,
+          VkPipelineDepthStencilStateCreateInfo depth, VkPipelineColorBlendAttachmentState.Buffer attachments,
+          int cullMode, float depthBias, int[] constants) {
         var vk = device.handle();
         long vert = 0, frag = 0;
         try (var stack = MemoryStack.stackPush()) {
@@ -32,18 +41,20 @@ public final class VulkanGraphicsPipeline {
             var stages = VkPipelineShaderStageCreateInfo.calloc(fragment == null ? 1 : 2, stack);
             var main = stack.UTF8("main");
             stages.get(0).sType$Default().stage(VK_SHADER_STAGE_VERTEX_BIT).module(vert).pName(main);
+            // A stage ignores the constants it does not declare.
+            if (constants.length > 0) {
+                var entries = VkSpecializationMapEntry.calloc(constants.length, stack);
+                var data = stack.malloc(constants.length * Integer.BYTES);
+                for (int i = 0; i < constants.length; i++) {
+                    entries.get(i).constantID(i).offset(data.position()).size(Integer.BYTES);
+                    data.putInt(constants[i]);
+                }
+                var values = VkSpecializationInfo.calloc(stack).pMapEntries(entries).pData(data.flip());
+                for (int i = 0; i < stages.capacity(); i++) { stages.get(i).pSpecializationInfo(values); }
+            }
             if (fragment != null) {
                 frag = VulkanDevice.shaderModule(vk, fragment);
-                var stage = stages.get(1).sType$Default().stage(VK_SHADER_STAGE_FRAGMENT_BIT).module(frag).pName(main);
-                if (fragmentConstants.length > 0) {
-                    var entries = VkSpecializationMapEntry.calloc(fragmentConstants.length, stack);
-                    var data = stack.malloc(fragmentConstants.length * Integer.BYTES);
-                    for (int i = 0; i < fragmentConstants.length; i++) {
-                        entries.get(i).constantID(i).offset(data.position()).size(Integer.BYTES);
-                        data.putInt(fragmentConstants[i]);
-                    }
-                    stage.pSpecializationInfo(VkSpecializationInfo.calloc(stack).pMapEntries(entries).pData(data.flip()));
-                }
+                stages.get(1).sType$Default().stage(VK_SHADER_STAGE_FRAGMENT_BIT).module(frag).pName(main);
             }
             var assembly = VkPipelineInputAssemblyStateCreateInfo.calloc(stack).sType$Default().topology(topology);
             var viewport = VkPipelineViewportStateCreateInfo.calloc(stack).sType$Default().viewportCount(1).scissorCount(1);
@@ -51,7 +62,8 @@ public final class VulkanGraphicsPipeline {
                   .pDynamicStates(stack.ints(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR));
             var raster = VkPipelineRasterizationStateCreateInfo.calloc(stack).sType$Default()
                   .polygonMode(VK_POLYGON_MODE_FILL).cullMode(cullMode)
-                  .frontFace(VK_FRONT_FACE_COUNTER_CLOCKWISE).lineWidth(1);
+                  .frontFace(VK_FRONT_FACE_COUNTER_CLOCKWISE).lineWidth(1)
+                  .depthBiasEnable(depthBias != 0).depthBiasConstantFactor(depthBias);
             var sampling = VkPipelineMultisampleStateCreateInfo.calloc(stack).sType$Default()
                   .rasterizationSamples(VK_SAMPLE_COUNT_1_BIT);
             var blend = VkPipelineColorBlendStateCreateInfo.calloc(stack).sType$Default();
