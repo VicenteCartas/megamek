@@ -131,7 +131,8 @@ public final class VulkanShaders {
                   + read("mesh.vert").replace("INSTANCE_PLACE", placement());
         }
         boolean impostor = file.equals("impostor.frag");
-        boolean soil = file.equals("soil.frag") || file.equals("soil-crust.frag");
+        boolean store = file.equals("soil-store.frag");
+        boolean soil = store || file.equals("soil.frag") || file.equals("soil-crust.frag");
         boolean crust = file.endsWith("crust.frag");
         boolean iceCoat = file.equals("ice-coat.frag");
         String source = iceCoat ? read("ice.frag")
@@ -144,7 +145,7 @@ public final class VulkanShaders {
             source = source.replace("// CRUST_SURFACE", read("board-crust.glsl").replace("// CRUST_MATERIAL", solid));
         }
         if (soil) {
-            prefix += "#define SOIL_PASS\n";
+            prefix += store ? "#define SOIL_PASS\n#define GROUND_STORE\n" : "#define SOIL_PASS\n";
             source = source.replace("// SOIL_SURFACE", String.join("\n", biomes(), read("terrain-patterns.glsl"),
                   read("terrain-patches.glsl"), read("terrain-footprints.glsl"), read("terrain-beach.glsl"),
                   "#define BOARD_HEX_ONLY", read("ground-layer.glsl"), read("coast-timing.glsl"),
@@ -510,7 +511,7 @@ public final class VulkanShaders {
                   "transmission.vert", "transmission.frag", "ice.vert", "ice.frag", "ice-coat.frag",
                   "water.vert", "water.frag", "magma.vert", "magma.frag", "eid.vert", "eid.frag",
                   "unit.vert", "unit.frag", "casualty.vert", "casualty.frag", "map.vert", "map.frag", "cover.frag",
-                  "soil.vert", "soil.frag",
+                  "soil.vert", "soil.frag", "soil-store.frag",
                   "crust.frag", "soil-crust.frag", "glass.frag", "reeds.vert", "reeds.frag",
                   "spray.vert", "spray.frag", "road.frag", "fade.vert", "fade.frag" }) {
                 int stage = name.endsWith(".vert") ? shaderc_vertex_shader : shaderc_fragment_shader;

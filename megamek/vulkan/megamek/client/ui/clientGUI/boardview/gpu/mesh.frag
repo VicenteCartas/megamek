@@ -1417,6 +1417,43 @@ const int share = 0;
 const bool foliageOnly = meshRange >= 2;
 const bool plainFoliage = meshRange == 3;
 
+#ifdef SOIL_PASS
+#ifdef GROUND_STORE
+layout(std430, set=1, binding=2) buffer GroundStore { uint u_ground[]; };
+#endif
+// VulkanGroundStore: normal, tag and turf; pigment; roughness, occlusion, relief shade; the shares of mixed cover.
+uvec3 packGround(uint tag, vec3 n, float turf, vec3 pigment, float rough, float occlusion) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    vec2 fold = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0)));
+    uvec2 o = uvec2(round((fold * .5 + .5) * 2046.0));
+    uvec3 c = uvec3(round(sqrt(pigment) * vec3(2047.0, 2047.0, 1023.0)));
+    uvec3 share = uvec3(round(coverShares.xyz * vec3(15.0, 15.0, 7.0)));
+    // The sun fades with the square of the occlusion, twice over.
+    uvec4 finish = uvec4(round(clamp(vec4(rough, occlusion * occlusion, reliefSun, turf), 0.0, 1.0) * vec4(127.0, 511.0, 255.0, 7.0)));
+    return uvec3(o.x | o.y << 11 | tag << 22 | finish.w << 26 | share.z << 29, c.r | c.g << 11 | c.b << 22,
+          finish.x | finish.y << 7 | finish.z << 16 | share.x << 24 | share.y << 28);
+}
+vec3 unpackGround(uvec3 kept, out float turf, out vec3 pigment, out vec3 orm) {
+    vec2 o = vec2(kept.x & 2047u, kept.x >> 11 & 2047u) / 1023.0 - 1.0;
+    vec3 n = vec3(o, 1.0 - abs(o.x) - abs(o.y));
+    if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0))); }
+    turf = float(kept.x >> 26 & 7u) / 7.0;
+    pigment = vec3(kept.y & 2047u, kept.y >> 11 & 2047u, kept.y >> 22) / vec3(2047.0, 2047.0, 1023.0);
+    pigment *= pigment;
+    orm = vec3(sqrt(float(kept.z >> 7 & 511u) / 511.0), float(kept.z & 127u) / 127.0, 0.0);
+    reliefSun = float(kept.z >> 16 & 255u) / 255.0;
+    coverShares.xyz = vec3(kept.z >> 24 & 15u, kept.z >> 28, kept.x >> 29) / vec3(15.0, 15.0, 7.0);
+    coverShares.w = 1.0 - coverShares.x - coverShares.y - coverShares.z;
+    return normalize(n);
+}
+
+// The store does this after it has read its material back. The ordinary shader is faster when it does it on the way.
+void shoreLight(vec3 face, vec3 wx, vec3 wy) {
+    if (hasShore && !topOnly && u_wavePixels > 0.0 && abs(bankProfile.y + 1.5) > .25) {
+        waterLight(u_detail, face, wx, wy, bankProfile.xy);
+    }
+}
+#endif
 void main() {
 #ifdef SOIL_PASS
     // Top draws contain dry ground only. Fold out shore, submersion and wall shading at pipeline creation.
@@ -1594,7 +1631,7 @@ void main() {
     prepareCrust(slopeNormal, V);
 #endif
     vec4 turf = vec4(0.0);
-    float surfaceOcclusion = abs(texCoord.y);
+    float surfaceOcclusion = abs(texCoord.y), film = 0.0, remainingTurf = 0.0, variance = 0.0;
     if (projected) {
         if (texCoord.y < 0.0) {
             // A narrow chipped face can share both its edges with much larger planes. Keep the
@@ -1606,6 +1643,39 @@ void main() {
         if (!mixed) { groundReflectance = groundReflectanceOf(tint.a); }
         terrainSlope = slopeNormal;
         pixelMetres = sqrt(max(dot(wx, wx), dot(wy, wy))) / u_boardScale.z;
+#ifdef SOIL_PASS
+        if (hasShore && bankProfile.y < 0.0 && bankProfile.x < 0.0) { bedDepth = -bankProfile.x * u_metre / u_levelHeight; }
+#endif
+    }
+#ifdef SOIL_PASS
+    // Every frame that could use the store rounds the material to its words, or the first use would show.
+    bool storing = !dryLight && u_store.x != 0 && projected && (mixed || tint.r >= 0.0), own = false, stored = false;
+    uvec3 kept = uvec3(~0u);
+    uint tag = 0u;
+#ifdef GROUND_STORE
+    bool keeps = storing && u_storeKeeps != 0;
+    ivec2 cell = ivec2(gl_FragCoord.xy) + u_store.xy, size = u_store.zw;
+    tag = uint((cell.x / size.x & 3) | (cell.y / size.y & 3) << 2);
+    cell %= size;
+    int at = cell.y * size.x + cell.x, plane = size.x * size.y;
+    // Trust only what a frame before this one wrote. In one plane with this ground there can be another.
+    ivec2 last = ivec2(gl_FragCoord.xy) + u_storeStep;
+    bool seen = keeps && last == clamp(last, ivec2(0), size - 1);
+    uint joint = 2047u | tag << 22;
+    if (seen) { kept.x = u_ground[at]; }
+    keeps = keeps && kept.x != joint;
+    // The four pixels of a quad decide together, so the material's own derivatives stay whole. Those outside the triangle
+    // only help with them.
+    vec2 other = 1.0 - 2.0 * vec2(ivec2(gl_FragCoord.xy) & 1);
+    own = (kept.x >> 22 & 15u) == tag && (kept.x & 2047u) != 2047u;
+    float hit = float(gl_HelperInvocation || own);
+    hit = min(hit, hit + other.x * dFdxFine(hit));
+    stored = min(hit, hit + other.y * dFdyFine(hit)) > .5;
+    if (own) { kept.yz = uvec2(u_ground[at + plane], u_ground[at + 2 * plane]); }
+#endif
+    if (!stored) {
+#endif
+    if (projected) {
         if (!mixed && u_wetness > 0.0) { rain = rainResponse(int(round(tint.a))); }
         if (!projectedOnly && !topOnly && !mixed && tint.r < 0.0) {
             // VulkanScene.slabPoint keeps the same rim direction across each cast wall's facets.
@@ -1761,7 +1831,6 @@ void main() {
 #endif
     }
     N *= side;
-    float film = 0.0;
     float damp = 0.0;
 #ifdef SOIL_PASS
     // Resolve the original terrain family even when other layers blend into it.
@@ -1781,12 +1850,6 @@ void main() {
         settleGround(families, mixed ? 4 : 1, fungus, slopeNormal, wx.xy, wy.xy, base, orm, N, turf);
     }
     if (natural && !topOnly && bankProfile.y > 0.0 && texCoord.y >= 0.0 && tint.r >= 0.0) {
-        if (mixed) {
-            groundReflectance = vec3(0.0);
-            for (int i = 0; i < 4; i++) {
-                groundReflectance += coverShares[i] * groundReflectanceOf(float(families[i]));
-            }
-        }
         float exposed = dot(cliff.exposed, vec4(1.0));
         if (exposed > 0.0) {
             vec2 deposits = vec2(0.0);
@@ -1808,7 +1871,6 @@ void main() {
     }
     // Extend the local cliff-foot and cap material onto the shelf. Only loose soil feeds gravel.
     vec2 bankFields = vec2(.5);
-    float remainingTurf = 0.0;
     float earth = 0.0, sandstone = 0.0;
     int apron = -1;
     ivec2 pair = mixed ? dominantPair(coverShares) : ivec2(0, 1);
@@ -2356,15 +2418,14 @@ void main() {
         base.rgb = snow > 0.0 ? mix(graded, snowLevelGrade(base.rgb, level), snow) : graded;
         // Only the clipped bed receives the sediment and submerged colour treatment.
         if (hasShore && bankProfile.y < 0.0 && bankProfile.x < 0.0) {
-            bedDepth = -bankProfile.x * u_metre / u_levelHeight;
             float grains = bankProfile.y < -1.75 ? 1.0 : gravelCover;
             // Mute the saturated red of rusty grit under water.
             float rust = smoothstep(.42, .62, (base.r - base.b) / max(base.r + base.b, .001));
             base.rgb = washedBed(base.rgb, bedDepth, 1.0 - grains * (1.0 - .86 * rush) * (1.0 - .9 * rust));
         }
-        if (hasShore && !topOnly && u_wavePixels > 0.0 && abs(bankProfile.y + 1.5) > .25) {
-            waterLight(u_detail, face, wx, wy, bankProfile.xy);
-        }
+#ifndef GROUND_STORE
+        shoreLight(face, wx, wy);
+#endif
 #else
 #ifndef ROAD_PASS
         // A loose stone is rock of its ground's family. Family 4 is concrete, 6 the Moon.
@@ -2398,7 +2459,53 @@ void main() {
     }
 #endif
     N = shadingNormal(N, face, V);
-    float variance = specularVariance(N);
+    variance = specularVariance(N);
+#ifdef SOIL_PASS
+    if (projected) {
+        orm.r *= (1.0 - .5 * reliefSunk) * (1.0 - .45 * reliefSide);
+        base.rgb *= 1.0 - .40 * reliefSide;
+    }
+        // Only its neighbours needed this pixel. A pan forth and back must not change it.
+        if (own) { stored = true; }
+        // What moves under a resting view is computed in every frame, and so are rare metal and embers.
+        else if (storing && !moving && film == 0.0 && orm.b <= .002 && emission == vec3(0.0) && max(base.r, max(base.g, base.b)) <= 1.0) {
+            kept = packGround(tag, N, remainingTurf, base.rgb, boardRoughness(clamp(orm.g, MIN_ROUGHNESS, 1.0), variance), orm.r);
+#ifdef GROUND_STORE
+            if (keeps) {
+                uint before = atomicExchange(u_ground[at], kept.x);
+                // Two surfaces in one plane share this pixel. The one drawn last shows, so compute both in every frame.
+                if (!seen && before != ~0u && (before >> 22 & 15u) == tag
+                      && uvec3(before, u_ground[at + plane], u_ground[at + 2 * plane]) != kept) { u_ground[at] = joint; }
+                u_ground[at + plane] = kept.y;
+                u_ground[at + 2 * plane] = kept.z;
+            }
+#endif
+            stored = true;
+        }
+#ifdef GROUND_STORE
+        // Mark its place too: a surface that is stored may lie in the same plane.
+        else if (keeps && !seen) { u_ground[at] = joint; }
+#endif
+    }
+    // Read back even what was just computed: a pixel looks the same in every frame that shows it.
+    if (stored) {
+        N = unpackGround(kept, remainingTurf, base.rgb, orm);
+        variance = 0.0;
+    }
+    if (projected && bankProfile.y == 0.0) { N = meadowNormal(N, world.xy / u_metre, pixelMetres, remainingTurf); }
+    if (projected && !topOnly && mixed && bankProfile.y > 0.0 && texCoord.y >= 0.0 && tint.r >= 0.0
+#ifdef CRUST_PASS
+          && volcanic < .999
+#endif
+    ) {
+        ivec4 families = terrainFamilies(int(-1.0 - surface.w));
+        groundReflectance = vec3(0.0);
+        for (int i = 0; i < 4; i++) { groundReflectance += coverShares[i] * groundReflectanceOf(float(families[i])); }
+    }
+#ifdef GROUND_STORE
+    if (projected) { shoreLight(face, wx, wy); }
+#endif
+#endif
 #endif
 #ifndef OPAQUE_GROUND
     if (coat) {
@@ -2465,8 +2572,6 @@ void main() {
     contactVisibility = localLight.y;
 #ifdef SOIL_PASS
     if (projected) {
-        orm.r *= (1.0 - .5 * reliefSunk) * (1.0 - .45 * reliefSide);
-        base.rgb *= 1.0 - .40 * reliefSide;
         terrainCavity = orm.r;
         contactVisibility = min(contactVisibility, reliefSun);
     }

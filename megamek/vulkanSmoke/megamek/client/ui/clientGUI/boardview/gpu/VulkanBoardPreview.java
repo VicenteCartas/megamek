@@ -93,6 +93,7 @@ public final class VulkanBoardPreview {
                 VulkanRailCheck.verify(args[0], Boolean.getBoolean("explicitOffsets"));
                 VulkanEditorCheck.verify(args[0], Boolean.getBoolean("explicitOffsets"));
                 VulkanStrokeCheck.verify(args[0], window, Boolean.getBoolean("explicitOffsets"));
+                VulkanGroundStoreCheck.verify(args[0], Boolean.getBoolean("explicitOffsets"));
                 VulkanUpdateCheck.verify(fixture, args[0], window, Boolean.getBoolean("explicitOffsets"));
                 return;
             }
@@ -1010,6 +1011,7 @@ public final class VulkanBoardPreview {
 
     static ByteBuffer render(VulkanBoardRenderer board, VulkanTarget target, VulkanCommands commands,
           VulkanBuffer readback, float seconds, float liquidSeconds) {
+        if (board.cover() != null) { board.cover().await(); }
         var cmd = commands.begin();
         board.render(cmd, target, seconds, liquidSeconds, null);
         target.copyTo(cmd, readback.handle(), 0);

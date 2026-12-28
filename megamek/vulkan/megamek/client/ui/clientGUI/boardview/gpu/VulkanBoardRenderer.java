@@ -711,12 +711,15 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         }
     }
 
+    VulkanCover cover() { return cover; }
+
     private int renderScene(VkCommandBuffer cmd, VulkanTarget output, float seconds, float liquidSeconds,
           VulkanTimings timings) {
         // The wireframe shader measures line widths in physical pixels. Keep its cached shaded scene for the return.
         var target = eid ? output : filters.fsr().scene(output);
         // Use the actual target, including offscreen views, rounded FSR sizes and full-resolution wireframes.
         board.camera.sceneScale = (float) target.height() / output.height();
+        board.camera.hold(target.width(), target.height());
         float parallel = board.perspective() ? 0 : BoardCamera.pixelsPerUnit(board.camera);
         // Crossing this threshold updates future shadow draws without discarding a cached whole-board map.
         smallHidden = TreeLod.hideSmall(parallel, board.perspective(), smallHidden);
@@ -864,6 +867,11 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
             materials.transport(cmd, waterTime, ocean.windX(), ocean.windY(), surfWind);
             materials.waterWind(ocean.windX(), ocean.windY(), ocean.strength(), ocean.storm(),
                   ocean.gustX(), ocean.gustY());
+        }
+        if (!eid && section == null && cover != null && cover.storable() && screenOcclusion(target.height())) {
+            // The editor cuts its sections with these passes. Without the depth of the pre-pass hidden ground would be stored too.
+            cover.store(materials.groundStore(cmd, target, camera.camera, board.camera.held, board.camera.panX, board.camera.panY,
+                  cover.rounds() && !board.perspective() && printTile == null, cover.stores() && !board.camera.restless));
         }
         if (ice != null && !eid) {
             ice.materials.clearOverlay();

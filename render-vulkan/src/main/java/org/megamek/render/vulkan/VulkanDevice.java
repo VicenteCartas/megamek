@@ -2,6 +2,7 @@
 package org.megamek.render.vulkan;
 
 import static org.lwjgl.vulkan.AMDDeviceCoherentMemory.VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+import static org.lwjgl.vulkan.EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTSurfaceMaintenance1.VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTSwapchainMaintenance1.VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRGetSurfaceCapabilities2.VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
@@ -35,7 +36,7 @@ public final class VulkanDevice implements AutoCloseable {
     private VkInstance instance;
     private long surface;
     private ToLongFunction<VkInstance> surfaceFactory;
-    private boolean surfaceMaintenance, presentFences;
+    private boolean surfaceMaintenance, presentFences, budgets;
     private VkPhysicalDevice physical;
     private VkDevice device;
     private VkQueue queue;
@@ -243,6 +244,7 @@ public final class VulkanDevice implements AutoCloseable {
                 best = rank;
                 portability = supported.contains(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
                 presentFences = surfaceMaintenance && supported.contains(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+                budgets = supported.contains(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
                 physical = candidate;
                 name = properties.deviceNameString();
                 vendorId = properties.vendorID();
@@ -314,7 +316,7 @@ public final class VulkanDevice implements AutoCloseable {
             if (!multi) { indirectLimit = 1; }
             var enabled = VkPhysicalDeviceFeatures.calloc(stack).drawIndirectFirstInstance(indirectFirstInstance)
                   .multiDrawIndirect(multi).independentBlend(independentBlend).textureCompressionBC(bc4)
-                  .samplerAnisotropy(maxAnisotropy > 1);
+                  .samplerAnisotropy(maxAnisotropy > 1).fragmentStoresAndAtomics(available.fragmentStoresAndAtomics());
             var info = VkDeviceCreateInfo.calloc(stack).sType$Default().pQueueCreateInfos(queues)
                   .pEnabledFeatures(enabled);
             var names = stack.mallocPointer(3);
@@ -392,6 +394,23 @@ public final class VulkanDevice implements AutoCloseable {
     }
 
     public synchronized MemoryUsage memoryUsage() { return new MemoryUsage(allocations, imageBytes, bufferBytes, localBytes); }
+    /** Local memory the system still grants this process. Unlimited where the driver cannot tell. */
+    long spareLocalBytes() {
+        if (!budgets) { return Long.MAX_VALUE; }
+        try (var stack = MemoryStack.stackPush()) {
+            var budget = VkPhysicalDeviceMemoryBudgetPropertiesEXT.calloc(stack).sType$Default();
+            var memory = VkPhysicalDeviceMemoryProperties2.calloc(stack).sType$Default().pNext(budget);
+            vkGetPhysicalDeviceMemoryProperties2(physical, memory);
+            long spare = 0;
+            for (int i = 0; i < memory.memoryProperties().memoryHeapCount(); i++) {
+                if ((memory.memoryProperties().memoryHeaps(i).flags() & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+                    spare = Math.max(spare, budget.heapBudget(i) - budget.heapUsage(i));
+                }
+            }
+            return spare;
+        }
+    }
+
     public synchronized long peakAllocationBytes() { return peakBytes; }
 
     /** Workers can allocate or retire the last reference concurrently with presentation. */

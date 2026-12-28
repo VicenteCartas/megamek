@@ -34,9 +34,11 @@ final class VulkanCover implements AutoCloseable {
     private final int structureDraws, paintDraws;
     private final int[] plainGround;
     private VulkanMeshPass ground, structures;
-    private final VulkanMeshPass[] soil = new VulkanMeshPass[2], plain = new VulkanMeshPass[2];
-    private CompletableFuture<Boolean> dry;
-    private int mode;
+    private final VulkanMeshPass[] soil = new VulkanMeshPass[3], plain = new VulkanMeshPass[3];
+    /** Pipelines beside the general ones: 1 for dry ground under simple light, 2 with VulkanGroundStore, 0 for none. */
+    private int special, mode;
+    private CompletableFuture<Boolean> specialized;
+    private boolean rounds;
     private VulkanReeds reeds;
     private VulkanBuffer templates;
     private int indexBytes;
@@ -68,6 +70,7 @@ final class VulkanCover implements AutoCloseable {
                 var vertex = shader("soil.vert");
                 var fragment = shader(crust ? "soil-crust.frag" : "soil.frag");
                 var top = crust && plainGround.length > 0 ? shader("soil.frag") : fragment;
+                var storing = shader("soil-store.frag");
                 boolean shore = plan.riverbed() || revision.water() != null || revision.ice() != null;
                 int detail = (plan.needsSoil() ? 1 : 0) | (plan.has(GroundCoverPlan.Kind.TUSSOCK) ? 2 : 0)
                       | (shore ? 4 : 0);
@@ -77,23 +80,25 @@ final class VulkanCover implements AutoCloseable {
                 int projected = revision.projectedOnly() ? 1 : 0;
                 // Do not capture the revision or its upload buffers in the background job.
                 IntConsumer install = index -> {
-                    soil[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, vertex, fragment,
-                          detail, level ? 1 : 0, arid, index, metals, altitude, projected);
+                    soil[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, vertex,
+                          index == 2 && !crust ? storing : fragment, detail, level ? 1 : 0, arid, index & 1, metals, altitude, projected);
                     if (plainGround.length > 0) {
-                        plain[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, vertex, top,
-                              detail, 1, arid, index, metals, altitude);
+                        plain[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, vertex,
+                              index == 2 ? storing : top, detail, 1, arid, index & 1, metals, altitude);
                     }
                 };
                 // Weather and tuning may change on any frame. Make the general pipelines available
                 // immediately, then specialize the same shader bytes without stalling the first switch.
                 install.accept(0);
-                if (simpleLighting(revision.picking().settings().switches())) {
-                    dry = CompletableFuture.supplyAsync(() -> {
+                var switches = revision.picking().settings().switches();
+                special = switches.on(BoardSwitch.AMBIENT_OCCLUSION) ? 2 : simpleLighting(switches) ? 1 : 0;
+                if (special > 0) {
+                    specialized = CompletableFuture.supplyAsync(() -> {
                         try {
-                            install.accept(1);
+                            install.accept(special);
                             return true;
                         } catch (RuntimeException failure) {
-                            LOGGER.warn(failure, "Could not specialize dry ground. Keeping the general terrain shader.");
+                            LOGGER.warn(failure, "Could not specialize the ground. Keeping the general terrain shader.");
                             return false;
                         }
                     });
@@ -244,8 +249,25 @@ final class VulkanCover implements AutoCloseable {
     }
 
     void lighting(BoardSwitches switches, boolean normals, float wetness) {
-        mode = dry != null && dry.getNow(false) && normals && wetness == 0 && simpleLighting(switches) ? 1 : 0;
+        rounds = special == 2 && wetness == 0;
+        mode = special == 1 && specialized.getNow(false) && normals && wetness == 0 && simpleLighting(switches) ? 1 : 0;
     }
+
+    /** Whether it has pipelines for the store. Without a ground profile there are none, and no words for its place. */
+    boolean storable() { return special == 2; }
+
+    /** Whether the ground rounds its material to the words of the store. */
+    boolean rounds() { return rounds; }
+
+    /** Whether the pipelines of the store are ready. */
+    boolean stores() { return special == 2 && specialized.getNow(false); }
+
+    boolean storing() { return mode == 2; }
+
+    void store(boolean use) { if (use) { mode = 2; } }
+
+    /** Wait for the pipelines built in the background, so that all pictures of a check are drawn with the same ones. */
+    void await() { if (specialized != null) { specialized.join(); } }
 
     boolean hasSoil() { return soil[0] != null; }
 
@@ -294,7 +316,7 @@ final class VulkanCover implements AutoCloseable {
         for (var pass : passes) { if (pass != null) { pass.close(); } }
         // Both variants borrow the material layouts, render pass and cache until creation finishes.
         try {
-            if (dry != null) { dry.join(); }
+            await();
         } finally {
             for (var pass : plain) { if (pass != null) { pass.close(); } }
             for (var pass : soil) { if (pass != null) { pass.close(); } }

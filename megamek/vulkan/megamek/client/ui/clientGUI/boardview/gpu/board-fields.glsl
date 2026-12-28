@@ -642,9 +642,6 @@ float grassSurface(vec3 worldMetres, mat2 grad, vec4 turf, vec3 face, vec3 field
     float remainingTurf = turf.a * (1.0 - share);
     // Upright blades shade each other's glints: a turf bank facing the sun shows no broad pale sheen.
     orm.g = mix(orm.g, 1.0, remainingTurf);
-    if (bankProfile.y == 0.0) {
-        N = meadowNormal(N, worldMetres.xy, pixelMetres, remainingTurf);
-    }
     base.rgb += color - turf.rgb;
     return remainingTurf;
 }
@@ -877,6 +874,7 @@ void tundraGround(vec2 p, vec2 dx, vec2 dy, vec3 face, ivec4 families, float amo
 vec3 poolNormal(vec2 p, vec2 dx, vec2 dy, float bare) {
     float visible = 1.0 - smoothstep(.15, .55, pixelMetres);
     if (visible <= 0.0) { return vec3(0.0, 0.0, 1.0); }
+    moving = true;
     vec2 drift = wetlandDrift(u_waterDrift, u_levelClock);
     vec2 detail = textureGrad(u_detail, vec3(p * .20 - drift, 0.0), dx * .20, dy * .20).rg - .5;
     vec2 ripple = wetlandRipple(p, bare, max(CALM_BREEZE, u_wind.z), u_levelClock, detail);
