@@ -305,9 +305,15 @@ Two chutes sharing a bank each shape their own half. The river scours
 the bed just inside the waterline, leaving the shared outline fixed.
 
 A stream of depth 0 or 1 fills only the middle of its mouth with its channel. Shallows with 40 cm of water line its
-banks (`BoardSurface.basin`) and reach that depth about a metre from the waterline. Thinner water reads as dry gravel,
-which ends in a straight cut on the hex's edge, where the receiving pool deepens. Toward a corner in open water the
-channel keeps its depth, or a bar would stand between two arms of the same current.
+banks (`BoardSurface.basin`) and reach that depth 20 cm from the waterline: the mouth's outermost points stand that close
+to its ends (`streamMouthPoint`), and `body` in `water.frag` keeps water of that depth from fading toward the bank on a
+grade. The water's edge so crosses the hex's edge without a step, where the receiving pool deepens at once. Rapids with
+rock ledges keep evenly spaced points and reach it about a metre out: their rings run from these points to the centre,
+and two so close would crease the ledges. Toward a corner in open water the channel keeps its depth, or a bar
+would stand between two arms of the same current.
+The water's normals follow the same grade up to the end of a mouth beside a bank. They stand upright only at a corner
+that three pools share, and round the level middle of a pool (`BoardSurface.streamNormals`). There the tilt of a coarse
+mesh's last ring ran on to the centre and drew the foam of a rapid out to a point with one straight side.
 The bank changes over that line too. A current running downhill bares a strip of soil and gravel along it, so on a grade
 the turf of a depth-zero hex no longer grows down to the water (`quiet` in `mesh.frag`). `BoardSurface.bankWaterHeight`
 keeps the true height over the water for half a metre beside the stream and lifts the ground out of its splash over the
