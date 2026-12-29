@@ -75,26 +75,25 @@ each pour so an inside corner gets a single seal. The coping, footing and joint
 chamfers perturb the lighting normal when normal maps are enabled. All of these
 details use the same maps and draw pass as the surrounding concrete.
 
-Dry grassy two-level transitions have two earthen faces separated by a shallow shoulder
-at the intermediate level. `BoardRelief.band` shapes it within the existing transition
-width and preserves the rim, foot and game elevations. Canonical corner evaluation,
-surface support and grass planting see the same shoulder. Its strength varies in
-world space, while the height profile stays monotone and the faces stay under about 75°, nearer how soil stands (at
-up to 85° they cast the rim's shadow far down the bank); the shoulder still grows grass at every detail level.
-Single-level slopes, water
-contacts and explicitly marked cliff faces retain their own profiles. The grass material
-uses the existing rim/foot heights and world-space variation to add an irregular turf
-lip and patches on the shoulder, including overhead views with grass blades hidden,
-and darkens the soil under the lip into a root mat, half a metre to a metre of dark topsoil
-before the paler subsoil of the face. From 100 projected pixels per hex the grass
-engine's rim blades hang over both contours; see [grass rendering](gpu-grass-rendering.md).
-A gentle step of one level keeps its turf whole: light and shade mark it. A higher one (`openedTurf`), or one steeper
-than about 55 degrees such as the bank above a river, opens onto earth between clumps of turf (`cliffRoles`), dense at
-the rim and sparse at the foot, and scarcer as the rise gains height. Dry ground carried up beside a road's ramp follows
-the step it runs into: its turf opens as that step's does (`wornSoil`), and it bares rock (`cutBank`) only beside a step
-that is itself a cliff, so the two meet without a seam. Rain runs off a bank's bared earth, so it is paler than the damp soil under the
-sward; behind a beach it is sand (`beachCover`, see [water](gpu-water.md)). Turf and soil share
-their contact by height gradually instead of competing for it, so its edge does not become a cut-out from afar.
+A dry slope of one or two levels is loose ground that rain has worked on. `BoardRelief.transition` mixes an evenly
+rolled bank with a hollow one, steep under its rim and running out at its foot (`scarp`), and `gullies` cuts it into
+gullies and spurs with fans of earth below them. Both vary in world space, bend on their way down and leave the rim, the
+foot and the game's elevations alone. Slopes beside water or paving and explicitly marked cliffs keep their own profiles
+(`worn`, `Corner.open`), and snow lies in smooth drifts.
+
+On grass, `erodeSlope` (`terrain-cliff.glsl`) finds how far rain has taken the turf (`strippedTurf`): first where the face
+is steep and in the rills, more on two levels than on one, and least along the rim and the foot. Turf does not end on an
+edge. It thins out over a metre or two into tufts and single dry blades (`openedSod`), the soil between them dark with
+roots (`openedEarth`). An outlined patch with a shaded edge looked like carpet lying on the slope. The patches come from
+gradient noise in three dimensions: read from above they would stretch down a slope, and interpolated values show the
+squares of their lattice. The heights of the scans have no say in it, as they jump where two patches of a scan meet. Up
+close the turf of a slope has the same fine blades as level ground, laid on from three sides (`grassSurface`). The soil is
+`temperate-bank`.
+
+Dry ground carried up beside a road's ramp follows the step it runs into: its turf opens as that step's does (`wornSoil`,
+`openedTurf`), and it bares rock (`cutBank`) only beside a step that is itself a cliff, so the two meet without a seam.
+Behind a beach a bank's bared soil is sand (`beachCover`, see [water](gpu-water.md)). From 100 projected pixels per hex the
+grass engine's blades stand on the gentler parts of a slope; see [grass rendering](gpu-grass-rendering.md).
 A meadow dries towards any convex rim only in patches (`groundToneFor`), never as a
 yellow band tracing every edge. At the river, the exposed soil continues through
 the waterline and fades under the submerged gravel. The same depth threshold
@@ -135,8 +134,8 @@ Both GPU views omit the legacy `quay_fluff` sprites (`fluff:100`, used by
 wedges outside the actual quay. Tactical columns and water use the same fitted corners.
 
 Natural tops stay exactly at their board level. An ordinary flat hex, including map
-edges, uses six triangles at every detail level. Slopes use six columns, cliffs twelve,
-with six absolute-height rows per level. Concave road cuts retain twelve slope boundary
+edges, uses six triangles at every detail level. Cliffs and rain-cut slopes use twelve
+columns, other slopes six, with six absolute-height rows per level. Concave road cuts retain twelve slope boundary
 samples and twenty-four cliff samples on both sides of the join. Their planar tops keep
 those boundary vertices. Rounded cliff tops also refine interior shading samples,
 including tops whose shape permits a centre fan. Their boundary normals and
@@ -375,8 +374,7 @@ corners. Using the original edge length let adjacent columns reverse into a hang
 strip in Mines 1; the corrected fade keeps the shared endpoints and triangle count.
 
 Natural hex transitions reserve room on each side of a step for the slope or cliff and its foot: 4 metres a side by
-default (`BoardRelief.TRANSITION`). A one-level slope is nearly straight, with little roll at crest and toe, so it reads
-as one bank instead of a soft bulge. Rock relief stops where the slope alone has taken all of a corner's room. Near a
+default (`BoardRelief.TRANSITION`). Rock relief stops where the slope alone has taken all of a corner's room. Near a
 corner of three levels a step's light turns to the ground's as the lower steps' beside it does (`besideBank`), or the
 two would meet in a crease. `stepTone` (`terrain-ground-color.glsl`) darkens the whole slope by about a quarter, turf by
 a third, against the level ground above and below and bleaches parts of a thin band along its crest, a broader and
@@ -388,7 +386,8 @@ relief, reflections) follows the smooth normal, or its facets show as polygons. 
 would also print the shadow map's own depth steps on themselves, so sculpted ground looks its shadow up to three texels
 beside its surface there (`edgeOnShift`, `visibility.glsl`). Choosing that shift by facet cuts the shade along their
 edges and leaves a bright rim at a hill's foot. Only the projection of the maps still follows the facet, as they would
-stretch otherwise; dry earth on a steep facet therefore takes most of its tone from the ground around it.
+stretch otherwise. Dry earth is composed once for each side it is seen from (`sampleDesert`), so its crust and pebbles
+carry on down a slope at their own size.
 
 A board file can tint its ground (`BoardTint`, [Board2](board2-format.md)). `tintedGround` multiplies the finished
 natural ground by the tint's linear colour over middle grey, so `#808080` changes nothing. Rock faces and loose stones
@@ -407,9 +406,10 @@ Sand, snow and moon dust lie over a cliff's rock in its own hollows first (`sand
 the scans lie differently high, so each is centred on its mean, which the last mip holds (`rockRelief`,
 `board-fields.glsl`). The backs of low ledges carry a dusting of snow rather than a closed cover, which would read as
 holes in the rock. On a snowy cliff the smoothed face decides what stays bare (`preparePalette`, `mesh.frag`), so snow
-buries the thin splinters on its gentle parts. On a desert floor, loose sand ends within about two metres of a rim or foot, or a single hex between
-slopes would lose its cracked ground. On steep earth, the ground read from above counts only by its mean tone: single
-pebbles would run down the face as streaks.
+buries the thin splinters on its gentle parts. On a desert floor, loose sand ends within about two metres of a foot, or a
+single hex between slopes would lose its cracked ground. The cracked plates run on over a rim and break up down the
+slope in tongues of different length (`bankDeposits`). A strip of sand or a bleached lip along the rim framed the ground
+above it, so only a cliff has one.
 
 Solid stone meets loose ground in a ragged edge (`brokenShare` in `board-fields.glsl`), not in a slow change of share:
 exposed rock on a bank, another ground piled against a rock wall, and beach sand at a cliff's foot. On sand, rock, lunar

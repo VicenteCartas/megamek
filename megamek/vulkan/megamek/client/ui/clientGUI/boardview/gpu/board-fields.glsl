@@ -11,6 +11,7 @@ float cutBank(float up) {
 }
 
 vec3 groundNormal(vec3 n, vec2 xy, int axis);
+vec2 groundPlane(vec3 p, vec3 n, int axis);
 
 // Read the second layer only where its tallest grains can reach the surface. At lower quality the board
 // has no mantle slot and the entire draw skips this work. Both layers use the same world-space projection.
@@ -75,7 +76,6 @@ struct DesertSample {
     vec4 finish;
 };
 DesertSample desertSample;
-float desertTone; // how much of its colour the same earth takes on where a steep facet shows it from the side
 
 void sampleDesert(vec4 ground, vec3 fields, vec2 p, mat2 metres) {
     mat2 grad = metres * ground.y;
@@ -368,6 +368,9 @@ void prepareCliff(ivec4 ids, vec3 n, vec4 raw) {
     raw = surfaceCover(ids, raw);
     bool crowded = dot(step(vec4(.0001), raw), vec4(1.0)) > 2.0;
     groundFields = groundPatches(p);
+    if (cliffExposure() < 1.0 && (any(equal(ids, ivec4(0))) || any(equal(ids, ivec4(int(TROPICAL_FAMILY)))))) {
+        erodeSlope(p, n, bankProfile.z, bankProfile.x);
+    }
     prepareCliffPair(ids, n, p, raw);
     vec4 shares = raw / max(dot(raw, vec4(1.0)), .00001);
     groundGradient = coverGradient(shares, ids);
@@ -403,9 +406,7 @@ vec4 cliffWeights(vec4 height, float axisWeight) {
           * step(vec4(.0001), raw);
     weights /= max(weights.xxzz + weights.yyww, vec4(.00001));
     if (cliff.thins.x + cliff.thins.y > 0.0) {
-        // Single tufts still stand out up close, where their height is resolved.
-        vec2 other = raw.yw / max(raw.xz + raw.yw, vec2(.00001));
-        vec2 thin = vec2(heightFeather(other.x, height.y, height.x), heightFeather(other.y, height.w, height.z));
+        vec2 thin = openedSod(raw.yw / max(raw.xz + raw.yw, vec2(.00001)));
         weights = mix(weights, vec4(1.0 - thin.x, thin.x, 1.0 - thin.y, thin.y), cliff.thins.xxyy);
     }
     if (dot(cliff.snowed, vec4(1.0)) > 0.0) {
@@ -517,7 +518,6 @@ struct Hollow {
 vec3 reliefShift = vec3(0.0);
 float reliefSunk = 0.0, reliefSun = 1.0, reliefSide = 0.0;
 
-vec2 groundPlane(vec3 p, vec3 n, int axis);
 vec2 groundShift(int axis);
 
 Hollow hollow(vec3 planes, int axis, float repeats, float layer, bool blocks, mat2 grad) {
@@ -610,19 +610,30 @@ float grassSurface(vec3 worldMetres, mat2 grad, vec4 turf, vec3 face, vec3 field
     float stand = meadow.y;
     vec3 color = turf.rgb * (1.0 + layer * .82 * lit);
     // Resolve the flattened stems below the clumps with the photograph's own normals and finish.
-    if (pixelMetres < .034 && u_coverParams.w >= 0.0 && face.z > .54) {
+    bool leaning = texCoord.x < 0.0;
+    if (pixelMetres < .034 && u_coverParams.w >= 0.0 && (leaning || face.z > .54)) {
         vec4 entry = u_terrain[int(u_coverParams.w)];
-        float weight = (1.0 - smoothstep(.008, .034, pixelMetres)) * smoothstep(.54, .96, face.z);
+        float weight = (1.0 - smoothstep(.008, .034, pixelMetres)) * (leaning ? 1.0 : smoothstep(.54, .96, face.z));
         float scale = 2.62 * entry.y;
-        vec3 uv = vec3(worldMetres.xy * vec2(scale, -scale), entry.x);
-        mat2 nearGrad = grad * scale;
-        GroundPatch under = groundPatch(uv);
-        vec3 stems = patchRead(albedoMap, under, nearGrad).rgb;
-        vec2 xy;
-        vec3 finish = patchFinish(under, nearGrad, xy) * vec3(1.0, entry.zw);
+        // Blades are as fine on a slope as on the level ground around it.
+        vec3 planes = leaning ? cliffPlanes(face, face, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+        vec2 drop = -face.xy / max(face.z, .2);
+        vec3 dx = vec3(grad[0] * vec2(1, -1), 0.0), dy = vec3(grad[1] * vec2(1, -1), 0.0);
+        dx.z = dot(drop, dx.xy);
+        dy.z = dot(drop, dy.xy);
+        vec3 stems = vec3(0.0), finish = vec3(0.0), lie = vec3(0.0);
+        for (int axis = 0; axis < 3; axis++) {
+            if (planes[axis] < .01) { continue; }
+            mat2 nearGrad = mat2(groundPlane(dx, face, axis), groundPlane(dy, face, axis)) * scale;
+            GroundPatch under = groundPatch(vec3(groundPlane(worldMetres, face, axis) * scale, entry.x));
+            vec2 xy;
+            stems += planes[axis] * patchRead(albedoMap, under, nearGrad).rgb;
+            finish += planes[axis] * patchFinish(under, nearGrad, xy) * vec3(1.0, entry.zw);
+            lie += planes[axis] * normalize(groundNormal(face, xy, axis));
+        }
         color = mix(color, stems * turf.a * (1.0 + 1.01 * (smoothstep(.76, .988, finish.r) - .603)), weight);
         orm = mix(orm, finish, weight * turf.a);
-        if (u_normalMaps > .5) { N = normalize(mix(N, normalize(groundNormal(face, xy, 2)), weight * turf.a)); }
+        if (u_normalMaps > .5) { N = normalize(mix(N, normalize(lie), weight * turf.a)); }
     }
     color *= meadowTint(meadow);
     if (pixelMetres < .13 && face.z > .54) {
@@ -655,13 +666,12 @@ vec3 bankTone(vec3 albedo, float grass, inout float meadow, inout float roughnes
     float peak = max(albedo.r, max(albedo.g, albedo.b));
     float tone = mix(-.12, .24 * max(0.0, 1.0 - peak), shoulder);
     float bank = (1.0 - cliffExposure()) * interior;
-    // Soil opened under a meadow is dark with roots and humus, and crumbles dry.
+    // Soil opened under a meadow crumbles dry.
     float open = grass * (1.0 - meadow) * bank;
-    vec3 humus = mix(vec3(1.0), vec3(.62, .61, .43), open);
     roughness = mix(roughness, 1.0, .8 * open);
     // Exposed soil dries with the turf on the shoulder and stays damp at the foot.
     meadow = mix(meadow, grass, shoulder * bank);
-    return humus * (1.0 + bank * tone);
+    return vec3(1.0 + bank * tone * (1.0 - open));
 }
 
 // Snow caught in low drifts is colder in the hollows. Use the same height fields for the

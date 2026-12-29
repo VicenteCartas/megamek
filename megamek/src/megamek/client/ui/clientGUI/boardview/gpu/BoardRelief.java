@@ -234,6 +234,7 @@ final class BoardRelief {
     private static final int CONCRETE = BoardScene.Surface.CONCRETE.ordinal();
     private static final int LUNAR = BoardScene.Surface.LUNAR.ordinal();
     private static final int SAND = BoardScene.Surface.SAND.ordinal();
+    private static final int SNOW = BoardScene.Surface.SNOW.ordinal();
 
     /** Surface kinds written into the rendered vertex data. */
     enum Kind {
@@ -270,11 +271,12 @@ final class BoardRelief {
     /**
      * One hex as the sculpt sees it. A water hex's family is the ground of the land around it (see
      * {@link #waterFamily}). {@code abutments}: the sides whose bank this hex's built deck lands on, on an abutment
-     * ({@link BoardBridgeFooting#abutted}), the widest {@code abutment} half wide.
+     * ({@link BoardBridgeFooting#abutted}), the widest {@code abutment} half wide. {@code arch}: a natural bridge stands
+     * here, built into the banks around it.
      */
     record Site(Coords coords, int level, boolean sculpted, int family, boolean ultraSublevel, boolean liquid, boolean molten,
           int depth, boolean road, int ramps, boolean structure, int cliffTopExits, int deckRoads, int gradedBanks,
-          int abutments, float abutment, int ix, int iy, float[] pad) {
+          int abutments, float abutment, boolean arch, int ix, int iy, float[] pad) {
         float x() { return cornerX(ix); }
 
         float y() { return cornerY(iy); }
@@ -482,7 +484,8 @@ final class BoardRelief {
         BoardScene.Surface family = liquid ? waterFamily(scene, tile) : tile.surface();
         // The directions a built deck on this water carries its road off onto the next hex.
         int deckRoads = 0;
-        if (liquid && BoardBridge.feature(tile) != null && BoardBridge.family(tile) != BoardBridge.Family.NATURAL) {
+        boolean arch = BoardBridge.feature(tile) != null && BoardBridge.family(tile) == BoardBridge.Family.NATURAL;
+        if (liquid && BoardBridge.feature(tile) != null && !arch) {
             for (int d = 0; d < 6; d++) {
                 if (BoardBridge.road(tile, scene.tile(tile.coords().translated(d)), d)) { deckRoads |= 1 << d; }
             }
@@ -501,7 +504,7 @@ final class BoardRelief {
         return new Site(tile.coords(), tile.groundLevel(), shaped, family.ordinal(),
               tile.ultraSublevel(), liquid, tile.liquid().molten(), depth(tile), road, liquid ? 0 : ramps,
               !liquid && tile.cover().structure() != 0, tile.cliffTopExits(), deckRoads, gradedBanks(scene, tile),
-              abutments, abutment, centerIx(tile.coords()), centerIy(tile.coords()),
+              abutments, abutment, arch, centerIx(tile.coords()), centerIy(tile.coords()),
               pad != null && BoardConcrete.contained(tile.coords(), pad) ? pad : null);
     }
 
@@ -606,7 +609,8 @@ final class BoardRelief {
         Edge edge = edge(e);
         if (edge.room <= 0) { return 0; }
         float z = self.level() * BoardGeometry.level();
-        float offset = band(edge.upper, edge.lower, z, (edge.a.x + edge.b.x) * .5f, (edge.a.y + edge.b.y) * .5f);
+        float offset = band(edge.upper, edge.lower, z, (edge.a.x + edge.b.x) * .5f, (edge.a.y + edge.b.y) * .5f,
+              edge.worn);
         return Math.max(0, edge.lower == self ? offset : -offset);
     }
 
@@ -1433,6 +1437,11 @@ final class BoardRelief {
          * cliffs, nor does a road above and another below.
          */
         final boolean open;
+        /**
+         * Whether rain shapes the slopes that meet here. Beside water and paving a bank keeps its outline, and so does one
+         * that a natural bridge is built into, or that lies between the roads of two levels, which need its room.
+         */
+        final boolean worn;
         final boolean raisedBank;
         /** Height held fixed beneath a paved slope, or negative infinity without a building below it. */
         final float padHeight;
@@ -1507,6 +1516,7 @@ final class BoardRelief {
             open = Arrays.stream(around).noneMatch(site -> site != null && site.fixedOutline())
                   && Arrays.stream(around).filter(site -> site != null && site.road()).mapToInt(Site::level).distinct()
                         .count() < 2;
+            worn = open && Arrays.stream(around).noneMatch(site -> site != null && site.arch());
             if (constructed.x() != 0 || constructed.y() != 0) { move = new float[] { constructed.x(), constructed.y() }; }
             variation = hash(ix * 7 + 3, iy * 13 - 5);
             boolean anyPinned = false;
@@ -1919,12 +1929,12 @@ final class BoardRelief {
             if (site.family() != family) {
                 family = site.family();
                 own = profile(corner.x + band[0], corner.y + band[1], z, bottom, top, drop, family, footPinned,
-                      rimPinned, corner.banded, corner.open);
+                      rimPinned, corner.banded, corner.open, corner.worn);
                 if (cliff > drop && span[2] == 1) {
                     // Where a slope runs down beside a rock wall, the wall's rim keeps its ledges and joints along that
                     // slope, within what the slope can follow without a fold.
                     float wall = profile(corner.x + band[0], corner.y + band[1], z, foot, rim, cliff, family,
-                          footPinned, rimPinned, corner.banded, corner.open);
+                          footPinned, rimPinned, corner.banded, corner.open, corner.worn);
                     own = Math.clamp(wall, own - metres(1), own + metres(1));
                 }
             }
@@ -2051,7 +2061,7 @@ final class BoardRelief {
             // halves of the hillside the one-sided profile so the rim can still recede above it.
             Site third = corner.around[(i + 2) % 3];
             Site foot = !lower.fixedOutline() && third.fixedPaving() && third.level() == lower.level() ? third : lower;
-            float b = band(upper, foot, z, corner.x, corner.y);
+            float b = band(upper, foot, z, corner.x, corner.y, corner.worn);
             if (corner.raisedBank && upper.family() != CONCRETE) {
                 widest = Math.max(widest,stepRoom()*1.75f);
                 b *= bankBreadth(corner.x+corner.move()[0],corner.y+corner.move()[1]);
@@ -2115,9 +2125,9 @@ final class BoardRelief {
     private float[] boardBandOffset(Corner corner, float z) {
         Site upper = corner.around[0].level() > corner.around[1].level() ? corner.around[0] : corner.around[1];
         Site lower = upper == corner.around[0] ? corner.around[1] : corner.around[0];
-        float level = BoardGeometry.level(), b = band(upper, lower, z, corner.x, corner.y);
-        float foot = band(upper, lower, lower.level() * level, corner.x, corner.y);
-        float rim = band(upper, lower, upper.level() * level, corner.x, corner.y);
+        float level = BoardGeometry.level(), b = band(upper, lower, z, corner.x, corner.y, corner.worn);
+        float foot = band(upper, lower, lower.level() * level, corner.x, corner.y, corner.worn);
+        float rim = band(upper, lower, upper.level() * level, corner.x, corner.y, corner.worn);
         if (foot > 0) { b = rim * (foot - b) / (foot - rim); }
         // The upper hex's edge of the board runs from this corner directly away from the lower hex's centre.
         float ux = corner.x - lower.x(), uy = corner.y - lower.y(), length = (float) Math.hypot(ux, uy);
@@ -2229,6 +2239,8 @@ final class BoardRelief {
         /** Water and concrete keep their outlines where they meet a step: no relief at their foot or rim. */
         final boolean footPinned;
         final boolean rimPinned;
+        /** Whether rain shapes this step: it does at both ends. */
+        final boolean worn;
         /** The room of the step; see {@link #room(Site, Site)}. */
         final float room;
         /** How far the step's foot lies out from the edge in the lower hex; see {@link #band}. */
@@ -2299,8 +2311,9 @@ final class BoardRelief {
             rimPinned = upper != null && upper.fixedOutline();
             profiled = upper != null && lower != null && upper.sculpted() && (lower.sculpted() || lower.liquid());
             bandNormal = profiled ? bandNormal(upper, lower) : new Vector3(nx, ny, 0);
+            worn = a.worn && b.worn;
             room = profiled ? room(upper, lower) : 0;
-            footRoom = room > 0 ? band(upper, lower, bottom(), (a.x + b.x) * .5f, (a.y + b.y) * .5f) : 0;
+            footRoom = room > 0 ? band(upper, lower, bottom(), (a.x + b.x) * .5f, (a.y + b.y) * .5f, worn) : 0;
             bay = profiled ? deckBay(upper, lower) : 0;
             drop = upper != null && lower != null ? drop(upper, lower) : 0;
             simpleConcrete = simpleConcreteCorner(a) && simpleConcreteCorner(b);
@@ -2426,7 +2439,8 @@ final class BoardRelief {
         // Level land needs one shared segment, including across detail levels and at the board's cut edge.
         // Curved cliff and water contacts retain the samples needed by their actual outline.
         if (!edge.profiled && flatDry(edge.a) && flatDry(edge.b)) { return 1; }
-        int count = edge.profiled && wall(edge.upper, edge.lower) ? 2 * steps : steps;
+        boolean fine = edge.profiled && (wall(edge.upper, edge.lower) || edge.room > 0 && edge.worn);
+        int count = fine ? 2 * steps : steps;
         if (edge.a.layered() || edge.b.layered()) { return Math.max(count, 36); }
         if (edge.a.stream != null || edge.b.stream != null) { return Math.max(count, 18); }
         // Road cut/fill corners can be concave. Preserve the outline resolution their graded carrier needs,
@@ -3393,7 +3407,7 @@ final class BoardRelief {
               : edge.b.fillet > 0 ? -3 * (scratchB[0] * ex + scratchB[1] * ey) / edge.b.fillet : 0;
         float bx = 0, by = 0, tangentRoom = 1 - Math.max(0, Math.max(roundedA, roundedB));
         if (bands) {
-            float own = spans && edge.room > 0 ? band(edge.upper, edge.lower, z, px, py) * rest : 0;
+            float own = spans && edge.room > 0 ? band(edge.upper, edge.lower, z, px, py, edge.worn) * rest : 0;
             if (bank && own != 0) {
                 float[] ma = edge.a.move(), mb = edge.b.move();
                 own *= bankBreadth(px + lerp(ma[0], mb[0],t),py + lerp(ma[1], mb[1],t));
@@ -3410,7 +3424,7 @@ final class BoardRelief {
             // The relief is a function of where the face stands, so a band moves it along instead of squeezing it.
             float fx = px + bx, fy = py + by;
             d = profile(fx, fy, z, edge.bottom(), edge.top(), edge.drop, edge.upper.family(), edge.footPinned,
-                  edge.rimPinned, edge.room > 0, edge.a.open && edge.b.open);
+                  edge.rimPinned, edge.room > 0, edge.a.open && edge.b.open, edge.worn);
             if (edge.room > 0) { d *= edge.upper.slopeRelief(px, py, edge.drop); }
             if (d > 0) { d *= held(edge, t); }
         }
@@ -3827,8 +3841,9 @@ final class BoardRelief {
      * its room at the foot, following {@link #transition} up to its room back at the rim. Above positive-depth water and
      * paving, the land takes a step half as wide, all on its own side. Water up to two levels above land keeps its
      * outline too, and the land takes an ordinary slope's whole width, receding from the roads on it as any slope does.
+     * {@code worn}: rain has cut it back under its rim, which moves neither its foot nor its rim.
      */
-    private float band(Site upper, Site lower, float z, float x, float y) {
+    private float band(Site upper, Site lower, float z, float x, float y, boolean worn) {
         float room = room(upper, lower);
         if (room <= 0) { return 0; }
         boolean wall = wall(upper, lower);
@@ -3843,7 +3858,8 @@ final class BoardRelief {
             return lower.pad() != null ? -room * height : room * (1 - 2 * height);
         }
         float shoulder = noise(x / metres(35) + 11.7f, y / metres(35) - 5.2f);
-        float t = transition(Math.clamp(z, bottom, top), bottom, top, drop(upper, lower), upper.family(), x, y, shoulder);
+        float t = transition(Math.clamp(z, bottom, top), bottom, top, drop(upper, lower), upper.family(), x, y, shoulder,
+              worn ? scarp(x, y) : 0);
         if (upper.pad() != null && wall) {
             // A graded headland spreads the rock down the full height, with some scree left at the foot.
             t = lerp(t, 1 - 2 * height, .75f);
@@ -3870,19 +3886,47 @@ final class BoardRelief {
      * and -1 at the rim, back in the upper one. Up to two levels a slope, gentler toward the rim and the foot than in its
      * middle; from three a concave talus that rises from its toe to a face standing the whole room back from the edge.
      * Broad variation changes the shoulder and deposit height without moving either endpoint or adding mesh rows.
-     * {@code drop} is the step's height for its landforms (see {@link #drop(Site, Site)}).
+     * {@code drop} is the step's height for its landforms (see {@link #drop(Site, Site)}), {@code scarp} how far rain has
+     * cut the slope back under its rim, 0 to 1.
      */
-    private static float transition(float z, float bottom, float top, float drop, int family, float x, float y, float shoulder) {
+    private static float transition(float z, float bottom, float top, float drop, int family, float x, float y, float shoulder,
+          float scarp) {
         float span = top - bottom;
         float t = Math.clamp((z - bottom) / span, 0, 1);
         // Roll the whole bank from crest to toe. A taller bank needs a gentler turn to avoid a vertical middle.
         float roll = (.06f + .20f * shoulder) * Math.min(1, BoardGeometry.level() / span);
-        float slope = 1 - 2 * (t + roll * (float) Math.sin(2 * Math.PI * t) / (2 * (float) Math.PI));
+        float rise = t + roll * (float) Math.sin(2 * Math.PI * t) / (2 * (float) Math.PI);
+        // Rain undercuts the turf and lays the earth at the foot: a scarp under the rim, hollow toward its toe.
+        float hollowed = 1 - (float) Math.pow(1 - t, 2.3);
+        float slope = 1 - 2 * lerp(rise, hollowed, scarp);
         float u = Math.clamp((z - bottom) / talusHeight(span, family, x, y), 0, 1);
         // Dust runs out in a hollow curve, blocks lie in a straighter heap.
         float hollow = family == LUNAR ? 1 : .35f;
         float cliff = 1 - 2 * u * (1 + hollow * (1 - u));
         return lerp(slope, cliff, prominence(drop));
+    }
+
+    /** How far rain has cut a slope back into a scarp here (see {@link #transition}); it changes along the slope. */
+    private static float scarp(float x, float y) {
+        return lerp(.12f, .62f, smooth((noise(x / metres(12) + 4.4f, y / metres(12) - 9.1f) - .30f) / .40f));
+    }
+
+    /**
+     * What rain does to a slope of loose ground, in metres out from its face: gullies between spurs, which begin under the
+     * turf and lay their earth in fans at the foot, and wider slips where the rim has gone down with them. ({@code h} and
+     * {@code d}: metres above the foot and below the rim.)
+     */
+    private static float gullies(float x, float y, float h, float d) {
+        float span = h + d, size = lerp(.7f, 1, smooth(span * metres(1) / BoardGeometry.level() - 1));
+        // They wander on their way down: a straight spur would throw a shadow like a wall's.
+        float bend = 2 * gradient(x / 11 - 3.3f, y / 11 + 6.9f, h / 3.4f);
+        float course = gradient((x + bend) / 6.5f + 8.1f, (y - bend) / 6.5f - 2.7f, h / 15);
+        float gully = 1 - smooth(Math.abs(course) / .38f), spur = smooth((Math.abs(course) - .12f) / .40f);
+        float slip = smooth((noise(x / 13 - 6.3f, y / 13 + 2.9f) - .50f) / .22f);
+        float foot = Math.max(0, 1 - h / (.40f * span));
+        float body = smooth(h / (.45f * span));
+        return size * (body * (smooth(d / (.25f * span)) * (.40f * spur - .90f * gully) - .85f * slip)
+              + foot * foot * (.45f * gully + .45f * slip));
     }
 
     /**
@@ -3902,7 +3946,7 @@ final class BoardRelief {
      * broad buttresses are all functions of world position, so adjoining walls continue each other.
      */
     private static float profile(float px, float py, float z, float bottom, float top, float drop, int family,
-          boolean footPinned, boolean rimPinned, boolean banded, boolean open) {
+          boolean footPinned, boolean rimPinned, boolean banded, boolean open, boolean worn) {
         // Poured concrete keeps flat cast faces.
         if (family == CONCRETE) { return 0; }
         Rock g = ROCKS[family];
@@ -3913,6 +3957,9 @@ final class BoardRelief {
         float masses = banded ? 1 + .4f * big : 1;
         float h = z - bottom, d = top - z;
         float mx = px / m, my = py / m, mz = z / m;
+        float free = (footPinned ? smooth(h / (m * 1.5f)) : 1) * (rimPinned ? smooth(d / (m * 1.5f)) : 1);
+        // Rain shapes an open slope of loose ground. Snow lies over it in smooth drifts.
+        if (banded && worn && big == 0 && family != SNOW) { return softClamp(m * gullies(mx, my, h / m, d / m) * free, true); }
         // One oblique joint system continues across hexes. Longer masses along its strike form ribs and fins,
         // rather than an unrelated set of circular lobes on each face. Reuse the same joints at the rim and foot.
         float structure = banded ? big : 0;
@@ -3997,9 +4044,7 @@ final class BoardRelief {
                   * lerp(.5f, 1, smooth(d / (capHeight * 2)));
             result += m * 1.4f * cut * slope * slope;
         }
-        if (footPinned) { result *= smooth(h / (m * 1.5f)); }
-        if (rimPinned) { result *= smooth(d / (m * 1.5f)); }
-        return softClamp(result, banded);
+        return softClamp(result * free, banded);
     }
 
     /** The smaller of a and b, with the corner between them rounded over a width k. */
@@ -4116,7 +4161,7 @@ final class BoardRelief {
      */
     static float rock(float x, float y, float z, float bottom, float top, float drop, int family) {
         float m = metres(1);
-        return profile(x * m, y * m, z * m, bottom * m, top * m, drop * m, family, false, false, true, true) / m;
+        return profile(x * m, y * m, z * m, bottom * m, top * m, drop * m, family, false, false, true, true, true) / m;
     }
 
     /** The beds in one series. */
@@ -4334,7 +4379,7 @@ final class BoardRelief {
                 float big = prominence(levels * BoardGeometry.level());
                 Corner ca = corner(site, e), cb = corner(site, e + 1);
                 float mx = (ca.x + cb.x) * .5f, my = (ca.y + cb.y) * .5f;
-                float offset = band(upper, lower, z, mx, my) * (down ? -big : big);
+                float offset = band(upper, lower, z, mx, my, ca.worn && cb.worn) * (down ? -big : big);
                 var segments = down ? drop : rise;
                 segments.add(new float[] { ca.x + ca.move()[0], ca.y + ca.move()[1],
                       cb.x + cb.move()[0], cb.y + cb.move()[1], levels, offset });
@@ -7530,7 +7575,7 @@ final class BoardRelief {
 
     /** How far a wall vertex stands out from its edge, leaving out the local transition band. */
     private float outward(Edge edge, Vector3 p) {
-        float band = edge.room > 0 ? band(edge.upper, edge.lower, p.z, p.x, p.y) : 0;
+        float band = edge.room > 0 ? band(edge.upper, edge.lower, p.z, p.x, p.y, edge.worn) : 0;
         return (p.x - edge.a.x) * edge.nx + (p.y - edge.a.y) * edge.ny - band;
     }
 

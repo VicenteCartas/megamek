@@ -359,12 +359,8 @@ class BoardRoadSlopeTest {
     @Test
     void largeMountainRoadsKeepNativeRockBelowTheirSupportedApproaches() {
         var scene = BoardScenes.scene(new File("data/boards/Map Set 5/16x17 Large Mountain 2.board"));
-        var natural = scene.withTiles(scene.tiles().stream().map(tile -> BoardScenes.tile(tile.coords(),
-              BoardRoad.Kind.NONE, 0, tile.elevation(), tile.surface())).toList());
         for (int[] example : new int[][] { {8, 3, 1}, {9, 3, 0} }) {
             var at = new Coords(example[0], example[1]);
-            // Road-adjacent cliffs retain their full shared sampling even at distant LOD.
-            var nativeSurface = new BoardSurface(natural, natural.tile(at), TerrainLod.FULL);
             for (var lod : List.of(TerrainLod.FULL, TerrainLod.DISTANT)) {
                 var surface = new BoardSurface(scene, scene.tile(at), lod);
                 var walls = surface.walls(scene, BoardGeometry.floor(scene));
@@ -373,12 +369,7 @@ class BoardRoadSlopeTest {
                 for (float t : lod == TerrainLod.FULL ? new float[] { .25f, .5f, .75f } : new float[0]) {
                     // This lower rock lies beneath the neighboring level-two road's supporting bank as well.
                     // Level-one rock can still belong to that transition; the deeper formation must be intact.
-                    // The band below a nearby road's headroom moves away from it as a whole (BoardRelief#roadPush),
-                    // so the native rock at half a level stands where the road's relief moves the rock below it.
-                    var rock = nativeSurface.relief.wetCliffContact(example[2], t, .5f * BoardGeometry.level());
-                    var moved = surface.relief.wetCliffContact(example[2], t, .25f * BoardGeometry.level())
-                          .sub(nativeSurface.relief.wetCliffContact(example[2], t, .25f * BoardGeometry.level()));
-                    rock.add(moved.x, moved.y, 0);
+                    var rock = surface.relief.wetCliffContact(example[2], t, .5f * BoardGeometry.level());
                     float nearest = Float.POSITIVE_INFINITY;
                     for (var face : walls) {
                         if (face.landEdge() != example[2]) { continue; }

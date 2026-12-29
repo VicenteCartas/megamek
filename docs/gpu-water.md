@@ -308,6 +308,10 @@ A stream of depth 0 or 1 fills only the middle of its mouth with its channel. Sh
 banks (`BoardSurface.basin`) and reach that depth about a metre from the waterline. Thinner water reads as dry gravel,
 which ends in a straight cut on the hex's edge, where the receiving pool deepens. Toward a corner in open water the
 channel keeps its depth, or a bar would stand between two arms of the same current.
+The bank changes over that line too. A current running downhill bares a strip of soil and gravel along it, so on a grade
+the turf of a depth-zero hex no longer grows down to the water (`quiet` in `mesh.frag`). `BoardSurface.bankWaterHeight`
+keeps the true height over the water for half a metre beside the stream and lifts the ground out of its splash over the
+next two. Lifted from the waterline on, the strip shrinks to nothing beside a mouth.
 
 The rapid is cut into rock on both sides (`BoardRelief.rapidBank`). A high bank keeps its plateau up to
 the edge of the gorge, but for a worn notch at the lip. Beside low land the hillside turns round the

@@ -62,6 +62,116 @@ float screeShare(float amount, float height) {
 // on ground of some 20 degrees, gentler than any slope between two levels.
 vec2 acrossSlope(vec3 p) { return p.xy + p.z * vec2(2.06, -1.59); }
 
+// What rain has done to a slope of loose ground at this pixel.
+struct Slope {
+    float bare; // the share of open earth between the grass
+    float sward; // where the last tufts hold on as the grass thins out, 0 to 1
+    float rill; // 0 on a spur, 1 in the bed of a rill
+    float tuft; // the height of the grass clumps, 0 to 1
+    vec3 tilt;  // what the rills and clumps add to the normal
+};
+Slope slope = Slope(0.0, .5, 0.0, .5, vec3(0.0));
+
+// The same patches at every steepness and bearing: read from above alone they would run along a slope or down it. Gradient
+// noise, for a patch cut out of interpolated values shows the squares of their lattice.
+float solidNoise(vec3 p) {
+    vec3 cell = floor(p), f = p - cell, t = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float sum = 0.0;
+    for (int i = 0; i < 8; i++) {
+        ivec3 corner = ivec3(i & 1, i >> 1 & 1, i >> 2);
+        ivec3 at = ivec3(cell) + corner;
+        float h = biomeHash(at.xy + at.z * ivec2(157, -211));
+        vec3 way = fract(h * vec3(1.0, 61.0, 3727.0)) * 2.0 - 1.0, weight = mix(1.0 - t, t, vec3(corner));
+        sum += weight.x * weight.y * weight.z * dot(way, f - vec3(corner));
+    }
+    return clamp(.5 + .85 * sum, 0.0, 1.0);
+}
+
+// Rills run down the slope at every bearing. Each cell carries a short wave across its own fall line, and neighbouring
+// waves fade into each other: the height from -1 to 1 and its gradient per unit of p.
+vec3 rillField(vec2 p, vec2 across, float waves) {
+    ivec2 cell = ivec2(floor(p));
+    vec2 f = fract(p);
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 at = cell + ivec2(x, y);
+            vec2 root = vec2(x, y) + .5 + .6 * (vec2(biomeHash(at), biomeHash(at + ivec2(57, 113))) - .5);
+            vec2 d = f - root;
+            float weight = exp(-2.2 * dot(d, d));
+            // No two are as wide or as deep, or they would run as evenly as corrugated iron.
+            float own = biomeHash(at + ivec2(-31, 17)), turns = 6.2832 * waves * mix(.55, 1.45, own);
+            float phase = turns * dot(d, across) + 40.0 * own, deep = weight * mix(.15, 1.3, biomeHash(at + ivec2(83, -47)));
+            sum += deep * vec3(cos(phase), -sin(phase) * turns * across);
+            total += weight;
+        }
+    }
+    return sum / total;
+}
+
+// Grass does not end on a line: it thins out into tufts and single blades with the soil between them. The sward says which
+// pixel still has some, so from further away the same share reads as an even blend. The heights of the scans have no say,
+// for they jump where two of their patches meet.
+vec2 openedSod(vec2 bare) {
+    float soft = mix(.10, .90, smoothstep(.07, .35, pixelMetres));
+    return smoothstep(-soft, soft, bare * (1.0 + 2.0 * soft) - soft - clamp(slope.sward, 0.0, 1.0));
+}
+
+// How far rain has taken the grass, 0 to 1. It goes first where the face is steep and in the rills, and thickens again
+// towards the rim and the ground at the foot.
+float strippedTurf(vec3 p, float above, float below, float up, float rill) {
+    float broad = solidNoise(p / 6.3 + 3.7), middle = solidNoise(p / 2.3 - 8.3);
+    float levels = (above + below) * u_metre / u_levelHeight;
+    float worn = .5 + 1.25 * (broad - .5) + .60 * (middle - .5)
+          + mix(-.08, .06, smoothstep(.9, 1.9, levels)) + .45 * (.42 - smoothstep(.40, .95, up)) + .20 * (rill - .5);
+    worn -= .9 * (1.0 - smoothstep(0.0, .5 + 1.2 * middle, below));
+    worn -= .9 * (1.0 - smoothstep(0.0, 1.5 + 3.5 * broad, above));
+    return smoothstep(.10, .86, worn);
+}
+
+void erodeSlope(vec3 p, vec3 n, float above, float below) {
+    slope = Slope(0.0, .5, 0.0, .5, vec3(0.0));
+    float fall = length(n.xy);
+    if (fall < .08) { return; }
+    vec2 across = vec2(-n.y, n.x) / fall;
+    float face = smoothstep(.12, .45, fall) * smoothstep(0.0, 1.2, above);
+    vec2 bend = 1.1 * vec2(biomeNoise(p.xy / 2.9 + 7.7) - .5, biomeNoise(p.xy / 2.9 - 4.1) - .5);
+    vec3 wide = rillField(p.xy / 3.1 + bend, across, 1.1);
+    vec3 thin = rillField(p.xy / 1.3 + 2.4 * bend, across, 1.0);
+    float detail = 1.0 - smoothstep(.05, .20, pixelMetres);
+    slope.rill = clamp(.5 - .5 * (.78 * wide.x + .22 * thin.x * detail), 0.0, 1.0);
+    slope.bare = strippedTurf(p, above, below, n.z, slope.rill);
+    slope.sward = .5 + 1.15 * (solidNoise(p / .52 + 5.9) - .5) + .80 * detail * (solidNoise(p / .19 - 2.3) - .5);
+    if (pixelMetres < .05) { slope.sward += .85 * (1.0 - smoothstep(.02, .05, pixelMetres)) * (solidNoise(p / .065 + 1.9) - .5); }
+    // Grass on a slope grows in clumps with shade between them.
+    vec2 q = acrossSlope(p);
+    vec3 clump = biomeNoiseGradient(q / 1.7 + 4.4), stand = biomeNoiseGradient(q / .74 - 6.2);
+    slope.tuft = .6 * clump.x + .4 * mix(.5, stand.x, detail);
+    vec2 lie = .30 * clump.yz / 1.7 + .13 * detail * stand.yz / .74;
+    vec3 grown = vec3(lie, dot(lie, vec2(2.06, -1.59)));
+    vec3 washed = vec3(.16 * wide.yz / 3.1 + .04 * detail * thin.yz / 1.3, 0.0);
+    vec3 gradient = mix(grown + .4 * washed, washed, slope.bare);
+    slope.tilt = -face * (gradient - n * dot(n, gradient));
+}
+
+// Between thinning grass the earth is dark and olive with roots and litter. Opened further it is paler, damp in the rills
+// and at the foot.
+vec3 openedEarth(float above) {
+    vec3 tone = mix(vec3(.66, .68, .47), vec3(1.0), smoothstep(.35, .95, slope.bare));
+    return tone * mix(1.10, .82, slope.rill) * mix(.86, 1.0, smoothstep(0.0, 3.0, above));
+}
+
+// Turf on a slope is rank and uneven: straw on the clumps, dark green between them. Where it thins out it is short and
+// dry and takes on the colour of its soil.
+vec3 slopeTurf(vec3 p, float up) {
+    float steep = 1.0 - smoothstep(.72, .97, up);
+    float dry = smoothstep(.40, .80, .55 * slope.tuft + .45 * biomeNoise(acrossSlope(p) / 6.7 - 3.9));
+    vec3 tone = mix(.80, 1.12, smoothstep(.20, .78, slope.tuft)) * mix(vec3(1.0), vec3(1.24, 1.08, .92), .6 * dry);
+    tone *= mix(vec3(1.0), vec3(1.12, .91, .84), smoothstep(.08, .70, slope.bare));
+    return mix(vec3(1.0), tone, steep);
+}
+
 // Sand and snow settle in the hollows of a rock first and lie as a film on the stone beside them (lies), so a wall comes
 // out of a slope gradually and never ends on a line.
 vec4 sandedStone(vec3 p, vec4 amount, vec4 height, out vec4 lies) {
@@ -203,27 +313,9 @@ vec4 cliffRoles(float familyId, bool fungus, vec3 world, float up, float aboveFo
         cover = max(cover, 1.0 - smoothstep(.15 * high, high, aboveFoot));
     }
     if (kind.z > 0.0) {
-        // Grasses can trail down a convex lip, with pockets of turf surviving on gentler banks.
-        // A steep one, such as the bank above a shore, opens onto earth too, dense at the rim and sparse at the foot.
+        // Rain opens the turf of a slope onto its earth (erodeSlope).
         IF_MEDIUM(sides && exposure < 1.0) {
-            float fray = GROUND_NOISE((world.xy + world.z * vec2(.29, .41)) / 28.0 + .217).r;
-            float growth = .50 * pockets + .24 * fine + .26 * fray;
-            float depth = mix(.27, 1.95, smoothstep(.25, .75, growth));
-            float lip = 1.0 - smoothstep(.06, depth, belowRim);
-            float turf = smoothstep(.54, 1.03, up + .60 * (growth - .5));
-            float levels = (aboveFoot + belowRim) * u_metre / u_levelHeight;
-            float sward = mix(.08, .78, smoothstep(.1, .95, aboveFoot / max(aboveFoot + belowRim, .01)));
-            turf = max(turf, mix(sward, 1.0, smoothstep(.28, .60, up))
-                  * (1.0 - openedTurf(levels, growth)));
-            // It climbs back from the level ground at the foot, so the bare earth does not end on the line of the step.
-            turf = max(turf, 1.0 - smoothstep(.15, .5 + 2.2 * growth, aboveFoot));
-            // Turf parts into clumps, down to single tufts at the edge, rather than fading over the earth.
-            vec2 hang = acrossSlope(world);
-            float clumps = .60 * biomeNoise(hang / 2.3 + 7.3) + .40 * biomeNoise(hang / .71 - 3.1);
-            float grown = max(lip, turf);
-            float soft = min(.13 + .6 * pixelMetres, .5);
-            grown = smoothstep(.5 - soft, .5 + soft, grown + 5.0 * grown * (1.0 - grown) * (clumps - .5));
-            cover = mix(grown, cover, exposure);
+            cover = mix(1.0 - slope.bare, cover, exposure);
         }
         // The strip between a beach and a steep meadow bank exposes the bank's own soil below the turf.
         cover *= 1.0 - beach;
@@ -271,16 +363,16 @@ const vec2 CLIFF_Y_OFFSET = vec2(.37, 0.0);
 // The geometric normal keeps the grain from stretching over tight folds and overhangs.
 // A slope (exposure 0) carries the plateau's own ground over its rim: only the smooth normal may turn that, or its cracks
 // would end along the edges of the triangles.
-vec3 cliffPlanes(vec3 n, vec3 geometric, float exposure) {
+vec3 cliffPlanes(vec3 n, vec3 geometric, float exposure, float earth) {
     // The area retained by each projection is the matching component of the
     // facet normal. Drop grazing projections even where vertex normals turn
     // around a corner and would pull a horizontal layer down a vertical face.
-    vec3 support = mix(vec3(1.0), smoothstep(vec3(.11), vec3(.39), abs(geometric)), smoothstep(0.0, .3, exposure));
+    vec3 support = mix(vec3(1.0), smoothstep(vec3(.11), vec3(.39), abs(geometric)), smoothstep(0.0, .3, max(exposure, earth)));
     vec3 axis = max(abs(n) - .09, 0.0);
     // Keep bedding horizontal as the wall rounds over its shoulder.
     axis.z *= mix(smoothstep(.55, .84, abs(n.z)), smoothstep(.60, .86, min(abs(n.z), abs(geometric.z) + .08)), exposure);
     axis *= axis;
-    axis *= axis * support;
+    axis *= mix(axis, vec3(1.0), .6 * earth) * support;
     // At a fold all three preferred planes can be grazing. Fade to the physical face there.
     float sum = dot(axis, vec3(1.0));
     axis += max(0.0, .004 - sum) * geometric * geometric;

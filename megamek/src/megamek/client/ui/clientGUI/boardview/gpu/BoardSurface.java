@@ -2241,7 +2241,8 @@ final class BoardSurface {
             }
         }
         float reach = BoardRelief.metres(1.8f);
-        float dry = BoardRelief.smooth((float) Math.sqrt(nearest) / reach);
+        // Close to the stream the ground keeps its true height over the water, and with it a bank of soil and gravel.
+        float dry = BoardRelief.smooth(((float) Math.sqrt(nearest) - BoardRelief.metres(.5f)) / BoardRelief.metres(2));
         float radius = .5f * BoardGeometry.width(), extent = square(radius + reach);
         float influence = BoardRelief.smooth((extent - nearestMouth) / (extent - square(radius)));
         float pool = BoardGeometry.waterZ(form);

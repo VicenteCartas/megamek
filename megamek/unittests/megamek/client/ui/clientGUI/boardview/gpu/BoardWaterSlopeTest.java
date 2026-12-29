@@ -1041,6 +1041,34 @@ class BoardWaterSlopeTest {
     }
 
     @Test
+    void groundBesideADescentKeepsItsHeightOverTheStreamAndDriesFartherOut() {
+        Coords high = new Coords(3, 3);
+        int n = BoardSurface.SHORE_SEGMENTS;
+        float metre = BoardRelief.metres(1);
+        for (int direction = 0; direction < 6; direction++) {
+            Coords low = high.translated(direction);
+            var scene = scene(Map.of(high, 1, low, 0), Map.of(high, 0, low, 2));
+            for (Coords water : List.of(high, low)) {
+                var surface = new BoardSurface(scene, scene.tile(water));
+                int mouth = Math.floorMod(1 - (water == high ? direction : direction + 3), 6);
+                for (int side : new int[] { 1, 5 }) {
+                    // The bank sample beside the mouth, then straight out from the stream's axis.
+                    int at = side == 1 ? (mouth + 1) % 6 * n + 1 : Math.floorMod(mouth * n - 1, 6 * n);
+                    var bank = surface.outline.get(at);
+                    var out = BoardGeometry.center(low, 0).sub(BoardGeometry.center(high, 0)).nor();
+                    out.set(out.y, -out.x, 0);
+                    if (new Vector3(bank).sub(BoardGeometry.center(water, bank.z)).dot(out) < 0) { out.scl(-1); }
+                    var near = new Vector3(bank).mulAdd(out, .8f * metre).add(0, 0, .1f * metre);
+                    assertEquals(.1f, (near.z - surface.bankWaterHeight(near)) / metre, .15f,
+                          "Soil lines the stream, direction " + direction);
+                    var far = new Vector3(bank).mulAdd(out, 5 * metre);
+                    assertTrue((far.z - surface.bankWaterHeight(far)) / metre > .8f, "No splash tint out here");
+                }
+            }
+        }
+    }
+
+    @Test
     void slopeWhitewaterBuildsDuringTheDescentAndLeavesTheLevelApproachClear() {
         Coords high = new Coords(3, 3);
         for (int drop : new int[] { 1, 2 }) {
