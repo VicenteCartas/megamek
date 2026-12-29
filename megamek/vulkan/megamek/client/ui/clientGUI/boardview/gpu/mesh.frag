@@ -1477,7 +1477,7 @@ void main() {
     vec4 clip = u_view * point;
     gl_FragDepth = min(gl_FragCoord.z, clip.z / clip.w);
 #ifdef CAMERA_DEPTH
-    // Fixed-function bias skips a written depth. Leave the guard band of VulkanMeshPass.OCCLUDER_BIAS here.
+    // Fixed-function bias skips a written depth. Leave the guard band of VulkanMeshPass.PREPASS_BIAS here.
     gl_FragDepth = intBitsToFloat(max(4, floatBitsToInt(gl_FragDepth)) - 4);
 #endif
     lightPosition = inLight(point);

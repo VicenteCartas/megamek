@@ -64,8 +64,10 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private float[] printTile;
     private final VulkanBoardSession.Filters filters;
     private VulkanOcclusion occlusion;
-    private final VulkanMeshPass occluders;
     private final Supplier<VulkanMeshPass> primedLeaves;
+    /** Where buildings hide most of the trees, the depth of the trees costs more than it saves. */
+    private final boolean wooded;
+    private boolean plantsFirst;
     private VulkanMeshPass solidDepth, holeDepth, plantDepth, impostorDepth, leaves;
     private final float[] visibilityParameters = new float[16];
     private final Vector3 sunInView = new Vector3();
@@ -156,8 +158,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     /** The session owns the passes. Keep the CPU revision and its upload buffers out of the installed set. */
     record Terrain(VulkanInstancePass visibility, VulkanMeshPass mesh, VulkanMeshPass solids, VulkanMeshPass roads,
           VulkanCover cover, VulkanMeshPass models, VulkanMeshPass cutouts, VulkanMeshPass foliage,
-          Supplier<VulkanMeshPass> leaves, VulkanMeshPass impostors, VulkanMeshPass fringe,
-          VulkanMeshPass occluders) { }
+          Supplier<VulkanMeshPass> leaves, VulkanMeshPass impostors, VulkanMeshPass fringe) { }
 
     record Liquids(VulkanMaterials volcanic, VulkanMeshPass magma, VulkanAirPass shimmer, VulkanWaveField waves,
           VulkanIcePass ice, VulkanMeshPass stillWater, VulkanMeshPass water, VulkanAirPass spray) { }
@@ -277,7 +278,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         modelRanges = revision.modelRanges();
         models = passes.terrain.models;
         primedLeaves = passes.terrain.leaves;
-        occluders = passes.terrain.occluders;
         foliage = passes.terrain.foliage;
         impostors = passes.terrain.impostors;
         meshDraws = revision.meshDraws();
@@ -308,6 +308,8 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         picking = revision.picking();
         section = picking.objects() == null ? null : new VulkanSection(gpu, this);
         hasSpaceTiles = BoardBackdrop.hasSpaceTiles(picking.scene());
+        wooded = picking.scene().tiles().stream().map(BoardScene.Tile::cover)
+              .mapToInt(cover -> cover.woods() > 0 ? 1 : cover.structure() > 0 ? -1 : 0).sum() >= 0;
         snowShare = picking.scene().share(BoardScene.Surface.SNOW);
         switches = picking.settings().switches();
         coverParameters = revision.cover().parameters();
@@ -1171,25 +1173,30 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         return true;
     }
 
-    /** Link the material-dependent depth passes at install or when the user enables occlusion. */
-    void prepareOcclusion() throws IOException {
-        if (hasSpaceTiles || meshDraws == 0 || !switches.on(BoardSwitch.AMBIENT_OCCLUSION)) { return; }
-        if (occlusion == null) { occlusion = filters.shadows().ambient(gpu, filters.cache()); }
-        if (solidDepth == null) {
-            solidDepth = VulkanMeshPass.prepass(gpu, filters.cache(), occlusion.depthPass(), materials,
-                  shader("depth-mesh.vert"), null, 0, 0, VulkanBoardSession.SOLID);
-        }
-        if (holeDepth == null) { holeDepth = depthPipeline("mesh", 0, 0, VulkanBoardSession.HOLES); }
-        if (foliage != null && plantDepth == null) {
-            plantDepth = VulkanMeshPass.exactDepth(gpu, filters.cache(), occlusion.depthPass(), materials,
+    /** Link the depth passes of the installed models for the target's depth pass. */
+    void prepareDepth(long pass) throws IOException {
+        if (hasSpaceTiles || meshDraws == 0) { return; }
+        solidDepth = VulkanMeshPass.prepass(gpu, filters.cache(), pass, materials, shader("depth-mesh.vert"), null,
+              0, 0, VulkanBoardSession.SOLID);
+        holeDepth = depthPipeline(pass, "mesh", 0, 0, VulkanBoardSession.HOLES);
+        if (foliage != null) {
+            plantDepth = VulkanMeshPass.exactDepth(gpu, filters.cache(), pass, materials,
                   shader("depth-mesh.vert"), shader("depth-mesh.frag"));
+            leaves = primedLeaves.get();
         }
-        if (impostors != null && impostorDepth == null) { impostorDepth = depthPipeline("impostor"); }
-        if (foliage != null && leaves == null) { leaves = primedLeaves.get(); }
+        if (impostors != null) { impostorDepth = depthPipeline(pass, "impostor"); }
+        prepareOcclusion();
     }
 
-    private VulkanMeshPass depthPipeline(String name, int... constants) throws IOException {
-        return VulkanMeshPass.prepass(gpu, filters.cache(), occlusion.depthPass(), materials,
+    /** Link the kernels at install or when the user enables occlusion. */
+    private void prepareOcclusion() throws IOException {
+        if (occlusion == null && solidDepth != null && switches.on(BoardSwitch.AMBIENT_OCCLUSION)) {
+            occlusion = filters.shadows().ambient(gpu, filters.cache());
+        }
+    }
+
+    private VulkanMeshPass depthPipeline(long pass, String name, int... constants) throws IOException {
+        return VulkanMeshPass.prepass(gpu, filters.cache(), pass, materials,
               shader("depth-" + name + ".vert"), shader("depth-" + name + ".frag"), constants);
     }
 
@@ -1221,21 +1228,26 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         return view.perspective || params[6] > 2 * pixel || params[11] >= pixel && params[12] > pixel;
     }
 
-    private int ambient(VkCommandBuffer cmd, VulkanTarget target) {
-        if (!screenOcclusion(target.height())) {
+    /** Whether the frame starts with the depth of all it draws, so that no hidden surface is shaded. */
+    private boolean depthFirst() { return solidDepth != null && !board.tactical(); }
+
+    private int depth(VkCommandBuffer cmd, VulkanTarget target) {
+        if (!depthFirst()) {
             materials.occlusion(null, null);
             return 0;
         }
-        boolean billboards = drawsImpostors();
+        boolean shaded = screenOcclusion(target.height());
+        plantsFirst = shaded || wooded;
         // Coats inherit the terrain surface. Leave transparent water and moving units out of the static depth.
-        occlusion.begin(cmd, target);
+        target.beginDepth(cmd);
         // Open sky is the only hole in the ground, and never drawn. Plants keep one exact pass like their color.
         int calls = drawRange(cmd, target, solidDepth, 0, firstRoad);
         calls += drawShares(cmd, target, solidDepth, holeDepth, afterRoad, trees.firstDraw(), camera);
-        if (foliage != null) { calls += drawRange(cmd, target, plantDepth, trees.firstDraw(), meshDraws); }
-        if (billboards) { calls += drawRange(cmd, target, impostorDepth, meshDraws, firstMagma); }
-        occlusion.finish(cmd, visibilityParameters);
-        materials.occlusion(occlusion, visibilityParameters);
+        if (plantsFirst && foliage != null) { calls += drawRange(cmd, target, plantDepth, trees.firstDraw(), meshDraws); }
+        if (plantsFirst && drawsImpostors()) { calls += drawRange(cmd, target, impostorDepth, meshDraws, firstMagma); }
+        target.end(cmd);
+        if (shaded) { occlusion.find(cmd, target, visibilityParameters); }
+        materials.occlusion(shaded ? occlusion : null, visibilityParameters);
         return calls;
     }
 
@@ -1270,15 +1282,9 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
 
     private int shaded(VkCommandBuffer cmd, VulkanTarget target, float liquidSeconds, VulkanTimings timings) {
         groundInView();
-        int calls = ambient(cmd, target);
-        boolean primed = calls > 0;
-        target.begin(cmd, primed);
-        // Ambient occlusion already populated camera depth. Otherwise reject terrain and interiors hidden
-        // by solid structures. The depth shader leaves the original draw order in charge of ties and IDs.
-        if (!primed && occluders != null && !hasSpaceTiles && !board.tactical()) {
-            int end = flags == null ? trees.firstDraw() : flags.firstDraw;
-            calls += drawRange(cmd, target, occluders, afterRoad, end, camera);
-        }
+        plantsFirst = false;
+        int calls = depth(cmd, target);
+        target.begin(cmd, calls > 0);
         if (timings != null) { timings.mark(cmd); }
         int first = 0;
         if (cover != null && cover.hasSoil()) {
@@ -1287,7 +1293,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
             first = firstRoad;
         }
         if (timings != null) { timings.mark(cmd); }
-        calls += opaqueMeshes(cmd, target, camera, first, drawsImpostors(), primed);
+        calls += opaqueMeshes(cmd, target, camera, first, drawsImpostors(), plantsFirst);
         if (magma != null) {
             float clock = camera.camera[19];
             camera.camera[19] = magmaSeconds(liquidSeconds);

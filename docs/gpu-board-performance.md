@@ -499,8 +499,8 @@ specialization constant in `mesh.vert`:
   surfaces wins.
 
 Trees, shrubs and fungi are mostly cutouts and draw in one pass. Two passes cost the Iris Xe 3 ms of vertex work. After a pre-pass they test early
-for exactly its depth and never write (`VulkanMeshPass.primed`), so the empty part of a leaf card is not shaded either. Without one (occlusion off,
-tactical board, mirror images) they keep the late test.
+for exactly its depth and never write (`VulkanMeshPass.primed`), so the empty part of a leaf card is not shaded either. Where it holds no plants
+(tactical board, mirror images, a built-up board at Medium and Low) they keep the late test.
 `VulkanScene.Revision.cutout()` marks the draws with holes, so a city's solid models are not walked twice.
 
 RTX 4070 Laptop, 3840x2160, High, whole GPU frame in milliseconds:
@@ -523,8 +523,7 @@ with an empty driver cache.
 The pre-pass draws the same shares (`VulkanBoardRenderer.drawShares`). Its solid triangles have no fragment stage. A fixed depth bias leaves them and
 the props' holes four steps (about 1.7 mm) behind their surface, so the first of coplanar ones wins the strict test of the color pass, which writes the
 exact depth. Impostors compute their depth in the shader and step it back there. Plants store their exact depth. Where two leaf cards lie at exactly
-the same depth, the last one drawn shows: single pixels, up to 0.02 % of a forest view. Solid shadow casters and the occluders of Medium and Low have
-no fragment stage either.
+the same depth, the last one drawn shows: single pixels, up to 0.02 % of a forest view. Solid shadow casters have no fragment stage either.
 
 `boardSurface` looks the sun's shadow up last, after searchlights, lightning and lamps, and only where the surface reflects any sunlight. The
 shadow filter then holds fewer values in registers, and the RTX shades more pixels at once. Models, leaves and roads compute their point in the
@@ -534,6 +533,36 @@ open is dropped before it shades. RTX 4070 Laptop, 3840x2160, High: `48x48.board
 On the Iris Xe at 1920x1080 only the wide city view gains clearly, about 2 ms. That chip slows down when hot, so a loss of a few ms in another
 view could go unseen. Without the driver's cache the model and road pipelines built more slowly in all four comparisons, 1.1 to 2.0 times. The
 cause is unknown.
+
+## Every preset draws depth first (2026-12-29)
+
+The depth pass used to belong to ambient occlusion, so only High had it. Medium and Low laid down the solid parts of buildings and shaded hidden
+ground and leaves in full. Now every preset starts with `VulkanTarget.beginDepth`, and ambient occlusion only reads that depth
+(`VulkanOcclusion.find`).
+
+One thing stays out where occlusion does not need it: the plants of a built-up board, one with more building than woodland hexes
+(`VulkanBoardRenderer.wooded`). In a street view of `48x48.board` every tree stands behind a building, and their depth cost the Iris Xe 0.6 of
+13 ms. Leaving them out changes no pixel. Drawing them does: of leaf cards at exactly the same depth the last one shows instead of the first, as at
+High. At Medium that is at most 0.01 % of the pixels of a view, at Low 0.006 %, in patches of a few pixels, and none in the city.
+
+Graphics time per frame at rest, Medium, median, in ms:
+
+| View | RTX 4070 Laptop, 3840x2160 | Iris Xe, 1920x1080 |
+| --- | ---: | ---: |
+| `48x48.board`, close | 5.3 -> 5.5 | 16.3 -> 16.9 |
+| `48x48.board`, middle distance | 14.0 -> 13.9 | 46.5 -> 46.3 |
+| `48x48.board`, whole board | 14.9 -> 13.3 | 54.4 -> 54.5 |
+| `16x17 Grassland 3`, close | 23.7 -> 20.3 | 82.5 -> 75.4 |
+| `16x17 Grassland 3`, whole board | 14.4 -> 11.9 | 65.6 -> 59.2 |
+| `32x17 Box Canyon`, close | 22.1 -> 15.7 | 143.9 -> 98.9 |
+| `32x34 Coastal A Bay`, close | 16.5 -> 16.6 | 113.7 -> 117.0 |
+| `32x34 Coastal A Bay`, whole board | 24.5 -> 20.6 | 161.5 -> 141.8 |
+
+Low gains the same way: Grassland 3 close 19.9 -> 17.1 ms on the RTX 4070 and 93.3 -> 82.5 on the Iris Xe. The Iris Xe varies by 3 % between two
+runs of the same build.
+
+A close view of the city loses a little at Medium, because the old pass already drew the buildings and nothing but ground is added: 0.1 ms on the
+RTX 4070, 1 to 3 % on the Iris Xe. High draws what it drew before.
 
 ## Full-screen passes in Vulkan (2026-12-28)
 

@@ -28,6 +28,9 @@ public final class VulkanTarget implements AutoCloseable {
     private static final int[] LINE_FORMATS = { VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_D32_SFLOAT };
     private static final int DRAW_STAGES = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
           | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    static final int DEPTH_STAGES = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    static final int DEPTH_ACCESS = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+          | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     private static final int WRITES = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
     private final VulkanDevice gpu;
@@ -38,7 +41,7 @@ public final class VulkanTarget implements AutoCloseable {
     private final int[] formats;
     private final int depthIndex;
     private final VulkanImage[] images;
-    private long pass, primedPass, framebuffer, uiPass, uiFramebuffer, linePass, lineFramebuffer;
+    private long pass, depthPass, depthFramebuffer, primedPass, framebuffer, uiPass, uiFramebuffer, linePass, lineFramebuffer;
     private long fragmentPass, fragmentFramebuffer;
     private long canvasPass, canvasFramebuffer;
     private VulkanImage canvasDepth;
@@ -389,9 +392,57 @@ public final class VulkanTarget implements AutoCloseable {
         }
     }
 
+    /** The scene's depth alone. Its pipelines work with every target that has depth. */
+    public long depthPass() {
+        if (!hasDepth()) { throw new IllegalStateException("No scene depth"); }
+        if (depthPass == 0) { depthPass = createDepthPass(); }
+        return depthPass;
+    }
+
+    private long createDepthPass() {
+        try (var stack = MemoryStack.stackPush()) {
+            var depth = VkAttachmentDescription.calloc(1, stack).format(formats[depthIndex]).samples(VK_SAMPLE_COUNT_1_BIT)
+                  .loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                  .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE).stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                  .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED).finalLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            var ref = VkAttachmentReference.calloc(stack).attachment(0)
+                  .layout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            var subpass = VkSubpassDescription.calloc(1, stack).pipelineBindPoint(VK_PIPELINE_BIND_POINT_GRAPHICS)
+                  .pDepthStencilAttachment(ref);
+            // The previous frame can have tested, sampled or copied this attachment. The colour pass waits for it itself.
+            var dep = VkSubpassDependency.calloc(1, stack).srcSubpass(VK_SUBPASS_EXTERNAL).dstSubpass(0)
+                  .srcStageMask(DEPTH_STAGES | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                        | VK_PIPELINE_STAGE_TRANSFER_BIT)
+                  .srcAccessMask(DEPTH_ACCESS | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT
+                        | VK_ACCESS_TRANSFER_READ_BIT)
+                  .dstStageMask(DEPTH_STAGES).dstAccessMask(DEPTH_ACCESS);
+            var result = stack.mallocLong(1);
+            check(vkCreateRenderPass(device, VkRenderPassCreateInfo.calloc(stack).sType$Default()
+                  .pAttachments(depth).pSubpasses(subpass).pDependencies(dep), null, result), "Create scene depth pass");
+            return result.get(0);
+        }
+    }
+
+    /** Clear the depth and draw only it, up to end(). The colour pass that follows keeps it: begin(cmd, true). */
+    public void beginDepth(VkCommandBuffer cmd) {
+        try (var stack = MemoryStack.stackPush()) {
+            if (depthFramebuffer == 0) {
+                var result = stack.mallocLong(1);
+                check(vkCreateFramebuffer(device, VkFramebufferCreateInfo.calloc(stack).sType$Default()
+                      .renderPass(depthPass()).pAttachments(stack.longs(depth().view())).width(width).height(height)
+                      .layers(1), null, result), "Create scene depth framebuffer");
+                depthFramebuffer = result.get(0);
+            }
+            var info = VkRenderPassBeginInfo.calloc(stack).sType$Default().renderPass(depthPass)
+                  .framebuffer(depthFramebuffer).pClearValues(VkClearValue.calloc(1, stack));
+            info.renderArea().extent().set(width, height);
+            vkCmdBeginRenderPass(cmd, info, VK_SUBPASS_CONTENTS_INLINE);
+        }
+    }
+
     public void begin(VkCommandBuffer cmd) { begin(cmd, false); }
 
-    /** Keep only the depth just written for ambient visibility. Clear both scene colour and picking IDs. */
+    /** Keep only the depth just written by beginDepth(). Clear both scene colour and picking IDs. */
     public void begin(VkCommandBuffer cmd, boolean keepDepth) {
         if (keepDepth && primedPass == 0) {
             if (!hasDepth()) { throw new IllegalStateException("No camera depth to retain"); }
@@ -661,6 +712,8 @@ public final class VulkanTarget implements AutoCloseable {
         lineFramebuffer = 0;
         vkDestroyFramebuffer(device, fragmentFramebuffer, null);
         fragmentFramebuffer = 0;
+        vkDestroyFramebuffer(device, depthFramebuffer, null);
+        depthFramebuffer = 0;
         vkDestroyFramebuffer(device, plumeFramebuffer, null);
         plumeFramebuffer = 0;
         if (opacity != null) { opacity.close(); opacity = null; }
@@ -687,6 +740,7 @@ public final class VulkanTarget implements AutoCloseable {
         plumePass = 0;
         vkDestroyRenderPass(device, uiPass, null);
         vkDestroyRenderPass(device, primedPass, null);
+        vkDestroyRenderPass(device, depthPass, null);
         vkDestroyRenderPass(device, pass, null);
         uiPass = pass = 0;
     }
