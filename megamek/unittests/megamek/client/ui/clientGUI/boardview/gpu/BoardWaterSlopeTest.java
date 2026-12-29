@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import megamek.common.board.Coords;
 import org.junit.jupiter.api.Test;
@@ -168,7 +169,10 @@ class BoardWaterSlopeTest {
     private static void assertSharedBank(BoardSurface high, BoardSurface low, int edge, int k) {
         Vector3 end = high.outline.get(k * BoardSurface.SHORE_SEGMENTS);
         Vector3 rim = high.relief.seam(edge, k, 0);
-        rim.z = (high.tile.elevation() + low.tile.elevation()) * .5f * BoardGeometry.level();
+        // The mouth meets the dry ground halfway down, or higher where a rapid is cut into a high bank.
+        rim.z = high.faces.stream().flatMap(face -> Stream.of(face.a(), face.b(), face.c()))
+              .filter(p -> Math.hypot(p.x - rim.x, p.y - rim.y) < .001f).findFirst().orElseThrow().z;
+        assertTrue(rim.z > (high.tile.elevation() + low.tile.elevation()) * .5f * BoardGeometry.level() - .005f);
         for (float t : new float[] { 0, .25f, .5f, .75f, 1 }) {
             Vector3 p = new Vector3(end).lerp(rim, t);
             for (var surface : List.of(high, low)) {

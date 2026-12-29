@@ -296,15 +296,19 @@ before the first drop. The inset fades at the opposite end of the bank.
 Two chutes sharing a bank each shape their own half. The river scours
 the bed just inside the waterline, leaving the shared outline fixed.
 
-In jointed rock the channel cuts into the dry plateau. `BoardRelief` leaves
-uneven shoulders and continues the local bedding through the sides of the
-cut. Near the water the crest and foot of each cliff column line up across
+The rapid is cut into rock on both sides (`BoardRelief.rapidBank`). A high bank keeps its plateau up to
+the edge of the gorge, but for a worn notch at the lip. Beside low land the hillside turns round the
+corner and comes down next to the water as one slope: its contours run along the step below the upper
+pool, bend round the corner and cross the channel. The beds stand out as broken ledges only near the
+current (`rapidRock`), on both the pool's bank and the dry hex (`rapidTint`), and sink into loose ground
+within about nine metres. Near the water the crest and foot of each cliff column line up across
 the slope. The face can project out over a softer bed without crossing the
 next column. Close up, extra interior rows resolve the ledges and short
 diagonals keep the faces aligned with their shading normals. Corner rows,
 the shore and the mouth keep their shared samples when adjacent chunks draw
-at different detail levels. Fallen blocks sit on the lower shelves of the
-cliff and along the pool. The central two fifths of the hex width remain
+at different detail levels. A few slabs broken off the beds lie half in the
+water with their fragments between them, and the ground above stays clear, because loose stones on it
+mean Rough terrain. The central two fifths of the hex width remain
 available for the stream.
 
 The cut uses the neighbouring cliff's projected bedding. The area of each
