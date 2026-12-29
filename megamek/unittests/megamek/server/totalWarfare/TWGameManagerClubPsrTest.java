@@ -168,7 +168,8 @@ class TWGameManagerClubPsrTest {
         doCallRealMethod().when(gameManager).setGame(any());
         doCallRealMethod().when(gameManager).resolvePhysicalAttacks();
         gameManager.setGame(game);
-        givePhysicalResultList(gameManager);
+        giveField("physicalResults", new Vector<PhysicalResult>());
+        giveField("attackAnimationCapture", new ThreadLocal<>());
     }
 
     @AfterEach
@@ -177,14 +178,11 @@ class TWGameManagerClubPsrTest {
         Game.rulesManager = previousRulesManager;
     }
 
-    /**
-     * A mocked manager skips field initialization, so hand it the physical result list its real constructor would
-     * have built.
-     */
-    private static void givePhysicalResultList(TWGameManager manager) throws ReflectiveOperationException {
-        Field physicalResults = TWGameManager.class.getDeclaredField("physicalResults");
-        physicalResults.setAccessible(true);
-        physicalResults.set(manager, new Vector<PhysicalResult>());
+    /** A mocked manager skips field initialization, so hand it what its real constructor would have built. */
+    private void giveField(String name, Object value) throws ReflectiveOperationException {
+        Field field = TWGameManager.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(gameManager, value);
     }
 
     /** A board of the given size with plain level 0 hexes. */

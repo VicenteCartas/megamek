@@ -51,6 +51,7 @@ import java.util.*;
 
 import megamek.common.OffBoardDirection;
 import megamek.common.Player;
+import megamek.common.actions.AirGroundAttack;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.board.Coords;
 import megamek.common.equipment.*;
@@ -403,6 +404,8 @@ class EntityPersistenceRegressionTest {
         changes.put("Entity.iNarcPods", (owner, field) -> addTo(owner, field, new INarcPod(1, INarcPod.HOMING, 0)));
         changes.put("Entity.occupiedWall",
               (owner, field) -> ((Entity) owner).setOccupiedWall(mock(WallTarget.class)));
+        changes.put("Entity.groundAttack", (owner, field) -> ((Entity) owner).setGroundAttack(
+              new AirGroundAttack.Footprint(AirGroundAttack.Kind.STRAFE, List.of(new Coords(4, 4)))));
         changes.put("Entity.carriedObjects", (owner, field) -> putIn(owner, field, 0, new ObjectiveMarker()));
         changes.put("Tank.jammedWeapons",
               (owner, field) -> addTo(owner, field, ((Entity) owner).getEquipment().get(0)));

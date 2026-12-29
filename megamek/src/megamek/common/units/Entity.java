@@ -14255,6 +14255,8 @@ public abstract class Entity extends TurnOrdered
         // Aerospace units set their starting altitude in their own override; every other unit starts on the ground
         altitude = 0;
         setPassedThrough(new Vector<>());
+        passedGroundAttack = false;
+        groundAttack = null;
         resetFiringArcs();
         setEvading(false);
         setFacing(0);
