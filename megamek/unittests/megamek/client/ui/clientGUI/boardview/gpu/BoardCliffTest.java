@@ -143,15 +143,14 @@ class BoardCliffTest {
 
     @ParameterizedTest
     @ValueSource(ints = { 1, 2 })
-    void onlyASlopeOfTwoLevelsOpensOntoItsRock(int levels) {
+    void slopesKeepTheirLooseGroundWhole(int levels) {
         BoardScenes.withTransitions(true, () -> {
             BoardScene scene = island(CENTER, levels, 0);
             BoardSurface surface = new BoardSurface(scene, scene.tile(CENTER));
             var rock = surface.walls(scene, BoardGeometry.floor(scene)).stream()
                   .flatMap(f -> List.of(f.a(), f.b(), f.c()).stream()).map(surface.relief::shade)
                   .mapToDouble(BoardRelief.Shade::level).summaryStatistics();
-            assertEquals(levels == 2, rock.getMax() > .8, "Its ledges tell two levels from one");
-            assertTrue(rock.getAverage() < (levels == 2 ? .4 : .001), "It must not read as a cliff: " + rock);
+            assertTrue(rock.getMax() < .001, "No rock breaks through a slope: " + rock);
         });
     }
 

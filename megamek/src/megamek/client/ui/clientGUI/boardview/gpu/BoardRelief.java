@@ -1932,7 +1932,6 @@ final class BoardRelief {
             solids++;
         }
         d *= pin / solids;
-        if (ledged(corner)) { d += ledgeRelief(corner.x, corner.y, z, bottom, top, room(corner.around, to), family); }
         // Two tops joined beside a lower hex end in this corner: its relief slides it along their shared edge (see
         // cornerDirection), and however the rock falls the neck keeps the middle of that edge (NECK_END).
         if (solids == 2) {
@@ -2238,8 +2237,6 @@ final class BoardRelief {
         final float bay;
         /** The step's height for its landforms; see {@link #drop(Site, Site)}. */
         final float drop;
-        /** {@link BoardRelief#ledged(Site, Site)} on an ordinary slope. */
-        final boolean ledged;
 
         /** A natural step along one side of a short river descent. */
         boolean streamSide() {
@@ -2306,7 +2303,6 @@ final class BoardRelief {
             footRoom = room > 0 ? band(upper, lower, bottom(), (a.x + b.x) * .5f, (a.y + b.y) * .5f) : 0;
             bay = profiled ? deckBay(upper, lower) : 0;
             drop = upper != null && lower != null ? drop(upper, lower) : 0;
-            ledged = room > 0 && footRoom > 0 && a.stream == null && b.stream == null && ledged(upper, lower);
             simpleConcrete = simpleConcreteCorner(a) && simpleConcreteCorner(b);
             flatRoad = flatRoad(one) || flatRoad(other);
         }
@@ -3416,7 +3412,6 @@ final class BoardRelief {
             d = profile(fx, fy, z, edge.bottom(), edge.top(), edge.drop, edge.upper.family(), edge.footPinned,
                   edge.rimPinned, edge.room > 0, edge.a.open && edge.b.open);
             if (edge.room > 0) { d *= edge.upper.slopeRelief(px, py, edge.drop); }
-            if (edge.ledged) { d += ledgeRelief(px, py, z, edge.bottom(), edge.top(), edge.room, edge.upper.family()); }
             if (d > 0) { d *= held(edge, t); }
         }
         // A corner's relief slides the edges through it along themselves too. A band can shorten the available edge,
@@ -4005,98 +4000,6 @@ final class BoardRelief {
         if (footPinned) { result *= smooth(h / (m * 1.5f)); }
         if (rimPinned) { result *= smooth(d / (m * 1.5f)); }
         return softClamp(result, banded);
-    }
-
-    /**
-     * Whether the rock of its cliffs breaks through a slope: one of two levels between natural grounds, the lower one dry or
-     * just wet (depth 0). A step of one level keeps its loose ground whole.
-     */
-    private static boolean ledged(Site upper, Site lower) {
-        return !upper.liquid() && (!lower.liquid() || lower.depth() == 0 && !lower.molten()) && upper.pad() == null
-              && lower.pad() == null && !wall(upper, lower)
-              && drop(upper, lower) > 1.4f * BoardGeometry.level() && lower.family() != CONCRETE && upper.family() != CONCRETE;
-    }
-
-    /** A ledge runs on around a corner where every step through it has one. */
-    private static boolean ledged(Corner corner) {
-        if (!corner.banded || corner.stream != null || corner.waterfall || corner.around[2] == null) { return false; }
-        for (int i = 0; i < 3; i++) {
-            Site p = corner.around[i], q = corner.around[(i + 1) % 3];
-            if (p.level() != q.level() && !(p.level() > q.level() ? ledged(p, q) : ledged(q, p))) { return false; }
-        }
-        return true;
-    }
-
-    private float room(Site[] around, int top) {
-        float widest = 0;
-        for (Site upper : around) {
-            for (Site lower : around) {
-                if (upper.level() == top && lower.level() < top) { widest = Math.max(widest, room(upper, lower)); }
-            }
-        }
-        return widest;
-    }
-
-    /** How far the ledge in a slope has come up at this place along it, 0 to 1. It sinks away gradually and comes back. */
-    private static float ledgeAlong(float x, float y) {
-        return smooth((.6f * noise(x / 7 + 1.3f, y / 7 + 9.4f) + .4f * noise(x / 3.1f - 5.2f, y / 3.1f + 2.8f) - .24f) / .28f);
-    }
-
-    /** The middle of the ledge there and half its height, as shares of the slope's rise. */
-    private static float[] ledgeSpan(float x, float y) {
-        return new float[] { .40f + .22f * noise(x / 15 + 4.7f, y / 15 - 8.3f), .11f + .13f * noise(x / 6 - 2.9f, y / 6 + 6.1f) };
-    }
-
-    /**
-     * How far a slope leaves its even grade at a share h of its rise where a ledge stands steep and gentler ramps lie above
-     * and below it, as a fraction of the slope's room.
-     */
-    private static float ledgeGrade(float h, float[] span) {
-        float low = span[0] - span[1], high = span[0] + span[1], middle = 1 - 2 * span[0];
-        float foot = middle + .5f * span[1], head = middle - .5f * span[1];
-        return (h < low ? lerp(1, foot, h / low) : h > high ? lerp(head, -1, (h - high) / (1 - high))
-              : lerp(foot, head, (h - low) / (high - low))) - 1 + 2 * h;
-    }
-
-    /**
-     * How far the rock beneath a slope stands out of its loose ground at height z, in metres, negative where it lies buried
-     * (#ledged). It comes up at the head of a ledge, and the ground lies against its foot, over its ends and in its joints.
-     */
-    private static float ledge(float px, float py, float z, float bottom, float top, int family) {
-        float m = metres(1), x = px / m, y = py / m, along = ledgeAlong(x, y);
-        if (along == 0) { return -1; }
-        float h = Math.clamp((z - bottom) / (top - bottom), 0, 1);
-        float[] span = ledgeSpan(x, y), cell = CELL.get();
-        cells(x / 3.4f, y / 3.4f, z / m / 3.8f, cell);
-        float blocks = .75f * cell[0] - .7f * (1 - smooth(cell[1] / .16f))
-              + .55f * strata(x, y, z / m, .6f * ROCKS[family].bedding());
-        // Turf and its soil lie thicker than sand, and the dust of the Moon would hide a low ledge.
-        float bare = family == LUNAR ? 2.1f : ROCKS[family] == EARTH ? .6f : 1.05f;
-        float stands = 2.4f * ledgeGrade(h, span) + bare - 2.4f * (1 - along) - 7 * Math.max(0, Math.abs(h - span[0]) - span[1]);
-        // Its blocks and joints break up the ledge, but none stands alone in the ground beside it.
-        return Math.min(stands + blocks, 4 * (stands - .1f));
-    }
-
-    /** Displacement of a slope whose rock breaks through: the higher of its loose ground and its rock. Rim and foot keep their places. */
-    private static float ledgeRelief(float px, float py, float z, float bottom, float top, float room, int family) {
-        float m = metres(1), x = px / m, y = py / m, along = ledgeAlong(x, y);
-        if (along == 0) { return 0; }
-        float h = Math.clamp((z - bottom) / (top - bottom), 0, 1);
-        float stone = -smoothMin(0, -ledge(px, py, z, bottom, top, family), .5f);
-        return along * .45f * room * ledgeGrade(h, ledgeSpan(x, y)) + m * stone * smooth(h / .12f) * smooth((1 - h) / .12f);
-    }
-
-    /** Where along a slope its ledge stands best, NaN without one: there it sheds its pieces. */
-    private static float ledgeMiddle(Edge edge) {
-        float best = .3f, at = Float.NaN;
-        for (float t = .15f; t < .9f; t += .1f) {
-            float along = ledgeAlong(lerp(edge.a.x, edge.b.x, t) / metres(1), lerp(edge.a.y, edge.b.y, t) / metres(1));
-            if (along > best) {
-                best = along;
-                at = t;
-            }
-        }
-        return at;
     }
 
     /** The smaller of a and b, with the corner between them rounded over a width k. */
@@ -5708,8 +5611,7 @@ final class BoardRelief {
             float yaw = (float) Math.atan2(edge.b.y - edge.a.y, edge.b.x - edge.a.x);
             // Earth banks shed few blocks; rock cliffs many. A transition's wider talus gathers larger blocks.
             boolean banded = edge.room > 0;
-            float middle = !rim && edge.ledged ? ledgeMiddle(edge) : Float.NaN;
-            float firm = Float.isFinite(middle) ? 1.6f : lerp(banded ? Math.min(bank, .35f) : bank, 1, big);
+            float firm = lerp(banded ? Math.min(bank, .35f) : bank, 1, big);
             float apron = !rim && banded ? 1 + .8f * big : 1;
             // Jointed sandstone breaks away in whole columns: its talus gathers more and larger fallen blocks.
             float fallen = !rim && (edge.upper.family() == SAND
@@ -5721,7 +5623,7 @@ final class BoardRelief {
             int count = Math.round((rim ? lerp(.7f, 4.5f, big) : lerp(1.6f, collapsing ? 12 : 5.5f, big)) * firm * apron * fallen
                   * (.5f + random.nextFloat()));
             float outlet = !rim && !submergedFoot && big > .5f
-                  && edge.upper.family() != BoardScene.Surface.LUNAR.ordinal() ? talusOutlet(edge) : middle;
+                  && edge.upper.family() != BoardScene.Surface.LUNAR.ordinal() ? talusOutlet(edge) : Float.NaN;
             float t = random.nextFloat();
             for (int i = 0; i < count; i++) {
                 // Rocks come in small groups: most follow the previous one closely.
@@ -7416,14 +7318,6 @@ final class BoardRelief {
                       bed(p, edge.upper.family()));
                 shade = cornerShade(edge.a, p, 1 - smooth(t / .3f), shade);
                 shade = cornerShade(edge.b, p, 1 - smooth((1 - t) / .3f), shade);
-                if (edge.ledged) {
-                    float bare = Math.clamp(.5f + .4f * ledge(lerp(edge.a.x, edge.b.x, t), lerp(edge.a.y, edge.b.y, t), p.z,
-                          bottom, top, edge.upper.family()), 0, 1);
-                    if (!ledged(edge.a)) { bare *= smooth(t / .3f); }
-                    if (!ledged(edge.b)) { bare *= smooth((1 - t) / .3f); }
-                    shade = new Shade(shade.normal(), shade.kind(), shade.occlusion(), Math.max(shade.level(), bare), shade.rim(),
-                          shade.foot(), shade.tint());
-                }
                 if (cut && edge.lower.liquid() && i > 0 && i < columns) {
                     float roll = Math.min(contact, .63f * m);
                     if (contact > EPSILON && (p.z - low < contact || high - p.z < roll)) {

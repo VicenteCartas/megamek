@@ -60,7 +60,8 @@ and use the column's wall art. A neighbour's wide corridor reserves its sliver o
   height range a road spans it eases into the road as a bank (rise per run at most `SLOPE`, rounded where it leaves
   the ground), and a shallow drop of up to `BoardRoadGrade.FILL` below the road beside it fills up as an
   embankment. Ground further above or below keeps its shape, and the board's floor never moves. Faces are split on a
-  world-aligned grid, so tops, slopes and cliffs of neighbouring hexes stay joined.
+  world-aligned grid, so tops, slopes and cliffs of neighbouring hexes stay joined. The field itself lights the tops
+  and slopes it moves: the normals of their slivers would break the light, and with it the turf, along their edges.
 - A step beside a road recedes from it (`BoardRelief.roadPush`) instead of being cut. Where it rises from the road,
   each height below the road's headroom (`BoardRoadGrade.CLEARANCE`) moves only as far as it must to clear the road:
   the foot steepens into the verge and the face above keeps its place, so it never overhangs. A drop below a road

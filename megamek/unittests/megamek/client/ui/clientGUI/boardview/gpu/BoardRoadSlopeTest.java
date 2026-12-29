@@ -301,6 +301,27 @@ class BoardRoadSlopeTest {
         }
     }
 
+    /** The turf follows the light: where that jumped from one sliver of the cut to the next, its bare patches broke off. */
+    @Test
+    void aSlopeCutBackByARoadIsLitAsOneSurface() throws Exception {
+        var scene = BoardScenes.installedScene("unofficial/Drewbacca/16x17 Fire And Ice 2.board");
+        var surface = new BoardSurface(scene, scene.tile(new Coords(6, 9)));
+        float reach = BoardRelief.metres(.35f);
+        int compared = 0;
+        for (var face : surface.walls(scene, BoardGeometry.floor(scene))) {
+            Vector3 previous = face.c();
+            for (var p : List.of(face.a(), face.b(), face.c())) {
+                if (p.dst(previous) < reach) {
+                    float turn = surface.relief.shade(p).normal().dot(surface.relief.shade(previous).normal());
+                    assertTrue(turn > Math.cos(Math.toRadians(20)), "The light breaks between " + previous + " and " + p);
+                    compared++;
+                }
+                previous = p;
+            }
+        }
+        assertTrue(compared > 500, "The road must cut this slope");
+    }
+
     @Test
     void minesRoadBanksDoNotUndercutTheirSupportingRims() throws Exception {
         var scene = BoardScenes.installedScene("Deserts/16x17 Mines 1.board");
