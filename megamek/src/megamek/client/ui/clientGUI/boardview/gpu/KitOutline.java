@@ -783,7 +783,7 @@ final class KitOutline {
         return result;
     }
 
-    /** Solid wall backing shared by bay and habitat kits: inward thickness, mitred corners and closed exposed ends. */
+    /** Solid wall backing shared by generated kits and multi-hex buildings: inward thickness, mitred corners and closed exposed ends. */
     static void wallBody(GeneratedMesh result, Wall wall, List<Wall> walls, double bottom, double top, double inset, double thickness) {
         double[][] ends = offsets(wall, walls);
         double[] a = ends[0], b = ends[2], n = ends[1], m = ends[3];

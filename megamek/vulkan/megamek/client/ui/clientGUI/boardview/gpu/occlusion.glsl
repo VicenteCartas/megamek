@@ -29,7 +29,7 @@ float linearDepth(float z) {
                        : fma(projection.y, z, projection.x - projection.z);
 }
 
-// Reverse VulkanMeshPass.OCCLUDER_BIAS before any horizon or contact calculations.
+// Reverse VulkanMeshPass.PREPASS_BIAS before any horizon or contact calculations.
 float cameraDepth(ivec2 at) {
     float z = texelFetch(sceneDepth, at, 0).r;
     return z > 0.0 ? intBitsToFloat(floatBitsToInt(z) + 4) : 0.0;

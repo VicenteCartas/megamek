@@ -92,6 +92,37 @@ final class BoardBridge {
         return Float.isFinite(height) || feature(tile) == null ? height : deckZ(tile);
     }
 
+    /**
+     * Whether world height {@code z} over the hex is that of its authored building's walkable surface, which may slope and
+     * curve, rather than of what is beneath it: above the middle between them.
+     */
+    static boolean onSurface(BoardScene.Tile tile, float z) {
+        var cover = tile.cover();
+        return cover.surface() > 0
+              && z > (tile.elevation() + (Math.max(0, cover.height()) + cover.surface()) / 2f) * BoardGeometry.level();
+    }
+
+    /** The height a pointer hit at {@code z} stands for: the level of the hex's walkable surface where it hit that. */
+    static float pointedZ(BoardScene.Tile tile, float z) {
+        return onSurface(tile, z) ? (tile.elevation() + tile.cover().surface()) * BoardGeometry.level() : z;
+    }
+
+    /**
+     * What to add to the height of a unit on an authored building's walkable surface ({@link BoardScene.Cover#surface}) to
+     * set its feet on the drawn one: the game counts whole levels, while the model slopes and curves. A unit in the hex
+     * beneath it keeps its height, and one that comes down on the surface or leaves it moves to its own height within a
+     * level.
+     */
+    static float surfaceLift(BoardScene.Tile tile, Vector3 position, boolean airborne, Function<Coords, Shape> bridges) {
+        if (tile == null || !onSurface(tile, position.z)) { return 0; }
+        float level = BoardGeometry.level(), deck = pointedZ(tile, position.z);
+        float top = top(bridges.apply(tile.coords()), position.x, position.y);
+        if (!Float.isFinite(top)) { return 0; }
+        // A walk between two decks runs straight from one level to the next, as the surface does.
+        if (!airborne) { return (top - position.z) * Math.clamp(2.5f - 2 * Math.abs(top - position.z) / level, 0, 1); }
+        return (top - deck) * Math.clamp(1 - Math.abs(position.z - deck) / level, 0, 1);
+    }
+
     /** Follow the installed deck and the half of its ramp that extends onto the bank. Keep the usual road clearance. */
     static float unitLift(BoardScene scene, BoardScene.Tile tile, Vector3 position, Function<Coords, Shape> bridges) {
         if (tile == null) { return 0; }

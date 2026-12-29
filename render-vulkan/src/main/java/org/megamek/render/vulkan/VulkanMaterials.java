@@ -837,10 +837,10 @@ public final class VulkanMaterials implements AutoCloseable {
      * but for a pan of whole pixels. Call after all other settings of the frame. True when this frame draws with the
      * pipelines of the store, which must be {@code ready}.
      */
-    public boolean groundStore(VkCommandBuffer cmd, VulkanTarget target, float[] camera, float[] held, int panX, int panY,
+    public boolean groundStore(VkCommandBuffer cmd, VulkanTarget target, boolean crust, float[] camera, float[] held, int panX, int panY,
           boolean usable, boolean ready) {
         if (store == null) {
-            store = new VulkanGroundStore(gpu);
+            store = new VulkanGroundStore(gpu, crust);
             noStore = new VulkanBuffer(gpu, 4 * Integer.BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
         }
         var board = current.board.mapped().asFloatBuffer();

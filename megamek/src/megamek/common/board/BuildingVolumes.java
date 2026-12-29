@@ -4,12 +4,14 @@ package megamek.common.board;
 import java.awt.geom.Area;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
+import java.awt.geom.Rectangle2D;
 import java.io.File;
 import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -19,7 +21,10 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.function.ToDoubleFunction;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import de.javagl.jgltf.model.AccessorByteData;
 import de.javagl.jgltf.model.AccessorFloatData;
@@ -29,16 +34,21 @@ import de.javagl.jgltf.model.NodeModel;
 import de.javagl.jgltf.model.io.GltfAssetReader;
 import de.javagl.jgltf.model.io.v2.GltfAssetV2;
 import de.javagl.jgltf.model.v2.GltfModelCreatorV2;
+import jakarta.annotation.Nullable;
 import megamek.common.Hex;
 import megamek.logging.MMLogger;
 
-/** Authored, invisible GLB volumes. Shared by placement, gameplay-height baking and interior geometry; no GPU access. */
+/**
+ * Authored, invisible GLB helpers: closed volumes and open walkable surfaces. Shared by placement, gameplay-height baking
+ * and interior geometry; no GPU access.
+ */
 public final class BuildingVolumes {
     public static final double LEVEL = 18;
     private static final Pattern ROLE = Pattern.compile("(?:.*-)?(base|floor|level|top|roof)([0-9]+)$");
     private static final MMLogger LOGGER = MMLogger.create(BuildingVolumes.class);
     private static final Map<File, Definition> CACHE = new ConcurrentHashMap<>();
-    private static final Definition NONE = new Definition(Map.of(), List.of());
+    private static final Definition NONE = new Definition(Map.of(), List.of(), List.of());
+    private static final String VOLUME = "building_volume", SURFACE = "building_surface";
 
     private BuildingVolumes() { }
 
@@ -59,14 +69,68 @@ public final class BuildingVolumes {
         }
         return result;
     }
+
+    /** Four corners that tell any two poses of a model apart. */
+    private static final List<Solid> FRAME = List.of(new Solid("", List.of(
+          new Triangle(new Point(0, 0, 0), new Point(500, 0, 0), new Point(0, 500, 0)),
+          new Triangle(new Point(0, 0, 0), new Point(500, 0, 0), new Point(0, 0, 500)))));
+
+    /**
+     * Map sheets can each hold a part of one building, every sheet with its own placement of the same model at the same
+     * place. On the assembled board they become one placement, the first of them.
+     */
+    public static void joinParts(Board board) {
+        record Placement(BoardDecoration object, Reference reference, List<Point> corners) { }
+        List<Placement> placements = new ArrayList<>();
+        Map<String, Reference> joined = new HashMap<>();
+        for (int x = 0; x < board.getWidth(); x++) {
+            for (int y = 0; y < board.getHeight(); y++) {
+                Coords at = new Coords(x, y);
+                Hex hex = board.getHex(at);
+                if (hex == null) { continue; }
+                List<BoardDecoration> kept = new ArrayList<>(hex.getDecorations());
+                kept.removeIf(object -> {
+                    if (object.asset() == null || !object.asset().startsWith("buildings/")) { return false; }
+                    var placement = new Placement(object, new Reference(object.id(), at),
+                          placed(FRAME, at, object, object.placement().level(hex)).getFirst().triangles().stream()
+                                .flatMap(t -> Stream.of(t.a(), t.b(), t.c())).toList());
+                    var first = placements.stream().filter(other -> other.object().asset().equals(object.asset())
+                          && other.object().levels() == object.levels() && samePlace(other.corners(), placement.corners())).findFirst();
+                    first.ifPresentOrElse(part -> joined.put(object.id(), part.reference()), () -> placements.add(placement));
+                    return first.isPresent();
+                });
+                if (kept.size() < hex.getDecorations().size()) { hex.setDecorations(kept); }
+            }
+        }
+        if (joined.isEmpty()) { return; }
+        for (int x = 0; x < board.getWidth(); x++) {
+            for (int y = 0; y < board.getHeight(); y++) {
+                Hex hex = board.getHex(x, y);
+                var reference = hex == null ? null : hex.getBuildingReference();
+                if (reference != null) { hex.setBuildingReference(joined.getOrDefault(reference.id(), reference)); }
+            }
+        }
+    }
+
+    /** Whether two placements of a model lie on each other, up to the rounding of their anchors and offsets. */
+    private static boolean samePlace(List<Point> corners, List<Point> others) {
+        return IntStream.range(0, corners.size()).allMatch(i -> {
+            Point a = corners.get(i), b = others.get(i);
+            return Math.abs(a.x() - b.x()) < .05 && Math.abs(a.y() - b.y()) < .05 && Math.abs(a.z() - b.z()) < .05;
+        });
+    }
+
     public record Point(double x, double y, double z) { }
     public record Triangle(Point a, Point b, Point c) { }
     public record Solid(String role, List<Triangle> triangles) { }
     public record Module(String role, double lift) { }
 
-    /** Visible module ground heights and the helper meshes in the same authored coordinate frame. */
-    public record Definition(Map<String, Double> grounds, List<Solid> solids) {
-        public boolean present() { return !solids.isEmpty(); }
+    /**
+     * Visible module ground heights and the helper meshes in the same authored coordinate frame: the closed volumes
+     * ({@code solids}) and the open sheets a unit can stand on with only air beneath ({@code surfaces}).
+     */
+    public record Definition(Map<String, Double> grounds, List<Solid> solids, List<Solid> surfaces) {
+        public boolean present() { return !solids.isEmpty() || !surfaces.isEmpty(); }
         public boolean modular() {
             return List.of("base", "floor", "roof").stream().allMatch(prefix -> grounds.keySet().stream().anyMatch(k -> k.startsWith(prefix)));
         }
@@ -82,10 +146,12 @@ public final class BuildingVolumes {
             return List.copyOf(result);
         }
 
-        public List<Solid> assemble(int levels, long seed) {
+        public List<Solid> assemble(int levels, long seed) { return assemble(solids, levels, seed); }
+
+        private List<Solid> assemble(List<Solid> helpers, int levels, long seed) {
             List<Solid> result = new ArrayList<>();
             for (Module module : modules(levels, seed)) {
-                for (Solid solid : solids) {
+                for (Solid solid : helpers) {
                     if (!solid.role().equals(module.role())) { continue; }
                     result.add(transform(solid, p -> new Point(p.x(), p.y(), p.z() + module.lift())));
                 }
@@ -138,7 +204,8 @@ public final class BuildingVolumes {
         return match.matches() ? (match.group(1).equals("level") ? "floor" : match.group(1)) + match.group(2) : "";
     }
 
-    public static boolean helper(String name) { return name != null && name.startsWith("building_volume"); }
+    /** Whether a node is one of the helpers or their group ({@code building_volumes}, {@code building_surfaces}): never drawn. */
+    public static boolean helper(String name) { return name != null && (name.startsWith(VOLUME) || name.startsWith(SURFACE)); }
 
     public static Definition of(String asset) {
         if (asset == null || !asset.startsWith("buildings/")) { return NONE; }
@@ -156,31 +223,33 @@ public final class BuildingVolumes {
             // These are authored meshes, not material textures. Headless conversion never opens image references.
             binary.getImageReferences().forEach(image -> image.getTarget().accept(ByteBuffer.allocate(0)));
             var model = GltfModelCreatorV2.create(binary);
-            List<Solid> solids = new ArrayList<>();
+            List<Solid> solids = new ArrayList<>(), surfaces = new ArrayList<>();
             Map<String, Double> grounds = new LinkedHashMap<>();
             Integer scene = binary.getGltf().getScene();
             for (NodeModel root : model.getSceneModels().get(scene == null ? 0 : scene).getNodeModels()) {
-                read(root, "", false, grounds, solids);
+                read(root, "", null, grounds, solids, surfaces);
             }
-            return new Definition(Map.copyOf(grounds), List.copyOf(solids));
+            return new Definition(Map.copyOf(grounds), List.copyOf(solids), List.copyOf(surfaces));
         } catch (Exception failure) {
             LOGGER.warn("Cannot read building volumes in {}: {}", file, failure.getMessage());
             return NONE;
         }
     }
 
-    private static void read(NodeModel node, String parentRole, boolean inHelper, Map<String, Double> grounds, List<Solid> solids) {
+    /** {@code helpers}: the list the node's helper group fills, null outside one. */
+    private static void read(NodeModel node, String parentRole, List<Solid> helpers, Map<String, Double> grounds,
+          List<Solid> solids, List<Solid> surfaces) {
         String name = node.getName() == null ? "" : node.getName();
         if (name.matches(".*-lod[1-9][0-9]*")) { return; }
         String ownRole = role(name), role = ownRole.isEmpty() ? parentRole : ownRole;
-        boolean volume = inHelper || helper(name);
+        List<Solid> target = name.startsWith(VOLUME) ? solids : name.startsWith(SURFACE) ? surfaces : helpers;
         List<Triangle> triangles = triangles(node);
-        if (volume && !triangles.isEmpty()) { solids.add(new Solid(role, List.copyOf(triangles))); }
+        if (target != null && !triangles.isEmpty()) { target.add(new Solid(role, List.copyOf(triangles))); }
         else if (!role.isEmpty() && !triangles.isEmpty()) {
             double bottom = triangles.stream().flatMap(t -> List.of(t.a(), t.b(), t.c()).stream()).mapToDouble(Point::z).min().orElse(0);
             grounds.merge(role, bottom, Math::min);
         }
-        for (NodeModel child : node.getChildren()) { read(child, role, volume, grounds, solids); }
+        for (NodeModel child : node.getChildren()) { read(child, role, target, grounds, solids, surfaces); }
     }
 
     private static List<Triangle> triangles(NodeModel node) {
@@ -217,9 +286,20 @@ public final class BuildingVolumes {
     }
 
     public static List<Solid> placed(Coords anchor, BoardDecoration object, double base) {
+        return placed(of(object.asset()).assemble(object.levels(), seed(object)), anchor, object, base);
+    }
+
+    /** The placement's walkable surfaces, in the frame of its volumes ({@link #placed}). */
+    public static List<Solid> surfaces(Coords anchor, BoardDecoration object, double base) {
+        var definition = of(object.asset());
+        return definition.surfaces().isEmpty() ? List.of()
+              : placed(definition.assemble(definition.surfaces(), object.levels(), seed(object)), anchor, object, base);
+    }
+
+    private static List<Solid> placed(List<Solid> helpers, Coords anchor, BoardDecoration object, double base) {
         double x = HexTile.centerX(anchor, HexTile.MODEL_WIDTH) + object.x() * HexTile.MODEL_WIDTH;
         double y = HexTile.centerY(anchor, HexTile.HEIGHT) + object.y() * HexTile.HEIGHT;
-        return of(object.asset()).assemble(object.levels(), seed(object)).stream().map(solid -> transform(solid, p -> {
+        return helpers.stream().map(solid -> transform(solid, p -> {
             double[] v = object.rotateVector(p.x() * object.scale() * object.stretch().x() * (object.mirror() ? -1 : 1),
                   p.y() * object.scale() * object.stretch().y(), p.z() * object.scale() * object.stretch().z());
             return new Point(x + v[0], y + v[1], base * LEVEL + v[2]);
@@ -235,8 +315,7 @@ public final class BuildingVolumes {
         Map<Double, Path2D.Double> paths = new java.util.TreeMap<>(Comparator.reverseOrder());
         for (Solid solid : solids) {
             for (Triangle t : solid.triangles()) {
-                double cross = (t.b().x() - t.a().x()) * (t.c().y() - t.a().y()) - (t.b().y() - t.a().y()) * (t.c().x() - t.a().x());
-                if (cross <= .00001) { continue; }
+                if (projected(t) <= .000005) { continue; }
                 double min = Math.min(t.a().z(), Math.min(t.b().z(), t.c().z()));
                 double max = Math.max(t.a().z(), Math.max(t.b().z(), t.c().z()));
                 if (max - min <= .001) {
@@ -264,17 +343,100 @@ public final class BuildingVolumes {
 
     /** Clip one convex face at a horizontal plane, retaining its original winding. */
     private static List<Point> clipHeight(List<Point> points, double z, boolean above) {
+        return clip(points, p -> above ? p.z() - z : z - p.z());
+    }
+
+    /** The part of a convex face where {@code inside}, linear over space, is not negative; it keeps its winding. */
+    private static List<Point> clip(List<Point> points, ToDoubleFunction<Point> inside) {
         List<Point> result = new ArrayList<>();
         if (points.isEmpty()) { return result; }
         Point a = points.getLast();
         for (Point b : points) {
-            boolean keepA = above ? a.z() >= z : a.z() <= z, keepB = above ? b.z() >= z : b.z() <= z;
-            if (keepA != keepB) {
-                double t = (z - a.z()) / (b.z() - a.z());
-                result.add(new Point(a.x() + t * (b.x() - a.x()), a.y() + t * (b.y() - a.y()), z));
+            double from = inside.applyAsDouble(a), to = inside.applyAsDouble(b);
+            if (from >= 0 != to >= 0) {
+                double t = from / (from - to);
+                result.add(new Point(a.x() + t * (b.x() - a.x()), a.y() + t * (b.y() - a.y()), a.z() + t * (b.z() - a.z())));
             }
-            if (keepB) { result.add(b); }
+            if (to >= 0) { result.add(b); }
             a = b;
+        }
+        return result;
+    }
+
+    /** One walkable surface over one hex: its upward faces cut at the hex's sides, their projected area and mean height (model units). */
+    public record Sheet(List<Triangle> triangles, double area, double height) { }
+
+    /** The walkable surface that covers at least half of the hex, the higher of two; null when none does. */
+    public static @Nullable Sheet sheet(List<Solid> surfaces, Coords at) {
+        double half = area(hex(at)) * (.5 - 1e-6);
+        return surfaces.stream().map(surface -> cut(surface, at)).filter(sheet -> sheet.area() >= half)
+              .max(Comparator.comparingDouble(Sheet::height)).orElse(null);
+    }
+
+    private static Sheet cut(Solid surface, Coords at) {
+        var bounds = hex(at).getBounds2D();
+        List<Triangle> triangles = new ArrayList<>();
+        double area = 0, volume = 0;
+        for (Triangle t : surface.triangles()) {
+            if (projected(t) <= 1e-9 || Math.max(t.a().x(), Math.max(t.b().x(), t.c().x())) <= bounds.getMinX()
+                  || Math.min(t.a().x(), Math.min(t.b().x(), t.c().x())) >= bounds.getMaxX()
+                  || Math.max(t.a().y(), Math.max(t.b().y(), t.c().y())) <= bounds.getMinY()
+                  || Math.min(t.a().y(), Math.min(t.b().y(), t.c().y())) >= bounds.getMaxY()) { continue; }
+            List<Point> face = List.of(t.a(), t.b(), t.c());
+            for (int side = 0; side < 6; side++) {
+                double x = HexTile.cornerX(at, side, HexTile.MODEL_WIDTH), y = HexTile.cornerY(at, side, HexTile.HEIGHT);
+                double dx = HexTile.cornerX(at, (side + 1) % 6, HexTile.MODEL_WIDTH) - x, dy = HexTile.cornerY(at, (side + 1) % 6, HexTile.HEIGHT) - y;
+                face = clip(face, p -> dx * (p.y() - y) - dy * (p.x() - x));
+            }
+            for (int i = 1; i + 1 < face.size(); i++) {
+                Triangle piece = new Triangle(face.getFirst(), face.get(i), face.get(i + 1));
+                double size = projected(piece);
+                if (size <= 1e-9) { continue; }
+                triangles.add(piece);
+                area += size;
+                volume += size * (piece.a().z() + piece.b().z() + piece.c().z()) / 3;
+            }
+        }
+        return new Sheet(List.copyOf(triangles), area, area == 0 ? 0 : volume / area);
+    }
+
+    /** The area of a face seen from above; negative when it faces down. */
+    private static double projected(Triangle t) {
+        return ((t.b().x() - t.a().x()) * (t.c().y() - t.a().y()) - (t.b().y() - t.a().y()) * (t.c().x() - t.a().x())) / 2;
+    }
+
+    /**
+     * The hexes a placement's walkable surfaces cover, and the height of each one's deck over its ground: the surface's
+     * mean height over the hex, to the nearest level. {@code covers}: the placement's buildings ({@link #covers}); a
+     * surface no higher than the roof in its hex gives no deck. {@code board} has null where no hex can be a member.
+     */
+    public static Map<Coords, Integer> decks(Coords anchor, BoardDecoration object, Map<Coords, Cover> covers, Function<Coords, Hex> board) {
+        Map<Coords, Integer> result = new LinkedHashMap<>();
+        var surfaces = surfaces(anchor, object, object.placement().level(board.apply(anchor)));
+        if (surfaces.isEmpty()) { return result; }
+        Path2D.Double path = new Path2D.Double();
+        surfaces.forEach(surface -> surface.triangles().forEach(t -> triangle(path, t)));
+        for (Coords at : cells(path.getBounds2D(), board)) {
+            Sheet sheet = sheet(surfaces, at);
+            if (sheet == null) { continue; }
+            int deck = (int) Math.floor(sheet.height() / LEVEL - board.apply(at).getLevel() + .5 + 1e-6);
+            if (deck > (covers.containsKey(at) ? covers.get(at).height() : 0)) { result.put(at, deck); }
+        }
+        return result;
+    }
+
+    /** The board's hexes that can touch {@code bounds}. */
+    private static List<Coords> cells(Rectangle2D bounds, Function<Coords, Hex> board) {
+        List<Coords> result = new ArrayList<>();
+        int minX = (int) Math.floor(bounds.getMinX() / (HexTile.MODEL_WIDTH * .75)) - 1;
+        int maxX = (int) Math.ceil(bounds.getMaxX() / (HexTile.MODEL_WIDTH * .75)) + 1;
+        int minY = (int) Math.floor(-bounds.getMaxY() / HexTile.HEIGHT) - 2;
+        int maxY = (int) Math.ceil(-bounds.getMinY() / HexTile.HEIGHT) + 1;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                Coords at = new Coords(x, y);
+                if (board.apply(at) != null) { result.add(at); }
+            }
         }
         return result;
     }
@@ -289,36 +451,35 @@ public final class BuildingVolumes {
         return result;
     }
 
-    /** Covered hexes, what each holds and how much of it. Largest roof area wins; equal areas choose the taller roof. */
     public static Map<Coords, Cover> covers(Coords anchor, BoardDecoration object, int width, int height, Function<Coords, Hex> board) {
+        return covers(anchor, object, at -> at.getX() >= 0 && at.getX() < width && at.getY() >= 0 && at.getY() < height ? board.apply(at) : null);
+    }
+
+    /**
+     * Covered hexes, what each holds and how much of it. Largest roof area wins; equal areas choose the taller roof.
+     * {@code board} has null where no hex can be covered.
+     */
+    public static Map<Coords, Cover> covers(Coords anchor, BoardDecoration object, Function<Coords, Hex> board) {
         double base = object.placement().level(board.apply(anchor));
         Map<Double, Area> roofs = roofs(placed(anchor, object, base));
         Area footprint = new Area();
         roofs.values().forEach(footprint::add);
-        var bounds = footprint.getBounds2D();
         Map<Coords, Cover> result = new LinkedHashMap<>();
-        int minX = Math.max(0, (int) Math.floor(bounds.getMinX() / (HexTile.MODEL_WIDTH * .75)) - 1);
-        int maxX = Math.min(width - 1, (int) Math.ceil(bounds.getMaxX() / (HexTile.MODEL_WIDTH * .75)) + 1);
-        int minY = Math.max(0, (int) Math.floor(-bounds.getMaxY() / HexTile.HEIGHT) - 2);
-        int maxY = Math.min(height - 1, (int) Math.ceil(-bounds.getMinY() / HexTile.HEIGHT) + 1);
         Map<Integer, Area> exposed = new LinkedHashMap<>();
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                Coords at = new Coords(x, y);
-                // Tilting around the base can bury part of a volume. Buried surfaces contribute no building height.
-                int ground = board.apply(at).getLevel();
-                Area cell = hex(at);
-                Area covered = new Area(exposed.computeIfAbsent(ground, ignored -> {
-                    Area above = new Area();
-                    roofs.forEach((z, area) -> { if (z > ground * LEVEL + .00001) { above.add(area); } });
-                    return above;
-                }));
-                covered.intersect(cell);
-                double cellArea = area(cell), coveredArea = area(covered);
-                if (coveredArea + cellArea * 1e-6 < cellArea * .5) { continue; }
-                double roof = dominant(roofs, cell, ground * LEVEL + .00001);
-                result.put(at, new Cover(Math.max(1, (int) Math.ceil(roof / LEVEL - ground - 1e-5)), coveredArea));
-            }
+        for (Coords at : cells(footprint.getBounds2D(), board)) {
+            // Tilting around the base can bury part of a volume. Buried surfaces contribute no building height.
+            int ground = board.apply(at).getLevel();
+            Area cell = hex(at);
+            Area covered = new Area(exposed.computeIfAbsent(ground, ignored -> {
+                Area above = new Area();
+                roofs.forEach((z, area) -> { if (z > ground * LEVEL + .00001) { above.add(area); } });
+                return above;
+            }));
+            covered.intersect(cell);
+            double cellArea = area(cell), coveredArea = area(covered);
+            if (coveredArea + cellArea * 1e-6 < cellArea * .5) { continue; }
+            double roof = dominant(roofs, cell, ground * LEVEL + .00001);
+            result.put(at, new Cover(Math.max(1, (int) Math.ceil(roof / LEVEL - ground - 1e-5)), coveredArea));
         }
         return result;
     }
@@ -347,8 +508,8 @@ public final class BuildingVolumes {
     /** Geometric structural area retained by the board; independent of half-hex gameplay coverage and decorative props. */
     public static double onBoardFraction(Coords anchor, BoardDecoration object, int width, int height) {
         Path2D.Double path = new Path2D.Double();
-        for (var solid : placed(anchor, object, 0)) {
-            for (var triangle : solid.triangles()) { triangle(path, triangle); }
+        for (var helpers : List.of(placed(anchor, object, 0), surfaces(anchor, object, 0))) {
+            helpers.forEach(helper -> helper.triangles().forEach(t -> triangle(path, t)));
         }
         Area board = polygon(boardOutline(width, height));
         if (board.contains(path.getBounds2D())) { return 1; }

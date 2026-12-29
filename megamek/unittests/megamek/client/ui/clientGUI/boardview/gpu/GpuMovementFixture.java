@@ -72,7 +72,7 @@ final class GpuMovementFixture implements AutoCloseable {
         Field handler = ClientGUI.class.getDeclaredField("movementEnvelopeHandler");
         handler.setAccessible(true);
         handler.set(gui, new MovementEnvelopeSpriteHandler(gui, board.game));
-        doCallRealMethod().when(gui).showMovementEnvelope(any(), any(), anyInt());
+        doCallRealMethod().when(gui).showMovementEnvelope(any(), any(), anyInt(), any());
         doCallRealMethod().when(gui).clearMovementEnvelope();
         unit = new MekFileParser(new File("testresources/megamek/common/units/Sagittaire SGT-14D.mtf")).getEntity();
         unit.setId(2);

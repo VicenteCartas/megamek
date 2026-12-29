@@ -95,6 +95,8 @@ public class LosEffects {
 
     public static class AttackInfo {
         public megamek.common.units.WallTarget targetedWall;
+        /** The target is a walkable surface of an authored building. */
+        public boolean targetsSurface;
         public boolean attUnderWater;
         public boolean attInWater;
         public boolean attOnLand;
@@ -194,6 +196,8 @@ public class LosEffects {
     int buildingContentsModifier = 0;
     boolean blockedByHill = false;
     boolean blockedByWater = false;
+    /** A walkable surface of an authored building closes the line ({@link #closedSurface}). */
+    boolean blockedBySurface = false;
     boolean shotBlockedByWater = false;
     int targetCover = COVER_NONE; // that means partial cover
     int attackerCover = COVER_NONE; // ditto
@@ -300,6 +304,7 @@ public class LosEffects {
         hardBuildings += other.hardBuildings;
         blockedByHill |= other.blockedByHill;
         blockedByWater |= other.blockedByWater;
+        blockedBySurface |= other.blockedBySurface;
         shotBlockedByWater |= other.shotBlockedByWater;
         targetCover |= other.targetCover;
         attackerCover |= other.attackerCover;
@@ -755,6 +760,8 @@ public class LosEffects {
 
         final AttackInfo ai = new AttackInfo();
         ai.targetedWall = target instanceof megamek.common.units.WallTarget wall ? wall : null;
+        ai.targetsSurface = target instanceof megamek.common.units.BuildingTarget structure
+              && structure.structure(game.getBoard(boardId)) instanceof megamek.common.units.BuildingTerrain deck && deck.isSurface();
         ai.attackerIsMek = attacker instanceof Mek;
         ai.attackPos = attackerPosition;
         ai.boardId = boardId;
@@ -999,6 +1006,20 @@ public class LosEffects {
               ai.attackAbsHeight, ai.targetAbsHeight, diagramLos, ai.targetedWall)) {
             finalLoS.blocked = true;
         }
+        // A unit's height is reported one level less than it is.
+        Coords closedSurface = closedSurface(game.getBoard(ai.boardId), ai, 1 + ai.targetAbsHeight);
+        if (closedSurface != null && ai.targetsSurface) {
+            // Whoever is beneath the surface aims at its lower side.
+            closedSurface = closedSurface(game.getBoard(ai.boardId), ai, ai.targetAbsHeight);
+        }
+        if (closedSurface != null) {
+            finalLoS.blockBySurface();
+            if (trace) {
+                LosEffects surface = new LosEffects();
+                surface.blockBySurface();
+                path.add(new HexLos(closedSurface, surface));
+            }
+        }
         if (!finalLoS.blocked && ai.targetIsMek && ai.targetHeight > 0) {
             finalLoS.coverWall = megamek.common.units.WallRules.targetCover(game, ai.boardId, ai.attackPos,
                   ai.targetPos, ai.targetAbsHeight);
@@ -1036,6 +1057,68 @@ public class LosEffects {
             return deadZoneResult;
         }
         return finalLoS;
+    }
+
+    /** A part of a building in the way, for the sensors as for the eye. */
+    private void blockBySurface() {
+        blocked = true;
+        blockedBySurface = true;
+        softBuildings++;
+    }
+
+    /**
+     * The first hex in which the line of sight passes through the walkable surface of an authored building
+     * ({@link Hex#hasSurfaceDeck}), or null. Bridges never block (TW "Effects of Intervening Terrain"); this surface is
+     * closed. Lines wholly above it or wholly beneath it are free, and a unit sees over the rim of its own hex as from a
+     * roof. The line runs from the top of one unit to the top of the other ({@code targetTop}): on the surface is above
+     * it, a unit that just fits beneath is not. Where the line follows a hexside, the hexes of either side can close it,
+     * in the defender's favor.
+     */
+    private static @Nullable Coords closedSurface(Board board, AttackInfo ai, int targetTop) {
+        if (!board.hasWalkableSurfaces()) {
+            return null;
+        }
+        boolean divided = ai.attackPos.degree(ai.targetPos) % 60 == 30;
+        List<Coords> line = Coords.intervening(ai.attackPos, ai.targetPos, divided);
+        for (int otherSide = 1; otherSide <= (divided ? 2 : 1); otherSide++) {
+            Coords before = null;
+            boolean above = false;
+            for (int i = 0; i < line.size(); i++) {
+                if (divided && (i % 3 == otherSide)) {
+                    continue;
+                }
+                Coords coords = line.get(i);
+                Hex hex = board.getHex(coords);
+                if ((hex == null) || !hex.hasSurfaceDeck()) {
+                    before = null;
+                    continue;
+                }
+                // The part of the line in this hex; a unit's own hex counts as it stands there.
+                double toAttacker = ai.attackPos.distance(coords);
+                double toTarget = ai.targetPos.distance(coords);
+                double half = 0.5 / Math.max(1, toAttacker + toTarget);
+                double middle = toAttacker * 2 * half;
+                double from = (toAttacker == 0) ? 0 : (toTarget == 0) ? 1 : middle - half;
+                double to = (toTarget == 0) ? 1 : (toAttacker == 0) ? 0 : middle + half;
+                int surface = hex.getLevel() + hex.terrainLevel(Terrains.BRIDGE_ELEV);
+                boolean entersAbove = isLineAbove(ai, targetTop, from, surface);
+                boolean leavesAbove = isLineAbove(ai, targetTop, to, surface);
+                // Through it here, or through the step between two hexes of it
+                if ((entersAbove != leavesAbove) || ((before != null) && (entersAbove != above)
+                      && hex.containsTerrainExit(Terrains.BRIDGE, coords.direction(before)))) {
+                    return coords;
+                }
+                before = coords;
+                above = leavesAbove;
+            }
+        }
+        return null;
+    }
+
+    /** Whether the line is above the level after a part of its way, 0 at the attacker's top to 1 at {@code targetTop}. */
+    private static boolean isLineAbove(AttackInfo ai, int targetTop, double part, int level) {
+        int attackerTop = 1 + ai.attackAbsHeight;
+        return attackerTop + part * (targetTop - attackerTop) > level + 1e-6;
     }
 
     private boolean hasLineOfSight() {
@@ -1154,7 +1237,8 @@ public class LosEffects {
 
         if (blocked) {
             logger.debug("losModifiers: BLOCKED by terrain (hill/elevation)");
-            return new ToHitData(TargetRoll.IMPOSSIBLE, "LOS blocked by terrain.");
+            return new ToHitData(TargetRoll.IMPOSSIBLE,
+                  blockedBySurface ? "LOS blocked by an upper surface." : "LOS blocked by terrain.");
         }
 
         if (infProtected) {

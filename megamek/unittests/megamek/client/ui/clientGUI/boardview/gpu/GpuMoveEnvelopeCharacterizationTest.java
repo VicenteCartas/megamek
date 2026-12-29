@@ -77,7 +77,7 @@ class GpuMoveEnvelopeCharacterizationTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<Coords, Integer>> maps = ArgumentCaptor.forClass(Map.class);
         ArgumentCaptor<Integer> gears = ArgumentCaptor.forClass(Integer.class);
-        verify(moving.gui, atLeastOnce()).showMovementEnvelope(eq(moving.unit), maps.capture(), gears.capture());
+        verify(moving.gui, atLeastOnce()).showMovementEnvelope(eq(moving.unit), maps.capture(), gears.capture(), eq(Map.of()));
         clearInvocations(moving.gui);
         Map<Coords, Integer> envelope = maps.getValue();
         Map<Integer, Long> histogram = new TreeMap<>(envelope.values().stream()

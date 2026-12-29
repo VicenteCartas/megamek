@@ -177,6 +177,9 @@ public class Hex implements Serializable {
           Terrains.BLDG_BASEMENT_TYPE, Terrains.FUEL_TANK, Terrains.FUEL_TANK_CF, Terrains.FUEL_TANK_ELEV,
           Terrains.FUEL_TANK_MAGN, Terrains.BRIDGE, Terrains.BRIDGE_CF, Terrains.BRIDGE_ELEV, Terrains.BRIDGE_REPAIRED,
           Terrains.BRIDGE_ROAD, Terrains.BRIDGE_RAIL, Terrains.BRIDGE_MUD };
+    /** Those of {@link #STRUCTURE_TERRAINS} that make up a bridge deck with what it carries. */
+    private static final Set<Integer> DECK_TERRAINS = Set.of(Terrains.BRIDGE, Terrains.BRIDGE_CF, Terrains.BRIDGE_ELEV,
+          Terrains.BRIDGE_REPAIRED, Terrains.BRIDGE_ROAD, Terrains.BRIDGE_RAIL, Terrains.BRIDGE_MUD);
 
     public megamek.common.board.BuildingVolumes.Reference getBuildingReference() { return buildingReference; }
 
@@ -350,15 +353,25 @@ public class Hex implements Serializable {
      * The structure standing here is destroyed: its terrains ({@link #STRUCTURE_TERRAINS}) leave the hex for its ruin,
      * which keeps them as they were. Nothing else changes: whoever destroys it adds the rubble.
      */
-    public void ruinStructure() {
+    public void ruinStructure() { ruinStructure(STRUCTURE_TERRAINS); }
+
+    /**
+     * Destroys the hex's deck ({@code deck}) or the structure beneath it, as {@link #ruinStructure()}: the other one keeps
+     * its terrains, or its own ruin.
+     */
+    public void ruinStructure(boolean deck) {
+        ruinStructure(Arrays.stream(STRUCTURE_TERRAINS).filter(type -> DECK_TERRAINS.contains(type) == deck).toArray());
+    }
+
+    private void ruinStructure(int[] types) {
         // A structure that stands again where one fell (a repaired span, one painted over its ruin) leaves a ruin of its
         // own; with none standing the ruin stays as it is.
-        if (Arrays.stream(STRUCTURE_TERRAINS).noneMatch(terrains::containsKey)) { return; }
+        if (Arrays.stream(types).noneMatch(terrains::containsKey)) { return; }
         int deckLevel = level + (containsTerrain(Terrains.BRIDGE_ELEV) ? terrainLevel(Terrains.BRIDGE_ELEV) : 0);
         Terrain original = hasRoofRubble() ? getRuin(Terrains.BLDG_ELEV) : null;
-        if (ruins != null) { ruins.keySet().removeIf(Hex::structureTerrain); }
-        bridgeRailRuinLevel = null;
-        for (int type : STRUCTURE_TERRAINS) {
+        if (ruins != null) { Arrays.stream(types).forEach(ruins::remove); }
+        if (Arrays.stream(types).anyMatch(type -> type == Terrains.BRIDGE_RAIL)) { bridgeRailRuinLevel = null; }
+        for (int type : types) {
             Terrain terrain = terrains.remove(type);
             if (terrain != null) {
                 if (type == Terrains.BRIDGE_RAIL) { addRailRuin(terrain, deckLevel); }
@@ -366,7 +379,7 @@ public class Hex implements Serializable {
             }
         }
         // A second collapse takes down the remaining floors. The original outline still belongs to the ruin.
-        if (original != null) { addRuin(original); }
+        if (original != null && ruins.containsKey(Terrains.BUILDING)) { addRuin(original); }
     }
 
     /**
@@ -823,10 +836,10 @@ public class Hex implements Serializable {
     }
 
     /**
-     * @return True if there is pavement, a paved road or a bridge in the hex.
+     * @return True if there is pavement, a paved road or a bridge in the hex. A building's walkable surface is no bridge here.
      */
     public boolean hasPavement() {
-        if (containsAnyTerrainOf(Terrains.PAVEMENT, Terrains.BRIDGE)) {
+        if (containsTerrain(Terrains.PAVEMENT) || hasBridgeSpan()) {
             return true;
         } else {
             return hasPavedRoad();
@@ -846,10 +859,10 @@ public class Hex implements Serializable {
     }
 
     /**
-     * @return True if there is pavement, a road or a bridge in the hex.
+     * @return True if there is pavement, a road or a bridge in the hex. A building's walkable surface is none of them.
      */
     public boolean hasPavementOrRoad() {
-        return containsAnyTerrainOf(Terrains.PAVEMENT, Terrains.ROAD, Terrains.BRIDGE);
+        return containsAnyTerrainOf(Terrains.PAVEMENT, Terrains.ROAD) || hasBridgeSpan();
     }
 
     /**
@@ -879,6 +892,52 @@ public class Hex implements Serializable {
      */
     public boolean hasBridge() {
         return containsTerrain(Terrains.BRIDGE);
+    }
+
+    /** Whether the hex has a bridge that leads from hex to hex, not merely a building's walkable surface. */
+    public boolean hasBridgeSpan() {
+        return hasBridge() && !hasSurfaceDeck();
+    }
+
+    /** Whether something at the elevation stands on the hex's bridge deck, not on or in a building that reaches as high. */
+    public boolean isOnDeck(int elevation) {
+        return hasBridge() && (elevation == terrainLevel(Terrains.BRIDGE_ELEV)) && (elevation > terrainLevel(Terrains.BLDG_ELEV));
+    }
+
+    /** Whether something at the elevation is on the hex's bridge deck or above it: the deck is what it would fall on. */
+    public boolean isOverDeck(int elevation) {
+        return hasBridge() && (elevation >= terrainLevel(Terrains.BRIDGE_ELEV))
+              && (terrainLevel(Terrains.BRIDGE_ELEV) > terrainLevel(Terrains.BLDG_ELEV));
+    }
+
+    /**
+     * The elevation at which something comes down in the hex that descends from the elevation: the bridge deck when it is
+     * over it, else the building's roof, else 0.
+     */
+    public int landing(int elevation) {
+        return isOverDeck(elevation) ? terrainLevel(Terrains.BRIDGE_ELEV) : Math.max(0, terrainLevel(Terrains.BLDG_ELEV));
+    }
+
+    /**
+     * Whether a unit at the elevation clears the hex's bridge deck: it is on or over the deck, or its top is no higher than
+     * the deck (TW p.62, TO:AR p.115). {@code height} is the unit's own, one less than its levels.
+     */
+    public boolean clearsDeck(int elevation, int height) {
+        return !hasBridge() || (elevation >= terrainLevel(Terrains.BRIDGE_ELEV))
+              || (elevation + height + 1 <= terrainLevel(Terrains.BRIDGE_ELEV));
+    }
+
+    /**
+     * Whether the hex's deck is a walkable surface of its authored building ({@link HexAppearance#SURFACE_DECK}), such as
+     * the bowl of a large antenna. It follows the rules of an unpaved bridge, is no road and stands on its own building.
+     */
+    public boolean hasSurfaceDeck() {
+        return hasBridge() && HexAppearance.surfaceDeck(getAppearance());
+    }
+
+    /** Whether the walkable surface over the hex goes on over the neighbour in that direction. Together they are closed. */
+    public boolean joinsSurface(Hex neighbour, int direction) {
+        return hasSurfaceDeck() && neighbour.hasSurfaceDeck() && containsTerrainExit(Terrains.BRIDGE, direction);
     }
 
     /**
@@ -1207,10 +1266,11 @@ public class Hex implements Serializable {
 
     /**
      * Whether the hex's bridge deck is CLEAR: a natural bridge ({@link HexAppearance#NATURAL_BRIDGE}) carrying no road,
-     * no rail and no mud. A built deck never is; an untyped bridge is built, as the 3D board draws it.
+     * no rail and no mud. A built deck never is, nor a building's surface; an untyped bridge is built, as the 3D board
+     * draws it.
      */
     public boolean isClearDeck() {
-        return hasBridge() && HexAppearance.bridgeBuilt(getAppearance()) == Boolean.FALSE
+        return hasBridge() && HexAppearance.bridgeBuilt(getAppearance()) == Boolean.FALSE && !hasSurfaceDeck()
               && !containsAnyTerrainOf(Terrains.BRIDGE_ROAD, Terrains.BRIDGE_MUD) && !RailRoute.deckRail(this);
     }
 

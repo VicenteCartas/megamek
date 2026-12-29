@@ -5210,7 +5210,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         setBraceEnabled(!movePath.contains(MoveStepType.BRACE) &&
                         movePath.isValidPositionForBrace(movePath.getFinalCoords(), finalBoardId(),
-                                                         movePath.getFinalFacing()));
+                                                         movePath.getFinalElevation(), movePath.getFinalFacing()));
     }
 
     private void updateClimbButton() {
@@ -5572,6 +5572,13 @@ public class MovementDisplay extends ActionPhaseDisplay {
             String bridgeTipKey = tacOpsClimbing
                                   ? "MovementDisplay.climbModeTip.bridge"
                                   : "MovementDisplay.climbModeTip.bridge.standard";
+            Hex deckHex = bridgeFront ? frontHex : curHex;
+            if (deckHex.hasSurfaceDeck()) {
+                return new ClimbModeContext(Messages.getString("BoardEditor.upperSurface"),
+                                            Messages.getString(climbModeOn ? "MovementDisplay.climbModeBtn.surfaceOnto"
+                                                                           : "MovementDisplay.climbModeBtn.surfaceUnder"),
+                                            Messages.getString("MovementDisplay.climbModeTip.surface"));
+            }
             // Bridge gets an action-style label override — "Move onto Bridge" / "Move under
             // Bridge" reads more clearly than "Climbing Bridge" / "Move Thru Bridge" because
             // it tells the player which physical level the current toggle puts them at.
@@ -8014,16 +8021,25 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // The finder keeps one path per hex and facing, and its pick per hex can be one that turns where turning is
         // illegal (a submarine on the seafloor) while another facing's path is legal; so take the cheapest legal one
         Map<Coords, Integer> movementEnvelopeMP = new HashMap<>();
+        Map<Coords, Integer> surfaces = new HashMap<>();
         for (MovePath candidateMovePath : shortestPathFinder.getAllComputedPathsUncategorized()) {
-            if (candidateMovePath.isMoveLegal()) {
-                movementEnvelopeMP.merge(candidateMovePath.getFinalCoords(),
-                      candidateMovePath.countMp(movementGear == GEAR_JUMP), Math::min);
+            Coords end = candidateMovePath.getFinalCoords();
+            int mp = candidateMovePath.countMp(movementGear == GEAR_JUMP);
+            if (candidateMovePath.isMoveLegal() && (mp < movementEnvelopeMP.getOrDefault(end, Integer.MAX_VALUE))) {
+                movementEnvelopeMP.put(end, mp);
+                Hex hex = game.getHex(end, candidateMovePath.getFinalBoardId());
+                int elevation = candidateMovePath.getFinalElevation();
+                if ((hex != null) && hex.hasSurfaceDeck() && hex.isOnDeck(elevation)) {
+                    surfaces.put(end, elevation);
+                } else {
+                    surfaces.remove(end);
+                }
             }
         }
         lastEnvelope = new Envelope(entity.getId(), movementGear, movementEnvelopeMP,
               List.copyOf(shortestPathFinder.getAllComputedPathsUncategorized()));
         if (GUIP.getMoveEnvelope()) {
-            clientgui.showMovementEnvelope(entity, movementEnvelopeMP, movementGear);
+            clientgui.showMovementEnvelope(entity, movementEnvelopeMP, movementGear, surfaces);
         }
     }
 
@@ -10026,7 +10042,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         for (Coords coords : validEscapePodHexes) {
             highlightData.put(coords, 0);  // 0 = walkable range color
         }
-        clientgui.showMovementEnvelope(tank, highlightData, GEAR_LAND);
+        clientgui.showMovementEnvelope(tank, highlightData, GEAR_LAND, Map.of());
 
         // Set status bar message instead of modal dialog
         setStatusBarText(Messages.getString("MovementDisplay.LaunchEscapePodDialog.selectHex"));
@@ -10162,7 +10178,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                                                      Coords clicked) {
         for (int spanDirection = 0; spanDirection < 6; spanDirection++) {
             Hex neighbor = board.getHex(clicked.translated(spanDirection));
-            if ((neighbor == null) || !neighbor.containsTerrain(Terrains.BRIDGE)) {
+            if ((neighbor == null) || !neighbor.hasBridgeSpan()) {
                 continue;
             }
             int backDirection = (spanDirection + 3) % 6;
@@ -10623,7 +10639,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         for (Coords coords : validBridgeSelectionHexes) {
             highlightData.put(coords, 0); // 0 = walkable range color
         }
-        clientgui.showMovementEnvelope(convInfantry, highlightData, GEAR_LAND);
+        clientgui.showMovementEnvelope(convInfantry, highlightData, GEAR_LAND, Map.of());
         setStatusBarText(Messages.getString(statusBarKey));
     }
 

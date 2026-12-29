@@ -16,6 +16,7 @@ import megamek.common.board.BoardFile;
 import megamek.common.board.BuildingInteriors;
 import megamek.common.board.BuildingVolumes;
 import megamek.common.board.Coords;
+import megamek.common.board.SurfaceDemo;
 import megamek.common.units.Terrains;
 import megamek.common.util.BoardUtilities;
 import org.junit.jupiter.api.Test;
@@ -304,15 +305,15 @@ class BoardEditorAuthoredBuildingTest {
         editor.command(new Command(Action.OBJECT_VALUE, "scale", "1.25"), null);
         var enlarged = members(editor.board(), object.id());
         assertTrue(enlarged.size() > original.size());
-        assertEquals(4, enlarged.values().stream().mapToInt(Integer::intValue).max().orElseThrow());
+        assertEquals(7, enlarged.values().stream().mapToInt(Integer::intValue).max().orElseThrow());
 
         editor.command(new Command(Action.OBJECT_VALUE, "stretchX", "1.5"), null);
         editor.command(new Command(Action.OBJECT_VALUE, "stretchY", ".8"), null);
         editor.command(new Command(Action.OBJECT_VALUE, "stretchZ", "2"), null);
         var stretched = members(editor.board(), object.id());
         assertNotEquals(enlarged.keySet(), stretched.keySet());
-        // The dish remains a prop: only the three-level structural roof scales to 7.5 levels.
-        assertEquals(8, stretched.values().stream().mapToInt(Integer::intValue).max().orElseThrow());
+        // The dish adds no building height: the five-level roof scales to 12.5 levels.
+        assertEquals(13, stretched.values().stream().mapToInt(Integer::intValue).max().orElseThrow());
         editor.save(dir.resolve("scaled-hpg.board2"));
         Board loaded = BoardFile.read(dir.resolve("scaled-hpg.board2"));
         var saved = loaded.getHex(anchor).getDecorations().getFirst();
@@ -321,8 +322,10 @@ class BoardEditorAuthoredBuildingTest {
         assertEquals(.8, saved.stretch().y());
         assertEquals(2, saved.stretch().z());
         assertEquals(stretched, members(loaded, object.id()));
+        var decks = BuildingVolumes.decks(anchor, saved, BuildingVolumes.covers(anchor, saved, loaded.getWidth(), loaded.getHeight(), loaded::getHex), loaded::getHex);
+        assertEquals(decks, SurfaceDemo.decks(loaded));
         for (Coords cell : original.keySet()) {
-            if (!stretched.containsKey(cell)) { assertNull(loaded.getHex(cell).getBuildingReference()); }
+            if (!stretched.containsKey(cell) && !decks.containsKey(cell)) { assertNull(loaded.getHex(cell).getBuildingReference()); }
         }
         for (int i = 0; i < 3; i++) { editor.command(new Command(Action.UNDO), null); }
         assertEquals(enlarged, members(editor.board(), object.id()));
@@ -344,7 +347,7 @@ class BoardEditorAuthoredBuildingTest {
         assertEquals(1.25, object.scale());
         assertEquals(1.5, object.stretch().x());
         assertEquals(.8, object.stretch().y());
-        assertEquals(4, members(editor.board(), object.id()).values().stream().mapToInt(Integer::intValue).max().orElseThrow());
+        assertEquals(7, members(editor.board(), object.id()).values().stream().mapToInt(Integer::intValue).max().orElseThrow());
     }
 
     @Test void belowHalfHexCoverageKeepsPlacementWithoutGameplayAndCanBeEnlargedAgain(@TempDir Path dir) throws Exception {
@@ -512,14 +515,15 @@ class BoardEditorAuthoredBuildingTest {
         }
     }
 
+    /** The heights of a placement's building hexes; its other hexes have its walkable surface alone. */
     private static Map<Coords, Integer> members(Board board, String id) {
         Map<Coords, Integer> result = new LinkedHashMap<>();
         for (int x = 0; x < board.getWidth(); x++) {
             for (int y = 0; y < board.getHeight(); y++) {
                 Coords at = new Coords(x, y); var hex = board.getHex(at);
                 if (hex.getBuildingReference() != null && hex.getBuildingReference().id().equals(id)) {
-                    assertTrue(hex.containsTerrain(Terrains.BUILDING));
-                    result.put(at, hex.terrainLevel(Terrains.BLDG_ELEV));
+                    assertTrue(hex.containsTerrain(Terrains.BUILDING) || hex.hasSurfaceDeck());
+                    if (hex.containsTerrain(Terrains.BUILDING)) { result.put(at, hex.terrainLevel(Terrains.BLDG_ELEV)); }
                 }
             }
         }

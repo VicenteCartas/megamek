@@ -115,9 +115,10 @@ public class InfantryMovementTest extends GameBoardTestCase {
 
             assertTrue(movePath.isMoveLegal(), "Infantry can climb into a building hex paying just 1 like a mek would");
 
+            // One level up to the building's hex; its roof is two up, more than infantry can change (TW p.48).
             assertMovePathElevations(movePath,
                   ExpectedElevation.of(0, "Starts on ground level 0"),
-                  ExpectedElevation.of(1, "Moving climbing to building hex, level 1"));
+                  ExpectedElevation.of(0, "Moving climbing to building hex, level 1, its ground floor"));
         }
 
         @Test
@@ -131,7 +132,8 @@ public class InfantryMovementTest extends GameBoardTestCase {
                         "other than the one on the same level it is on, unless it is " +
                         "jump-capable");
 
-            assertMovePathElevations(movePath, ExpectedElevation.of(1, "Moving climbing to building hex, level 0"));
+            assertMovePathElevations(movePath,
+                  ExpectedElevation.of(0, "Moving climbing to building hex, level 1, its ground floor"));
         }
 
         @Test

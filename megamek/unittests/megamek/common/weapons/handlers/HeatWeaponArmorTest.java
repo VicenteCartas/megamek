@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -67,7 +68,7 @@ class HeatWeaponArmorTest {
           throws Exception {
         RulesManager originalRules = Game.rulesManager;
         try (var dice = mockStatic(Compute.class, CALLS_REAL_METHODS)) {
-            TWGameManager manager = new TWGameManager();
+            TWGameManager manager = managerWithoutServer();
             Game game = manager.getGame();
             Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
             game.setBoard(Board.createEmptyBoard(2, 1));
@@ -113,7 +114,7 @@ class HeatWeaponArmorTest {
           throws Exception {
         RulesManager originalRules = Game.rulesManager;
         try (var dice = mockStatic(Compute.class, CALLS_REAL_METHODS)) {
-            TWGameManager manager = new TWGameManager();
+            TWGameManager manager = managerWithoutServer();
             Game game = manager.getGame();
             Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
             game.setBoard(Board.createEmptyBoard(2, 1));
@@ -157,7 +158,7 @@ class HeatWeaponArmorTest {
     void heatMeetsTheArmorBeforeTheHitsOwnDamage(String weaponName, boolean core, int expectedHeat) throws Exception {
         RulesManager originalRules = Game.rulesManager;
         try (var dice = mockStatic(Compute.class, CALLS_REAL_METHODS)) {
-            TWGameManager manager = new TWGameManager();
+            TWGameManager manager = managerWithoutServer();
             Game game = manager.getGame();
             Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
             // Under TW a flamer deals heat along with damage only with this option (Core always)
@@ -194,7 +195,7 @@ class HeatWeaponArmorTest {
     void aFlamerHeatsAMekWhoseBuildingAbsorbsTheDamage() throws Exception {
         RulesManager originalRules = Game.rulesManager;
         try {
-            TWGameManager manager = spy(new TWGameManager());
+            TWGameManager manager = managerWithoutServer();
             doReturn(new Vector<Report>()).when(manager).damageBuilding(any(), anyInt(), any());
             Game game = manager.getGame();
             // Under Core a flamer always deals heat along with its damage
@@ -216,6 +217,13 @@ class HeatWeaponArmorTest {
         } finally {
             Game.rulesManager = originalRules;
         }
+    }
+
+    /** A handler shows its attack to every player; no server runs here to send that. */
+    private static TWGameManager managerWithoutServer() {
+        TWGameManager manager = spy(new TWGameManager());
+        doNothing().when(manager).send(anyInt(), any());
+        return manager;
     }
 
     private static Mek deployMek(Game game, int x) {

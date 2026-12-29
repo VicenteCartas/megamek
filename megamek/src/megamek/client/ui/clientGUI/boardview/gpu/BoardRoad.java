@@ -177,7 +177,7 @@ final class BoardRoad {
         static Node of(Hex hex) {
             if (hex == null) { return null; }
             int exits = hex.containsTerrain(Terrains.ROAD) ? hex.getTerrain(Terrains.ROAD).getExits() & 63 : 0;
-            boolean plain = rendered(hex) && !hex.containsTerrain(Terrains.BRIDGE)
+            boolean plain = rendered(hex) && !hex.hasBridgeSpan()
                   && !hex.containsTerrain(Terrains.ULTRA_SUBLEVEL);
             return new Node(exits, hex.floor(), plain,
                   plain && capture(hex) == Kind.PAVED && RailRoute.groundSides(hex) == 0 && !SingleLane.single(hex));
@@ -249,7 +249,7 @@ final class BoardRoad {
      */
     static boolean rendered(Hex hex) {
         return capture(hex) != Kind.NONE && (!HexTile.liquid(hex) || !BoardLiquid.capture(hex).molten()
-              && !hex.containsTerrain(Terrains.ICE) && !hex.containsTerrain(Terrains.BRIDGE));
+              && !hex.containsTerrain(Terrains.ICE) && !hex.hasBridgeSpan());
     }
 
     /**

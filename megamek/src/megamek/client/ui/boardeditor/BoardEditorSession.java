@@ -411,6 +411,8 @@ public final class BoardEditorSession {
     private final Game game = new Game();
     private final BoardEditorBlueprint blueprint;
     private final ArrayDeque<Edit> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
+    /** While every authored building bakes again ({@link #bakeBuildings}). */
+    private boolean rebake;
     private final Map<Coords, Hex> stroke = new LinkedHashMap<>();
     private final java.util.Set<Coords> painted = new java.util.HashSet<>();
     private final Map<Coords, WayLayer> wayLayers = new LinkedHashMap<>();
@@ -668,7 +670,8 @@ public final class BoardEditorSession {
                 // The structures objects stand on; a canopy holds none.
                 String receiver = Set.of("bridge", "building", "industrial", "fuelTank").contains(component.receiver())
                       ? component.receiver() : "";
-                boolean derived = component.id().equals("building") && hex.getBuildingReference() != null;
+                boolean derived = component.id().equals("building") && hex.getBuildingReference() != null
+                      || component.id().equals("bridge") && hex.hasSurfaceDeck();
                 levels.add(new Level(component.id(), false, ground + value.getLevel(), derived ? ground + value.getLevel() : ground + field.min(),
                       derived ? ground + value.getLevel() : ground + Math.max(field.max(), value.getLevel()), receiver));
             }
@@ -1654,15 +1657,13 @@ public final class BoardEditorSession {
         int target = levelHeight ? pressed + wayOffset : wayOffset > 0 ? footing + wayOffset
               : previous == null ? pressed : previous.level();
         boolean up = levelHeight || wayOffset > 0 || previous != null && previous.deck();
-        boolean deck = hex.hasBridge();
+        boolean deck = wayDeck(hex), structure = hex.containsAnyTerrainOf(Terrains.BUILDING, Terrains.FUEL_TANK) || hex.hasSurfaceDeck();
         int deckLevel = deck ? BridgeSpan.deck(hex) : ground;
         if (bridge) {
             if (bank && dry && !deck && Math.abs(ground - target) <= 1) {
                 return new WayLayer(WaySurface.GROUND, ground, "");
             }
-            if (hex.containsAnyTerrainOf(Terrains.BUILDING, Terrains.FUEL_TANK)) {
-                return refused(target, "BoardEditor.way.structure");
-            }
+            if (structure) { return refused(target, "BoardEditor.way.structure"); }
             if (deck && Math.abs(deckLevel - target) > 1) { return deckRefusal(at, deckLevel, target); }
             if (footing > target) { return refused(target, "BoardEditor.way.rising"); }
             return new WayLayer(deck ? WaySurface.DECK : WaySurface.NEW, deck ? deckLevel : target, "");
@@ -1678,9 +1679,7 @@ public final class BoardEditorSession {
         }
         if (!levelHeight && wayOffset == 0 && !dry) { target = Math.max(target, ground); }
         if (deck) { return deckRefusal(at, deckLevel, target); }
-        if (hex.containsAnyTerrainOf(Terrains.BUILDING, Terrains.FUEL_TANK)) {
-            return refused(target, "BoardEditor.way.structure");
-        }
+        if (structure) { return refused(target, "BoardEditor.way.structure"); }
         if (!dry || ground < target) { return new WayLayer(WaySurface.NEW, target, ""); }
         return refused(target, "BoardEditor.way.rising");
     }
@@ -1693,9 +1692,12 @@ public final class BoardEditorSession {
         return new WayLayer(WaySurface.REFUSED, target, Messages.getString("BoardEditor.way.oneDeck", at.getBoardNum(), deck));
     }
 
+    /** Whether the hex has a deck that can carry roads and rails; an authored building's surface carries none. */
+    private static boolean wayDeck(Hex hex) { return hex.hasBridge() && !hex.hasSurfaceDeck(); }
+
     private int pressLevel(Coords at, String receiver) {
         Hex hex = board().getHex(at);
-        return "bridge".equals(receiver) && hex.hasBridge() ? BridgeSpan.deck(hex) : hex.getLevel();
+        return "bridge".equals(receiver) && wayDeck(hex) ? BridgeSpan.deck(hex) : hex.getLevel();
     }
 
     /** Bridge cards and every way replay the same path, with its actual pointer receivers and one undo boundary. */
@@ -1915,7 +1917,9 @@ public final class BoardEditorSession {
         if (!wayOwner(type).isEmpty()) { appearance(hex, wayOwner(type), null); }
     }
 
+    /** Removing a surface of an authored building detaches the hex, as removing its building does ({@link #removeComponent}). */
     private static void removeDeck(Hex hex) {
+        if (hex.hasSurfaceDeck()) { hex.setBuildingReference(null); }
         hex.removeBridge();
         appearance(hex, "bridge", null); appearance(hex, "bridgeRoad", null); appearance(hex, "bridgeRail", null);
     }
@@ -1978,10 +1982,10 @@ public final class BoardEditorSession {
         wayReceivers.putIfAbsent(at, receiver == null ? "ground" : receiver);
         Coords press = wayReceivers.keySet().iterator().next();
         Hex first = stroke.getOrDefault(press, board().getHex(press));
-        int pressed = "bridge".equals(wayReceivers.get(press)) && first.hasBridge() ? BridgeSpan.deck(first) : first.getLevel();
+        int pressed = "bridge".equals(wayReceivers.get(press)) && wayDeck(first) ? BridgeSpan.deck(first) : first.getLevel();
         WayLayer previous = wayLayers.get(routePaintFrom);
         WayLayer layer = wayLayer(at, receiver, previous, pressed, false, false);
-        if (bridge && hex.hasBridge()) { layer = new WayLayer(WaySurface.DECK, BridgeSpan.deck(hex), ""); }
+        if (bridge && wayDeck(hex)) { layer = new WayLayer(WaySurface.DECK, BridgeSpan.deck(hex), ""); }
         wayLayers.put(at, layer);
         if (layer.refused()) { strokeNotice = layer.notice(); return; }
         int type = bridge ? Terrains.BRIDGE : brushComponent.equals("road")
@@ -2667,7 +2671,7 @@ public final class BoardEditorSession {
     }
 
     private void requireBridge() {
-        require(selected != null && board().getHex(selected).containsTerrain(Terrains.BRIDGE), Messages.getString("BoardEditor.selectBridgeFirst"));
+        require(selected != null && wayDeck(board().getHex(selected)), Messages.getString("BoardEditor.selectBridgeFirst"));
     }
 
     /** Retypes each hex of the bridge span at {@code start} ({@link #structure}) from its stored type ({@code type}). */
@@ -4050,6 +4054,25 @@ public final class BoardEditorSession {
         singleLaneRuns();
     }
 
+    /**
+     * Bakes every authored building of the document again, as one undo step: a model may have changed since the board was
+     * saved. Returns the number of hexes that changed.
+     */
+    public int bakeBuildings() {
+        rebake = true;
+        for (int y = 0; y < board().getHeight(); y++) {
+            for (int x = 0; x < board().getWidth(); x++) {
+                Coords at = new Coords(x, y);
+                if (board().getHex(at).getDecorations().stream().anyMatch(o -> BuildingVolumes.of(o.asset()).present())) { beginHexEdit(at); }
+            }
+        }
+        if (stroke.isEmpty()) { rebake = false; return 0; }
+        try { finishStroke(); } finally { rebake = false; }
+        Edit edit = undo.peek();
+        return (int) edit.before().entrySet().stream()
+              .filter(entry -> !BoardFile.hexNode(entry.getValue()).equals(BoardFile.hexNode(edit.after().get(entry.getKey())))).count();
+    }
+
     /** Placement or ground edits rebake coverage; appearance edits and collapse keep the saved gameplay state. */
     private void authoredBuildings() {
         // Erasing any authored member removes the owning placement too. A collapsed member retains its reference,
@@ -4071,7 +4094,7 @@ public final class BoardEditorSession {
             for (var object : board().getHex(at).getDecorations()) {
                 after.put(object.id(), Map.entry(at, object));
             }
-            if (stroke.get(at).getLevel() != board().getHex(at).getLevel()) {
+            if (rebake || stroke.get(at).getLevel() != board().getHex(at).getLevel()) {
                 board().getHex(at).getDecorations().stream().filter(o -> BuildingVolumes.of(o.asset()).present())
                       .forEach(o -> groundChanges.add(o.id()));
                 var ref = board().getHex(at).getBuildingReference();
@@ -4119,8 +4142,10 @@ public final class BoardEditorSession {
                         : new Hex(0, "building:2;bldg_cf:60;bldg_elev:3;bldg_basement_type:1", null));
             for (Coords at : members.keySet()) {
                 change(at, hex -> {
+                    if (hex.hasSurfaceDeck()) { removeDeck(hex); }
                     // A destroyed member keeps its ruin and rubble where it fell; only its reference goes.
                     if (hex.getRuin(Terrains.BUILDING) != null) { hex.setBuildingReference(null); return; }
+                    if (hex.getRuin(Terrains.BRIDGE) != null) { hex.removeRuins(); }
                     removeComponent(hex, definition);
                     hex.removeTerrain(Terrains.BLDG_INTERIORS);
                 });
@@ -4138,29 +4163,55 @@ public final class BoardEditorSession {
     }
 
     /**
-     * Gives an authored placement the hexes it covers ({@code only}: of these, or all). Placements may overlap: a hex
-     * another one holds goes to whichever has more of its roof over it, on equal shares the taller, then the holder.
-     * The other keeps its model and its remaining hexes.
+     * Gives an authored placement the hexes it covers ({@code only}: of these, or all), with its building, its walkable
+     * surface ({@link BuildingVolumes#decks}) or both. Placements may overlap: a hex another one holds goes to whichever
+     * has more of its roof over it, on equal shares the taller, then the holder. The other keeps its model and its
+     * remaining hexes. A surface alone takes no hex another placement holds, and none with a building or bridge of its own.
      */
     private void claimBuildingHexes(String id, Coords anchor, BoardDecoration object, Map<Coords, Hex> members, Hex template,
           Set<Coords> only, Set<String> rebuilt) {
         var definition = blueprint.component("building");
         rebuilt.add(id);
-        for (var member : covers(anchor, object).entrySet()) {
-            Coords at = member.getKey();
+        var covers = covers(anchor, object);
+        var decks = BuildingVolumes.decks(anchor, object, covers, board()::getHex);
+        Set<Coords> claimed = new LinkedHashSet<>(covers.keySet());
+        claimed.addAll(decks.keySet());
+        for (Coords at : claimed) {
             if (only != null && !only.contains(at)) { continue; }
-            var holder = board().getHex(at).getBuildingReference();
+            var cover = covers.get(at);
+            Integer deck = decks.get(at);
+            Hex held = board().getHex(at);
+            var holder = held.getBuildingReference();
+            if (cover == null && (holder != null || wayDeck(held) || held.containsAnyTerrainOf(Terrains.BUILDING, Terrains.FUEL_TANK))) { continue; }
             if (holder != null && !holder.id().equals(id)) {
-                if (!outweighs(member.getValue(), holder, at)) { continue; }
+                if (!outweighs(cover, holder, at)) { continue; }
                 rebuilt.add(holder.id());
             }
-            Hex previous = members.get(at), source = previous != null && previous.containsTerrain(Terrains.BUILDING) ? previous : template;
+            Hex previous = members.get(at);
+            // A pattern for the building alone: a deck over it is not copied with it.
+            Hex source = (previous != null && previous.containsTerrain(Terrains.BUILDING) ? previous : template).duplicate();
+            source.removeBridge();
+            // A collapsed part of a member hex stays down; one it did not have before stands.
+            boolean stands = previous == null || previous.containsTerrain(Terrains.BUILDING)
+                  || previous.hasSurfaceDeck() && previous.getRuin(Terrains.BUILDING) == null;
+            boolean deckStands = previous == null || previous.hasSurfaceDeck()
+                  || previous.containsTerrain(Terrains.BUILDING) && previous.getRuin(Terrains.BRIDGE) == null;
             change(at, hex -> {
-                if (previous == null || previous.containsTerrain(Terrains.BUILDING)) {
+                if (hex.hasSurfaceDeck()) { removeDeck(hex); }
+                if (cover != null && stands) {
                     paintFields(hex, source, definition);
                     BuildingInteriors.set(hex, BuildingInteriors.choice(source));
                     hex.addTerrain(new Terrain(Terrains.BUILDING, source.terrainLevel(Terrains.BUILDING), true, 0));
-                    hex.addTerrain(new Terrain(Terrains.BLDG_ELEV, member.getValue().height()));
+                    hex.addTerrain(new Terrain(Terrains.BLDG_ELEV, cover.height()));
+                }
+                if (deck != null && deckStands && !hex.hasBridge()) {
+                    boolean own = previous != null && previous.hasSurfaceDeck();
+                    hex.addTerrain(new Terrain(Terrains.BRIDGE, own ? previous.terrainLevel(Terrains.BRIDGE)
+                          : source.terrainLevel(Terrains.BUILDING), true, 0));
+                    hex.addTerrain(new Terrain(Terrains.BRIDGE_CF, own ? previous.terrainLevel(Terrains.BRIDGE_CF)
+                          : source.terrainLevel(Terrains.BLDG_CF)));
+                    hex.addTerrain(new Terrain(Terrains.BRIDGE_ELEV, deck));
+                    appearance(hex, "bridge", HexAppearance.SURFACE_DECK);
                 }
                 hex.setBuildingReference(new BuildingVolumes.Reference(id, anchor));
             });
@@ -4204,27 +4255,52 @@ public final class BoardEditorSession {
               : new Hex(0, "building:2;bldg_cf:60;bldg_elev:3;bldg_basement_type:1", null);
     }
 
-    /** A placement's hexes connect to its own other hexes, whichever ones its neighbours won. */
+    /**
+     * A placement's hexes connect to its own other hexes, whichever ones its neighbours won, and to those its model would
+     * have beyond the sheet's edge: they join the same model on the sheet beside it, and a finished map closes the rest
+     * ({@link Board#closeOffBoardBuildingExits}).
+     */
     private void authoredExits(Set<String> rebuilt) {
+        Map<BuildingVolumes.Reference, Map<Integer, Set<Coords>>> beyond = new LinkedHashMap<>();
         for (int x = 0; x < board().getWidth(); x++) {
             for (int y = 0; y < board().getHeight(); y++) {
                 Coords at = new Coords(x, y);
                 Hex hex = board().getHex(at);
                 var reference = hex.getBuildingReference();
-                var building = hex.getTerrain(Terrains.BUILDING);
-                if (reference == null || building == null || !rebuilt.contains(reference.id())) { continue; }
-                int sides = 0;
-                for (int side = 0; side < 6; side++) {
-                    Coords next = at.translated(side);
-                    var other = board().contains(next) ? board().getHex(next).getBuildingReference() : null;
-                    if (other != null && other.id().equals(reference.id())) { sides |= 1 << side; }
-                }
-                int exits = sides, level = building.getLevel();
-                if (building.getExits() != exits || !building.hasExitsSpecified()) {
-                    change(at, current -> current.addTerrain(new Terrain(Terrains.BUILDING, level, true, exits)));
+                if (reference == null || !rebuilt.contains(reference.id())) { continue; }
+                for (int type : new int[] { Terrains.BUILDING, Terrains.BRIDGE }) {
+                    Terrain part = hex.getTerrain(type);
+                    if (part == null || type == Terrains.BRIDGE && !hex.hasSurfaceDeck()) { continue; }
+                    int sides = 0;
+                    for (int side = 0; side < 6; side++) {
+                        Coords next = at.translated(side);
+                        boolean joined;
+                        if (board().contains(next)) {
+                            Hex other = board().getHex(next);
+                            joined = other.getBuildingReference() != null && other.getBuildingReference().id().equals(reference.id())
+                                  && (type == Terrains.BRIDGE ? other.hasSurfaceDeck() : !other.hasSurfaceDeck() || other.containsTerrain(type));
+                        } else { joined = beyond.computeIfAbsent(reference, this::membersBeyond).get(type).contains(next); }
+                        if (joined) { sides |= 1 << side; }
+                    }
+                    int exits = sides, level = part.getLevel();
+                    if (part.getExits() != exits || !part.hasExitsSpecified()) {
+                        change(at, current -> current.addTerrain(new Terrain(type, level, true, exits)));
+                    }
                 }
             }
         }
+    }
+
+    /** The hexes beyond the edge that a placement's building and its surface would cover on ground as high as its own. */
+    private Map<Integer, Set<Coords>> membersBeyond(BuildingVolumes.Reference reference) {
+        Hex anchor = board().getHex(reference.anchor());
+        var object = anchor.getDecorations().stream().filter(o -> o.id().equals(reference.id())).findFirst().orElse(null);
+        if (object == null) { return Map.of(Terrains.BUILDING, Set.of(), Terrains.BRIDGE, Set.of()); }
+        Hex ground = new Hex((int) Math.round(object.placement().level(anchor)));
+        java.util.function.Function<Coords, Hex> outside = at -> at.equals(reference.anchor()) ? anchor : board().contains(at) ? null : ground;
+        var covers = BuildingVolumes.covers(reference.anchor(), object, outside);
+        return Map.of(Terrains.BUILDING, covers.keySet(),
+              Terrains.BRIDGE, BuildingVolumes.decks(reference.anchor(), object, covers, outside).keySet());
     }
 
     /** Connecting a building drops its pivot and replaces core-only authored artwork with its generic modular kit. */
@@ -4395,6 +4471,7 @@ public final class BoardEditorSession {
 
     private void addComponent(Hex hex, BoardEditorBlueprint.Component definition) {
         if (!definition.present().isEmpty() && definition.isPresent(name -> hex.containsTerrain(Terrains.getType(name)))) { return; }
+        require(!hex.hasSurfaceDeck() || !Set.of("building", "fuelTank").contains(definition.id()), Messages.getString("BoardEditor.way.structure"));
         for (String token : definition.defaults().split(";")) {
             if (!token.isBlank()) { Terrain terrain = new Terrain(token); if (!hex.containsTerrain(terrain.getType())) { hex.addTerrain(terrain); } }
         }
@@ -4418,7 +4495,7 @@ public final class BoardEditorSession {
         int type = Terrains.getType(name); require(type > 0, "Unknown terrain " + name);
         if (type == Terrains.BUILDING && (hex.terrainLevel(Terrains.BUILDING) == BuildingType.WALL.getTypeValue()
               || value == BuildingType.WALL.getTypeValue())) { return; }
-        if (type == Terrains.BLDG_ELEV && hex.getBuildingReference() != null) { return; }
+        if (type == Terrains.BLDG_ELEV && hex.getBuildingReference() != null || type == Terrains.BRIDGE_ELEV && hex.hasSurfaceDeck()) { return; }
         // A gun emplacement is one level high, as the rules build it (TestBuilding).
         if (type == Terrains.BLDG_ELEV && value != 1
               && hex.terrainLevel(Terrains.BLDG_CLASS) == megamek.common.units.IBuilding.GUN_EMPLACEMENT) {
@@ -4735,7 +4812,9 @@ public final class BoardEditorSession {
         source.getRuins().forEach(ruin -> target.addRuin(new Terrain(ruin)));
         target.setLevel(source.getLevel()); target.setTheme(source.getTheme()); target.setAppearance(source.getAppearance());
         target.setDecorations(BoardDecoration.copies(source.getDecorations()));
+        // A copied hex has no share of the model, whose walkable surface goes with it.
         target.setBuildingReference(null);
+        if (target.hasSurfaceDeck()) { removeDeck(target); }
     }
     private static void require(boolean valid, String message) { if (!valid) { throw new IllegalArgumentException(message); } }
 }

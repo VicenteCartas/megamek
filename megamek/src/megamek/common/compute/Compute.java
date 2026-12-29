@@ -6471,6 +6471,13 @@ public class Compute {
             return false;
         }
 
+        // An authored building's walkable surface is no pavement, nor is it the end of a road
+        if (srcHex.hasSurfaceDeck() && srcHex.isOnDeck(moveStep.getElevation())) {
+            return false;
+        }
+        final boolean bridgeOut = srcHex.containsTerrainExit(Terrains.BRIDGE, src2destDir) && !srcHex.hasSurfaceDeck();
+        final boolean bridgeIn = destHex.containsTerrainExit(Terrains.BRIDGE, dest2srcDir) && !destHex.hasSurfaceDeck();
+
         // We may be moving in the same hex.
         if (src.equals(dest)
               && (srcHex.hasPavement())) {
@@ -6484,20 +6491,18 @@ public class Compute {
               || (destHex.containsTerrainExit(Terrains.ROAD,
               dest2srcDir)
               && destHex.hasPavedRoad())
-              || (destHex.containsTerrainExit(
-              Terrains.BRIDGE, dest2srcDir) && moveStep.climbMode()))) {
+              || (bridgeIn && moveStep.climbMode()))) {
             result = true;
         }
         // See if the source hex has a road or bridge (and the entity is on the
         // bridge) that exits into the destination hex, and the dest hex has
         // pavement or a corresponding exit to the src hex
         else if (((srcHex.containsTerrainExit(Terrains.ROAD, src2destDir) && srcHex.hasPavedRoad())
-              || (srcHex.containsTerrainExit(Terrains.BRIDGE, src2destDir)
+              || (bridgeOut
               && (moveStep.getElevation() == srcHex
               .terrainLevel(Terrains.BRIDGE_ELEV))))
               && ((destHex.containsTerrainExit(Terrains.ROAD, dest2srcDir) && destHex.hasPavedRoad())
-              || (destHex.containsTerrainExit(Terrains.BRIDGE,
-              dest2srcDir) && moveStep.climbMode())
+              || (bridgeIn && moveStep.climbMode())
               || destHex
               .containsTerrain(Terrains.PAVEMENT))) {
             result = true;

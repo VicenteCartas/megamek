@@ -27,7 +27,7 @@ import org.megamek.render.math.Vector3;
 /**
  * A connected building kit generated from its JSON spec (a file under {@code models/buildings}: a standard kit's
  * {@code standard/<class>-<weight>.json}, a look's {@code <look>/<look>.json}) in place of a GLB: its {@code style}
- * ({@link HabitatKit}, {@link BayKit}) and pieces GLB, what its variants share ({@code shared}), its roofs by name
+ * ({@code bays}: {@link BayKit}) and pieces GLB, what its variants share ({@code shared}), its roofs by name
  * ({@code roofs}) and its named {@code variants}, the first the default
  * ({@link megamek.common.board.TilesetScenery#kitVariants}), each dressing its footprint's walls with the modelled
  * pieces of the pieces GLB, as the nodes a kit GLB holds ({@link ConnectedKit}).
@@ -40,7 +40,7 @@ final class GeneratedKit {
 
     private GeneratedKit() { }
 
-    /** A role's module for one footprint piece at a level of detail, cut to its corner: by twin ("", "-bend", "-closed-N"). */
+    /** A role's module for one footprint piece at a level of detail, cut to its corner: by twin ("", "-closed-N"). */
     interface Module {
         Map<String, GeneratedMesh> build(String role, KitOutline.Piece piece, int lod, String node);
     }
@@ -69,27 +69,11 @@ final class GeneratedKit {
             var modelled = RigidGlb.loadLods(new RigidGlb.Source(pieces, false),
                   new File(Configuration.dataDir(), "models").toPath(), levels);
             String name = spec.getName().replaceFirst("\\.json$", "");
-            String style = chosen.path("style").asText();
-            KitDoors.Frame doors;
-            List<RigidGlb.Data> lods;
-            switch (style) {
-                case "habitat" -> {
-                    var habitat = JSON.treeToValue(chosen, HabitatKit.Spec.class);
-                    lods = HabitatKit.lods(habitat, modelled, square, name, footprintScale);
-                    doors = new KitDoors.Frame(square, habitat.lone().bandEnd(), footprintScale, habitat.cornerRadius(),
-                          habitat.cornerSegments(), habitat.largeDoor(), modelled, Map.of());
-                }
-                case "bays" -> {
-                    var bays = JSON.treeToValue(chosen, BayKit.Spec.class);
-                    var storeys = new ConcurrentHashMap<String, BayKit.Storey>();
-                    lods = BayKit.lods(bays, modelled, square, name, footprintScale, storeys);
-                    doors = new KitDoors.Frame(square, bays.bandEnd(), footprintScale, bays.cornerRadius(),
-                          bays.cornerSegments(), bays.largeDoor(), modelled, Map.copyOf(storeys));
-                }
-                default -> throw new IllegalArgumentException("a kit's style is habitat or bays, not " + style);
-            }
-            var kit = ConnectedKit.load(List.copyOf(lods)).withDoors(doors);
-            return style.equals("bays") ? seated(kit) : kit;
+            var bays = JSON.treeToValue(chosen, BayKit.Spec.class);
+            var storeys = new ConcurrentHashMap<String, BayKit.Storey>();
+            List<RigidGlb.Data> lods = BayKit.lods(bays, modelled, square, name, footprintScale, storeys);
+            return seated(ConnectedKit.load(List.copyOf(lods)).withDoors(new KitDoors.Frame(square, bays.bandEnd(), footprintScale,
+                  bays.cornerRadius(), bays.cornerSegments(), bays.largeDoor(), modelled, Map.copyOf(storeys))));
         } catch (IOException | RuntimeException failure) {
             throw new IllegalArgumentException("Cannot read building kit " + spec + ": " + failure.getMessage(), failure);
         }
@@ -129,8 +113,7 @@ final class GeneratedKit {
             } catch (IOException | RuntimeException unreadable) {
                 return Footprint.EMPTY;
             }
-            JsonNode lone = chosen.path("lone");
-            double bandEnd = chosen.path("bandEnd").asDouble(lone.path("bandEnd").asDouble(0));
+            double bandEnd = chosen.path("bandEnd").asDouble(0);
             String[] names = KitOutline.DIRECTIONS;
             List<String> wanted = new ArrayList<>();
             if (links == 0 || !square && Integer.bitCount(links) == 1) {
@@ -228,6 +211,9 @@ final class GeneratedKit {
      * colours as linear tints.
      */
     static JsonNode resolved(JsonNode file, String name, boolean vaulted) {
+        if (!file.path("style").asText().equals("bays")) {
+            throw new IllegalArgumentException("a kit's style is bays, not " + file.path("style").asText());
+        }
         ObjectNode own = (ObjectNode) variant(file.path("variants"), name);
         JsonNode shared = file.path("shared");
         ObjectNode result = JSON.createObjectNode();
@@ -250,19 +236,15 @@ final class GeneratedKit {
             result.set("fittings", fittings.isArray()
                   ? JSON.createObjectNode().<ObjectNode>set("square", fittings).set("angled", fittings) : fittings);
         }
-        if (file.path("style").asText().equals("bays")) {
-            Map<String, JsonNode> defaults = new HashMap<>();
-            for (String key : RUN_DEFAULTS) {
-                JsonNode value = result.remove(key);
-                if (value != null) { defaults.put(key, value); }
-            }
-            ObjectNode modules = result.putObject("modules");
-            for (String role : ROLES) { runs(modules, role, own.path(role), shared.path(role), defaults); }
-            runs(modules, "roof", roof.remove("runs"), null, defaults);
-            result.set("roof", roof);
-        } else {
-            result.setAll(roof);
+        Map<String, JsonNode> defaults = new HashMap<>();
+        for (String key : RUN_DEFAULTS) {
+            JsonNode value = result.remove(key);
+            if (value != null) { defaults.put(key, value); }
         }
+        ObjectNode modules = result.putObject("modules");
+        for (String role : ROLES) { runs(modules, role, own.path(role), shared.path(role), defaults); }
+        runs(modules, "roof", roof.remove("runs"), null, defaults);
+        result.set("roof", roof);
         return linear(result);
     }
 
@@ -402,7 +384,7 @@ final class GeneratedKit {
         static final Equipment NONE = new Equipment(List.of(), null, 1, 1);
 
         /** {@code halfLength}: the lone hex's, against which a compact building's outline is measured. */
-        static Equipment of(HabitatKit.Fittings fittings, boolean square, IntToDoubleFunction deck, float footprintScale,
+        static Equipment of(BayKit.Fittings fittings, boolean square, IntToDoubleFunction deck, float footprintScale,
               double halfLength) {
             return fittings == null ? NONE : new Equipment(fittings.of(square), deck, footprintScale,
                   KitOutline.loneHalfLength(square, footprintScale) / halfLength);

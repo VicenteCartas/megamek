@@ -145,25 +145,18 @@ public class ChargeAttackAction extends DisplacementAttackAction {
         // will end up in
         // the target's hex
 
-        // If the charge is coming across a bridge, we want the elevation above the
-        // bridge rather
-        // than the underlying terrain.
+        // Across a bridge deck the charge ends on the target's deck or ground when a step leads there, else it passes
+        // over or beneath the target.
         final int attackerElevation;
-        if (srcHex.containsTerrain(Terrains.BRIDGE)
-              && (elevation >= srcHex.getTerrain(Terrains.BRIDGE_ELEV).getLevel())) {
-            attackerElevation = elevation + targHex.getLevel() - srcHex.getTerrain(Terrains.BRIDGE_ELEV).getLevel();
+        if (srcHex.isOnDeck(elevation) || targHex.isOnDeck(target.getElevation())) {
+            int start = srcHex.getLevel() + elevation;
+            int end = targHex.getLevel() + (targHex.isOnDeck(target.getElevation()) ? target.getElevation() : 0);
+            attackerElevation = Math.abs(start - end) <= attackingEntity.getMaxElevationChange() ? end : start;
         } else {
             attackerElevation = elevation + targHex.getLevel();
         }
         final int attackerHeight = attackerElevation + attackingEntity.height();
-        final int targetElevation;
-        if (targHex.containsTerrain(Terrains.BRIDGE)
-              && (target.getElevation() >= targHex.getTerrain(Terrains.BRIDGE_ELEV).getLevel())) {
-            targetElevation = target.getElevation() + targHex.getLevel()
-                  - targHex.getTerrain(Terrains.BRIDGE_ELEV).getLevel();
-        } else {
-            targetElevation = target.getElevation() + targHex.getLevel();
-        }
+        final int targetElevation = target.getElevation() + targHex.getLevel();
         final int targetHeight = targetElevation + target.getHeight();
         IBuilding bldg = game.getBoard().getBuildingAt(getTargetPos());
         ToHitData toHit;

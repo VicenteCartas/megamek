@@ -215,9 +215,12 @@ final class BoardFeatures {
         Hex anchor = reference == null || board == null ? null : board.apply(reference.anchor());
         BoardDecoration authored = anchor == null ? null : anchor.getDecorations().stream()
               .filter(d -> d.id().equals(reference.id()) && BuildingVolumes.of(d.asset()).present()).findFirst().orElse(null);
-        if (authored != null && hex.containsTerrain(Terrains.BUILDING)) {
-            result.add(new BoardScene.Feature(authored.asset(), 0, 0, 0, 1, hex.terrainLevel(Terrains.BLDG_ELEV),
-                  (float) authored.placement().level(anchor), BoardScene.FeatureKind.BUILDING, 0, false, authored));
+        // Where only the building's surface passes over the hex, its ground is open and keeps its own cover.
+        boolean surface = HexAppearance.surfaceDeck(hex.getAppearance()), building = hex.containsTerrain(Terrains.BUILDING);
+        if (authored != null && (building || surface && hex.hasBridge())) {
+            result.add(new BoardScene.Feature(authored.asset(), 0, 0, 0, 1,
+                  hex.terrainLevel(building ? Terrains.BLDG_ELEV : Terrains.BRIDGE_ELEV), (float) authored.placement().level(anchor),
+                  building ? BoardScene.FeatureKind.BUILDING : BoardScene.FeatureKind.PROP, 0, false, authored));
         }
         for (var structure : structureModels.entrySet()) {
             if (structure.getKey() == Terrains.BUILDING && authored != null) { continue; }
@@ -245,7 +248,8 @@ final class BoardFeatures {
                   0, structure.getKey() == Terrains.BUILDING && ruin != null
                         ? ruin.ruin() : BoardScene.Ruin.NONE));
         }
-        addBridge(hex, result);
+        // The model draws its own surface. Without the model's file, a plain deck shows where units can stand.
+        if (authored == null || !surface) { addBridge(hex, result); }
         result.addAll(BoardMetalDeposits.capture(hex, coords));
         if (hex.containsTerrain(Terrains.SOLARIS_ELEVATOR)) {
             // The lift's walls are no terrain feature of its own: they stand only where the hex rises above a neighbour.
@@ -1578,7 +1582,8 @@ final class BoardFeatures {
         int count = teeth ? (ultra ? 24 : 10) : felled ? (ultra ? 12 : 9) : ultra ? 18 : 9;
         List<BoardRoad> roads = nearbyWays(hex, coords, board);
         // A fallen span's landings and piers still stand where its deck ran (Hex#getRuins).
-        var span = hex.containsTerrain(Terrains.BRIDGE) ? hex.getTerrain(Terrains.BRIDGE) : hex.getRuin(Terrains.BRIDGE);
+        var span = HexAppearance.surfaceDeck(hex.getAppearance()) ? null
+              : hex.containsTerrain(Terrains.BRIDGE) ? hex.getTerrain(Terrains.BRIDGE) : hex.getRuin(Terrains.BRIDGE);
         int exits = span == null ? 0 : span.getExits();
         BoardRoad bridge = span == null ? null : BoardRoad.clearance(coords, exits);
         Predicate<BoardScene.Feature> clear = feature -> {

@@ -43,7 +43,15 @@ final class BayKit {
      */
     record Spec(String name, String style, String pieces, List<double[]> lone, double bandEnd, Slab roof, Slab floors,
                 Sidewalk sidewalk, Map<String, List<Run>> modules, double cornerRadius, int cornerSegments,
-                HabitatKit.Fittings fittings, boolean varyBays, KitDoors.Style largeDoor, boolean hull) { }
+                Fittings fittings, boolean varyBays, KitDoors.Style largeDoor, boolean hull) { }
+
+    /**
+     * The roofs' fittings by footprint: the layouts a hex picks from, each naming pieces of the pieces GLB and where each
+     * stands on the roof about the hex's middle (x, y and a turn in degrees, none without), y along the building.
+     */
+    record Fittings(List<Map<String, List<double[]>>> square, List<Map<String, List<double[]>>> angled) {
+        List<Map<String, List<double[]>>> of(boolean isSquare) { return isSquare ? square : angled; }
+    }
 
     /**
      * A flat surface over the piece: a board material, {@code repeat} units a repeat on the board's axes (a flat roof's
@@ -52,10 +60,23 @@ final class BayKit {
      * a planted bed just under it, so the glass shows a greenhouse rather than the ground down a seam; with
      * {@code aviationLights} (a roof), aviation obstruction lights on its convex corners ({@link GeneratedKit#lights}).
      * {@code tint}: a flat roof's linear tint (none: the material as it is).
+     * {@code way}: the one way a wide hall's flat roof runs on the board, whatever each hex's links (none: along the building).
+     * {@code trench}: a sunk way through such a roof (none: level).
      */
     record Slab(String material, double repeat, double inset, double[] heights, boolean underlay, boolean aviationLights, Vault vault,
-          float[] tint) {
+          float[] tint, double[] way, Trench trench) {
         double height(int lod) { return heights[Math.min(lod, heights.length - 1)]; }
+    }
+
+    /**
+     * Where a flat roof lies {@code depth} lower: each hex's part more than {@code from} units off its middle
+     * {@code towards} a way (a unit vector on the board). Two rows of a hall, each with its own, part between them.
+     */
+    record Trench(double[] towards, double from, double depth) {
+        /** The side of the trench's edge where the roof is sunk, or the other. */
+        GeneratedMesh.Keep side(boolean sunk) {
+            return (x, y) -> (x * towards[0] + y * towards[1] - from) * (sunk ? 1 : -1);
+        }
     }
 
     /**
@@ -248,9 +269,9 @@ final class BayKit {
         boolean turns = role.startsWith("roof") && !square && !seamed && !jointed && spec.roof().vault() == null
               && piece.direction() != null && piece.walls().isEmpty() && Integer.bitCount(links) == 2;
         for (int closed = links; closed > 0; closed = (closed - 1) & links) {
-            // Its new corners round like the kit's others.
-            var closedPiece = KitOutline.rounded(KitOutline.closed(piece, closed), spec.cornerRadius(),
-                  Math.max(1, spec.cornerSegments()));
+            // Its new corners round like the kit's others; a Square storey's closed side is its cap, square at its ends.
+            var closedPiece = KitOutline.closed(piece, closed);
+            if (!square) { closedPiece = KitOutline.rounded(closedPiece, spec.cornerRadius(), Math.max(1, spec.cornerSegments())); }
             if (storey) { storeys.put(node + "-closed-" + closed, new Storey(spec, closedPiece, closed)); }
             result.put("-closed-" + closed, module(spec, modelled, role, closedPiece, closed, lod,
                   square, footprintScale));
@@ -374,7 +395,9 @@ final class BayKit {
         // Seams part a roof's modules: each module's slab textured along it, not on the board's axes.
         double[] along = seamed ? axis(square, piece) : null;
         // Any other roof's deck runs along the building, as a real roof's courses follow its eaves: each run on its part.
-        List<Barrel> courses = top && !seamed && !crown ? barrels(square, piece) : null;
+        List<Barrel> courses = top && !seamed && !crown && slab.way() == null ? barrels(square, piece) : null;
+        double[] way = slab.way() == null ? NO_WAY : slab.way();
+        Trench trench = top ? slab.trench() : null;
         // A far hull hides its roof's body.
         boolean hidden = spec.hull() && lod > 0;
         for (var polygon : piece.polygons()) {
@@ -385,6 +408,14 @@ final class BayKit {
                     vault(result, slab, part, height, barrels(square, piece), lod);
                     continue;
                 }
+                if (trench != null) {
+                    var floor = KitOutline.clipped(part, List.of(trench.side(true)));
+                    if (!floor.isEmpty()) {
+                        flat(result, board(deck(slab)), floor, height - trench.depth(), slab.repeat(), way, true, slab.tint());
+                    }
+                    part = KitOutline.clipped(part, List.of(trench.side(false)));
+                    if (part.isEmpty()) { continue; }
+                }
                 if (along != null) {
                     flat(result, top ? deck(slab) : slab.material(), part, height, slab.repeat(), along, false, slab.tint());
                 } else if (courses != null) {
@@ -393,11 +424,11 @@ final class BayKit {
                         if (!own.isEmpty()) { flat(result, board(deck(slab)), own, height, slab.repeat(), barrel.axis(), true, slab.tint()); }
                     }
                 } else if (top) {
-                    flat(result, board(deck(slab)), part, height, slab.repeat(), NO_WAY, true, slab.tint());
+                    flat(result, board(deck(slab)), part, height, slab.repeat(), way, true, slab.tint());
                 } else {
                     flat(result, board(slab.material()) + GeneratedMesh.BUILDING_FLOOR, part, height, slab.repeat(), null);
                 }
-                if (top && !hidden) { result.slab(GeneratedMesh.BUILDING_BODY, part, height - 1.2, height, false); }
+                if (top && !hidden) { result.slab(GeneratedMesh.BUILDING_BODY, part, height - (trench == null ? 1.2 : trench.depth()), height, false); }
                 // A glass roof's underlay: the biodome's planted bed, which the sun lights through the glass.
                 if (top && slab.underlay()) { flat(result, board(BoardMultiHexBuilding.GARDEN), part, height - .3, 24, null); }
             }
@@ -1133,16 +1164,6 @@ final class BayKit {
      * {@code barrels} over its own part: its facets between the eaves, level outside them, sheeting textured along it
      * and round its girth, a dark underside, and its ribs.
      */
-    /**
-     * {@code slab}'s vault over a whole {@code piece} from {@code base}, every wall of it filled up to the vault: a hall's
-     * roof for a kit that lays its own walls (HabitatKit).
-     */
-    static void hall(GeneratedMesh result, Slab slab, KitOutline.Piece piece, boolean square, double base, int lod) {
-        List<Barrel> barrels = barrels(square, piece);
-        for (var polygon : piece.polygons()) { vault(result, slab, polygon, base, barrels, lod); }
-        for (var wall : piece.walls()) { gable(result, slab.vault(), wall, base, barrels, lod); }
-    }
-
     private static void vault(GeneratedMesh result, Slab slab, List<double[]> polygon, double base, List<Barrel> barrels, int lod) {
         Vault vault = slab.vault();
         double area = 0;

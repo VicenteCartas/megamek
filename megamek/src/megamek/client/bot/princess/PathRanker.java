@@ -964,8 +964,9 @@ public abstract class PathRanker implements IPathRanker {
         // If we're jumping onto a building, make sure it can support our weight.
         if (path.isJumping()) {
             final Coords finalCoords = path.getFinalCoords();
-            Optional<IBuilding> building = game.getBuildingAt(finalCoords, path.getFinalBoardId());
-            if (building.isEmpty()) {
+            final IBuilding building = game.getBoard(path.getFinalBoardId())
+                  .getStructureUnder(finalCoords, path.getFinalElevation());
+            if (building == null) {
                 return false;
             }
 
@@ -974,9 +975,10 @@ public abstract class PathRanker implements IPathRanker {
             double mass = path.getEntity().getWeight() + 10;
 
             // Add the mass of anyone else standing in/on this building; the mover is already in mass.
-            mass += owner.getMassOfAllInBuilding(game, finalCoords, path.getFinalBoardId(), path.getEntity());
+            mass += owner.getMassOfAllInBuilding(game, finalCoords, path.getFinalBoardId(), path.getFinalElevation(),
+                  path.getEntity());
 
-            return (mass > building.get().getCurrentCF(finalCoords));
+            return (mass > building.getCurrentCF(finalCoords));
         }
 
         // If we're not jumping, check each building to see if it will collapse if it
@@ -1005,14 +1007,14 @@ public abstract class PathRanker implements IPathRanker {
             }
 
             for (Coords pos : occupiedHexes) {
-                final IBuilding building = game.getBoard(step.getBoardId()).getBuildingAt(pos);
+                final IBuilding building = game.getBoard(step.getBoardId()).getStructureUnder(pos, step.getElevation());
                 if (building == null) {
                     continue;
                 }
 
                 // Add the mass of anyone else standing in/on this building. The mover is already in mass, and a
                 // unit starting on a bridge must not count its own weight twice (issue #9574).
-                double fullMass = mass + owner.getMassOfAllInBuilding(game, pos, step.getBoardId(), entity);
+                double fullMass = mass + owner.getMassOfAllInBuilding(game, pos, step.getBoardId(), step.getElevation(), entity);
 
                 if (fullMass > building.getCurrentCF(pos)) {
                     return true;

@@ -45,6 +45,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import jakarta.annotation.Nullable;
 import megamek.client.ui.clientGUI.GUIPreferences;
@@ -168,6 +169,7 @@ public class Board implements Serializable {
      * Building data structures.
      */
     private final Vector<IBuilding> buildings = new Vector<>();
+    private boolean walkableSurfaces;
     private transient Hashtable<Coords, IBuilding> bldgByCoords = new Hashtable<>();
 
     protected transient Vector<BoardListener> boardListeners = new Vector<>();
@@ -476,26 +478,32 @@ public class Board implements Serializable {
     }
 
     /**
-     * Closes building connections beyond the finished game or preview map. Call only after all sheets and rotations
-     * have been assembled, before publishing the board. Source sheets and editor documents retain their authored exits.
+     * Closes the connections of buildings and their walkable surfaces beyond the finished game or preview map, and joins
+     * the parts of one building that came with several sheets ({@link BuildingVolumes#joinParts}). Call only after all
+     * sheets and rotations have been assembled, before publishing the board. Source sheets and editor documents retain
+     * their authored exits.
      * No building is rebuilt: removing off-board exits changes neither its membership nor its current damage.
      */
     public void closeOffBoardBuildingExits() {
+        BuildingVolumes.joinParts(this);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 Hex hex = getHex(x, y);
-                Terrain building = hex == null ? null : hex.getTerrain(Terrains.BUILDING);
-                if (building == null || (building.getExits() & ~63) != 0) {
-                    // Legacy values above the six directional bits select artwork, not connections.
-                    continue;
-                }
-                int exits = building.getExits();
-                for (int direction = 0; direction < 6; direction++) {
-                    if (!contains(Coords.xInDir(x, y, direction), Coords.yInDir(x, y, direction))) {
-                        exits &= ~(1 << direction);
+                if (hex == null) { continue; }
+                for (Terrain structure : new Terrain[] { hex.getTerrain(Terrains.BUILDING),
+                                                         hex.hasSurfaceDeck() ? hex.getTerrain(Terrains.BRIDGE) : null }) {
+                    if (structure == null || (structure.getExits() & ~63) != 0) {
+                        // Legacy values above the six directional bits select artwork, not connections.
+                        continue;
                     }
+                    int exits = structure.getExits();
+                    for (int direction = 0; direction < 6; direction++) {
+                        if (!contains(Coords.xInDir(x, y, direction), Coords.yInDir(x, y, direction))) {
+                            exits &= ~(1 << direction);
+                        }
+                    }
+                    structure.setExits(exits);
                 }
-                building.setExits(exits);
             }
         }
     }
@@ -506,13 +514,15 @@ public class Board implements Serializable {
     protected void initializeAll(final @Nullable List<String> errors) {
         // Initialize all buildings.
         buildings.removeAllElements();
+        walkableSurfaces = false;
         if (bldgByCoords == null) {
             bldgByCoords = new Hashtable<>();
         } else {
             bldgByCoords.clear();
         }
-        // Walk through the hexes, creating buildings.
+        // Walk through the hexes, creating buildings. A deck can pass over a building: each is found by its own terrain.
         BuildingIndex index = new BuildingIndex();
+        Set<Coords> found = new HashSet<>(), decks = new HashSet<>();
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 // Does this hex contain a building?
@@ -520,13 +530,14 @@ public class Board implements Serializable {
                 if ((curHex != null) && (curHex.containsTerrain(Terrains.BUILDING))) {
                     // Yup, but is it a repeat?
                     Coords coords = new Coords(x, y);
-                    if (!bldgByCoords.containsKey(coords)) {
+                    if (!found.contains(coords)) {
 
                         // Nope. Try to create an object for the new building.
                         try {
                             IBuilding bldg = new BuildingTerrain(coords, this, Terrains.BUILDING,
                                                                  BasementType.getType(curHex.terrainLevel(Terrains.BLDG_BASEMENT_TYPE)));
                             addBuildingToBoard(bldg, index);
+                            found.addAll(bldg.getCoordsList());
                         } catch (IllegalArgumentException exception) {
                             // Log the error and remove the building from the board.
                             if (errors == null) {
@@ -542,12 +553,13 @@ public class Board implements Serializable {
                 if ((curHex != null) && (curHex.containsTerrain(Terrains.FUEL_TANK))) {
                     // Yup, but is it a repeat?
                     Coords coords = new Coords(x, y);
-                    if (!bldgByCoords.containsKey(coords)) {
+                    if (!found.contains(coords)) {
                         // Nope. Try to create an object for the new building.
                         try {
                             int magnitude = curHex.getTerrain(Terrains.FUEL_TANK_MAGN).getLevel();
                             FuelTank bldg = new FuelTank(coords, this, Terrains.FUEL_TANK, magnitude);
                             addBuildingToBoard(bldg, index);
+                            found.addAll(bldg.getCoordsList());
                         } catch (IllegalArgumentException exception) {
                             // Log the error and remove the fuel tank from the board.
                             if (errors == null) {
@@ -563,11 +575,12 @@ public class Board implements Serializable {
                 if ((curHex != null) && curHex.containsTerrain(Terrains.BRIDGE)) {
                     // Yup, but is it a repeat?
                     Coords coords = new Coords(x, y);
-                    if (!bldgByCoords.containsKey(coords)) {
+                    if (!decks.contains(coords)) {
                         // Nope. Try to create an object for the new building.
                         try {
                             IBuilding bldg = new BuildingTerrain(coords, this, Terrains.BRIDGE, BasementType.NONE);
                             addBuildingToBoard(bldg, index);
+                            decks.addAll(bldg.getCoordsList());
                         } catch (IllegalArgumentException exception) {
                             // Log the error and remove the bridge from the board.
                             if (errors == null) {
@@ -1806,7 +1819,8 @@ public class Board implements Serializable {
     }
 
     /**
-     * Get the building at the given coordinates.
+     * Get the building at the given coordinates: the building, not the bridge deck, where one passes over the other
+     * ({@link #getBridgeAt}).
      *
      * @param coords the <code>Coords</code> being examined.
      * @return a <code>Building</code> object, if there is one at the given coordinates, otherwise a
@@ -1814,6 +1828,40 @@ public class Board implements Serializable {
      */
     public @Nullable IBuilding getBuildingAt(Coords coords) {
         return bldgByCoords.get(coords);
+    }
+
+    /** The bridge, or other deck of the bridge class, whose deck the hex has ({@link Terrains#BRIDGE}); null without one. */
+    public @Nullable IBuilding getBridgeAt(Coords coords) {
+        Hex hex = getHex(coords);
+        if ((hex == null) || !hex.hasBridge()) {
+            return null;
+        }
+        IBuilding named = getBuildingAt(coords);
+        return (named != null) && (named.getBldgClass() == IBuilding.BRIDGE) ? named
+              : getBuildingsAt(coords).stream().filter(building -> building.getBldgClass() == IBuilding.BRIDGE).findFirst().orElse(null);
+    }
+
+    /** Whether the board was given a walkable surface of an authored building ({@link Hex#hasSurfaceDeck}), standing or not. */
+    public boolean hasWalkableSurfaces() {
+        return walkableSurfaces;
+    }
+
+    /**
+     * The structure that carries what is at the elevation: the deck for something on or over it ({@link Hex#isOverDeck}),
+     * otherwise the building ({@link #getBuildingAt(Coords)}); null beneath a deck with no building.
+     */
+    public @Nullable IBuilding getStructureUnder(Coords coords, int elevation) {
+        IBuilding bridge = getBridgeAt(coords);
+        if ((bridge != null) && getHex(coords).isOverDeck(elevation)) {
+            return bridge;
+        }
+        IBuilding building = getBuildingAt(coords);
+        return building == bridge ? null : building;
+    }
+
+    /** What an event that strikes the whole hex reaches: the building ({@link #getBuildingAt(Coords)}) and a deck over it. */
+    public List<IBuilding> getStructuresAt(Coords coords) {
+        return Stream.of(getBuildingAt(coords), getBridgeAt(coords)).filter(Objects::nonNull).distinct().toList();
     }
 
     /** All authored volumes at a coordinate, including structures inside an open-space enclosure. */
@@ -1855,13 +1903,12 @@ public class Board implements Serializable {
      * Collapse a vector of building hexes.
      *
      * @param coords the <code>Vector</code> of {@link Coords} objects to be collapsed.
+     * @param id     which structure falls in them ({@link IBuilding#getId}); null for the one the board names there
      */
-    public void collapseBuilding(Vector<Coords> coords) {
-        // Walk through the vector of coords.
-        Enumeration<Coords> loop = coords.elements();
-        while (loop.hasMoreElements()) {
-            final Coords other = loop.nextElement();
-            collapseBuilding(other);
+    public void collapseBuilding(Vector<Coords> coords, @Nullable Integer id) {
+        for (Coords other : coords) {
+            collapseBuilding(id == null ? getBuildingAt(other)
+                  : getBuildingsAt(other).stream().filter(building -> building.getId() == id).findFirst().orElse(null), other);
         }
     }
 
@@ -1889,11 +1936,15 @@ public class Board implements Serializable {
             return;
         }
         int collapsedBase = megamek.common.units.BuildingElevation.base(bldg, coords);
+        boolean deck = bldg.getBldgClass() == IBuilding.BRIDGE;
         bldg.removeHex(coords);
         bldgByCoords.remove(coords);
         refreshBuildingAt(coords);
         if (bldgByCoords.containsKey(coords)) {
-            if (bldg.getBldgClass() == IBuilding.BRIDGE) {
+            if (bldg instanceof BuildingTerrain && getBuildingsAt(coords).stream()
+                  .noneMatch(other -> (other.getBldgClass() == IBuilding.BRIDGE) == deck)) {
+                curHex.ruinStructure(deck);
+            } else if (deck) {
                 curHex.removeTerrain(Terrains.BRIDGE);
                 curHex.removeTerrain(Terrains.BRIDGE_CF);
                 curHex.removeTerrain(Terrains.BRIDGE_ELEV);
@@ -1914,6 +1965,11 @@ public class Board implements Serializable {
         int type = curHex.terrainLevel(Terrains.BUILDING);
         type = Math.max(type, curHex.terrainLevel(Terrains.BRIDGE));
         type = Math.max(type, curHex.terrainLevel(Terrains.FUEL_TANK));
+
+        // The deck and the building of one authored model leave a ruin each, whichever falls first.
+        if (curHex.getBuildingReference() != null) {
+            curHex.ruinStructure(deck);
+        }
 
         // The structure's terrains leave the hex for its ruin under rubble that matches the building type: a destroyed
         // bridge section drops its field-repair badge and the road and rail on its deck with it, and per TW 176 a
@@ -1967,17 +2023,18 @@ public class Board implements Serializable {
             // Remove the building from the building map
             bldgByCoords.remove(coords);
 
-            // Remove all building-related terrain
-            curHex.removeTerrain(Terrains.BUILDING);
-            curHex.removeTerrain(Terrains.BLDG_CF);
-            curHex.removeTerrain(Terrains.BLDG_ELEV);
-            curHex.removeTerrain(Terrains.BLDG_CLASS);
-            curHex.removeTerrain(Terrains.BLDG_ARMOR);
-            curHex.removeTerrain(Terrains.BLDG_BASEMENT_TYPE);
+            // Remove its terrain; a deck's is apart from that of a building under it.
             if (localBuilding.getBldgClass() == IBuilding.BRIDGE) {
                 curHex.removeTerrain(Terrains.BRIDGE);
                 curHex.removeTerrain(Terrains.BRIDGE_CF);
                 curHex.removeTerrain(Terrains.BRIDGE_ELEV);
+            } else {
+                curHex.removeTerrain(Terrains.BUILDING);
+                curHex.removeTerrain(Terrains.BLDG_CF);
+                curHex.removeTerrain(Terrains.BLDG_ELEV);
+                curHex.removeTerrain(Terrains.BLDG_CLASS);
+                curHex.removeTerrain(Terrains.BLDG_ARMOR);
+                curHex.removeTerrain(Terrains.BLDG_BASEMENT_TYPE);
             }
             refreshBuildingAt(coords);
             restoreBuildingTerrain(coords);
@@ -2010,8 +2067,10 @@ public class Board implements Serializable {
             localBuilding.setHeight(receivedBuilding.getHeight(coords), coords);
             localBuilding.getInternalBuilding().copyFloorState(localBuilding.boardToRelative(coords),
                   receivedBuilding.getFloorState(coords));
-            localBuilding.setBasement(coords,
-                                      BasementType.getType(getHex(coords).terrainLevel(Terrains.BLDG_BASEMENT_TYPE)));
+            if (localBuilding.getBldgClass() != IBuilding.BRIDGE) {
+                localBuilding.setBasement(coords,
+                                          BasementType.getType(getHex(coords).terrainLevel(Terrains.BLDG_BASEMENT_TYPE)));
+            }
             localBuilding.setBasementCollapsed(coords, receivedBuilding.getBasementCollapsed(coords));
             localBuilding.setDemolitionCharges(receivedBuilding.getDemolitionCharges());
         }
@@ -2151,6 +2210,10 @@ public class Board implements Serializable {
      */
     public void setBridgeCF(int value) {
         for (IBuilding bldg : buildings) {
+            // Neither the building under a bridge nor the walkable surface of an authored building is one.
+            if (bldg.getBldgClass() != IBuilding.BRIDGE || bldg instanceof BuildingTerrain terrain && terrain.isSurface()) {
+                continue;
+            }
             for (Enumeration<Coords> coords = bldg.getCoords(); coords.hasMoreElements(); ) {
                 Coords c = coords.nextElement();
                 Hex h = getHex(c);
@@ -2751,7 +2814,10 @@ public class Board implements Serializable {
      * index of the building list, kept with the list here: the add walks the building's own hexes and nothing more.
      */
     private void addBuildingToBoard(IBuilding bldg, @Nullable BuildingIndex index) {
-        if (bldg instanceof BuildingTerrain terrain) { terrain.reconcileTerrainData(this); }
+        if (bldg instanceof BuildingTerrain terrain) {
+            terrain.reconcileTerrainData(this);
+            walkableSurfaces |= terrain.isSurface();
+        }
         int existing = index == null ? buildings.indexOf(bldg) : index.positions.getOrDefault(bldg, -1);
         if (existing < 0) {
             buildings.addElement(bldg);
@@ -2786,8 +2852,13 @@ public class Board implements Serializable {
         return building.getBldgClass() != IBuilding.WALL && building.getBldgClass() != IBuilding.FENCE;
     }
 
-    /** Of two buildings at the hex, in list order, the one the map names there: the higher roof, the first on a tie. */
+    /**
+     * Of two buildings at the hex, in list order, the one the map names there: the map's own building before the map's
+     * own deck over it, otherwise the higher roof, the first on a tie.
+     */
     private static IBuilding mapped(IBuilding first, IBuilding later, Coords coords) {
+        boolean firstDeck = first.getBldgClass() == IBuilding.BRIDGE, laterDeck = later.getBldgClass() == IBuilding.BRIDGE;
+        if (firstDeck != laterDeck && first instanceof BuildingTerrain && later instanceof BuildingTerrain) { return firstDeck ? later : first; }
         return megamek.common.units.BuildingElevation.roof(later, coords)
               > megamek.common.units.BuildingElevation.roof(first, coords) ? later : first;
     }
@@ -2809,7 +2880,9 @@ public class Board implements Serializable {
         var bridge = getBuildingsAt(coords).stream().filter(building -> building.getBldgClass() == IBuilding.BRIDGE)
               .max(java.util.Comparator.comparingInt(building -> megamek.common.units.BuildingElevation.base(building, coords)))
               .orElse(null);
-        if (bridge != null) {
+        if (bridge instanceof BuildingTerrain && hex.hasBridge()) {
+            // A deck of the map itself still has its own terrain in the hex.
+        } else if (bridge != null) {
             int exits = 0;
             for (int side = 0; side < 6; side++) {
                 if (bridge.isIn(coords.translated(side))) { exits |= 1 << side; }
@@ -2824,6 +2897,7 @@ public class Board implements Serializable {
                     && building.getBldgClass() != IBuilding.WALL && building.getBldgClass() != IBuilding.FENCE)
               .max(java.util.Comparator.comparingInt(building -> megamek.common.units.BuildingElevation.roof(building, coords)))
               .orElse(null);
+        if (remaining instanceof BuildingTerrain && hex.containsTerrain(Terrains.BUILDING)) { return; }
         if (remaining != null && megamek.common.units.BuildingElevation.roof(remaining, coords) > 0) {
             hex.addTerrain(new Terrain(Terrains.BUILDING, remaining.getBuildingType().getTypeValue()));
             hex.addTerrain(new Terrain(Terrains.BLDG_CF, remaining.getCurrentCF(coords)));

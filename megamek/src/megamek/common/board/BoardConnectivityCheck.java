@@ -124,7 +124,7 @@ public final class BoardConnectivityCheck {
         if (hex.containsTerrain(Terrains.ROAD)) {
             checkRoadExits(board, hex, x, y, problems);
         }
-        if (hex.containsTerrain(Terrains.BRIDGE)) {
+        if (hex.hasBridgeSpan()) {
             checkBridgeEnds(board, hex, x, y, problems, notes);
         }
     }
@@ -143,7 +143,7 @@ public final class BoardConnectivityCheck {
             String there = neighbourName(x, y, direction);
             String side = DIRECTION_NAMES[direction];
             int directionBack = (direction + 3) % 6;
-            if (neighbour.containsTerrain(Terrains.BRIDGE) && !joinsGroundRoad(hex, neighbour)) {
+            if (neighbour.hasBridgeSpan() && !joinsGroundRoad(hex, neighbour)) {
                 checkRoadOntoBridge(hex, neighbour, directionBack, x, y, direction, problems);
             } else if (neighbour.containsTerrain(Terrains.ROAD)) {
                 // Includes a road that runs on under an overpass
@@ -208,7 +208,7 @@ public final class BoardConnectivityCheck {
                 continue;
             }
             Hex neighbour = board.getHexInDir(x, y, direction);
-            if ((neighbour == null) || neighbour.containsTerrain(Terrains.BRIDGE)) {
+            if ((neighbour == null) || neighbour.hasBridgeSpan()) {
                 // The bridge runs off the edge of the board, or its span continues
                 continue;
             }
@@ -257,7 +257,7 @@ public final class BoardConnectivityCheck {
      * @return {@code true} if a road may end against this hex: pavement, a bridge or a building
      */
     private static boolean continuesRoad(Hex hex) {
-        return hex.containsAnyTerrainOf(Terrains.PAVEMENT, Terrains.BRIDGE, Terrains.BUILDING, Terrains.FUEL_TANK);
+        return hex.hasBridgeSpan() || hex.containsAnyTerrainOf(Terrains.PAVEMENT, Terrains.BUILDING, Terrains.FUEL_TANK);
     }
 
     private static String hexName(int x, int y) {

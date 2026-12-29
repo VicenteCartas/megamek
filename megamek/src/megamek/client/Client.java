@@ -931,7 +931,7 @@ public class Client extends AbstractClient {
                 game.getBoard(boardId).collapseBuilding(building, coords);
             }
         } else {
-            game.getBoard(boardId).collapseBuilding(packet.getCoordsVector(0));
+            game.getBoard(boardId).collapseBuilding(packet.getCoordsVector(0), (Integer) packet.getObject(2));
         }
     }
 

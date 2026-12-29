@@ -340,7 +340,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
                         break;
                     }
                 }
-            } else if (tile.cover().reference() != null && !unpowered.get(i)) {
+            } else if (tile.cover().collapsed() && !unpowered.get(i)) {
                 // Authored buildings retain the original membership of their collapsed slices.
                 for (var member : GpuAuthoredBuilding.members(scene, tile.cover().reference())) {
                     unpowered.set(scene.index(member));
@@ -1748,7 +1748,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
 
     @Override
     public void beginStructure(BoardScene.Feature feature) {
-        building = feature.kind() == BoardScene.FeatureKind.BUILDING;
+        building = feature.kind() == BoardScene.FeatureKind.BUILDING || GpuAuthoredBuilding.share(feature);
         receiver = BoardFeatures.receiver(feature);
         buildingPaint = RigidGlb.buildingPaint(feature.colours());
     }

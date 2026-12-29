@@ -310,8 +310,6 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
             int firstFade = revision.fading().nextSetBit(0);
             int edgeRange = firstFade >= revision.trees().firstDraw() ? foliageRange : 0;
             boolean crust = revision.hasCrust();
-            boolean hasBuildings = revision.modelRanges().length != 0 && revision.picking().structures().stream()
-                  .anyMatch(group -> "building".equals(group.receiver()));
             float anisotropy = revision.picking().settings().switches().get(BoardSwitch.TERRAIN_ANISOTROPY);
             var sky = assets.horizon(revision);
             if (retain) {
@@ -360,8 +358,6 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                         modelVertex, early, 0, VK_FALSE, SOLID);
                   var cutouts = VulkanMeshPass.specialized(gpu, cache.handle(), target.renderPass(), materials,
                         modelVertex, fragment, 0, VK_FALSE, HOLES);
-                  var occluders = hasBuildings ? VulkanMeshPass.occluders(gpu, cache.handle(), target.renderPass(),
-                        materials, shader("depth-mesh.vert"), 0, VK_FALSE, SOLID) : null;
                   var foliage = revision.trees().firstDraw() == revision.meshDraws() ? null
                         : VulkanMeshPass.specialized(gpu, cache.handle(), target.renderPass(), materials,
                               modelVertex, fragment, foliageRange);
@@ -405,12 +401,12 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                               new VulkanBoardRenderer.Terrain(visibility, mesh, solids, roads, cover, models,
                                     cutouts, foliage, () -> VulkanMeshPass.primed(gpu, cache.handle(), target.renderPass(),
                                           materials, modelVertex, early, foliageRange),
-                                    impostors, fringe, occluders),
+                                    impostors, fringe),
                               new VulkanBoardRenderer.Liquids(volcanic, magma, shimmer, waves, ice, stillWater, water, spray),
                               glass, edges, paneEdges, new VulkanBoardRenderer.Actors(units, tokens, ghost, unitDepth),
                               shadow, depth, solidShadow, background, filters, weather, effects ? combat : null, damage),
                         offsets, retain ? assets.geometry : null)) {
-                board.prepareOcclusion();
+                board.prepareDepth(target.depthPass());
                 if (dynamic) { units.casualtyPass(gpu, cache.handle(), target, materials); }
                 target.releaseUnusedPipelines();
                 if (retain) {

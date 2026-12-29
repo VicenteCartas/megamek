@@ -107,20 +107,23 @@ final class GpuBoardClicks {
               BoardGeometry.Hit floor, GpuBattleStatus.Snapshot status, UnitPlayback playback) {
             if (coords == null) { return NONE; }
             float z = floor != null && floor.coords().equals(coords)
-                  ? ray.origin.z + ray.direction.z * (float) Math.sqrt(floor.distance()) : Float.NaN;
+                  ? BoardBridge.pointedZ(scene.tile(coords), ray.origin.z + ray.direction.z * (float) Math.sqrt(floor.distance()))
+                  : Float.NaN;
             if (entityId == Entity.NONE) { entityId = footprint(scene, coords, z, status, playback); }
             return new Pick(coords, entityId, z, onTerrain);
         }
     }
 
-    /** Only a placed unit can intercept a terrain pick on its own floor. */
+    /** Only a placed unit can intercept a terrain pick on its own floor, and on or beneath a building's surface as it stands. */
     private static int footprint(BoardScene scene, Coords coords, float floorZ, GpuBattleStatus.Snapshot status,
           UnitPlayback playback) {
         for (BoardScene.Unit unit : scene.units()) {
             if (!unit.footprint().contains(coords) || playback.destroyed(unit, playback.death(unit))
                   || UnitPlacement.placingPreview(unit, status)) { continue; }
-            if (!scene.tile(coords).building() || Float.isNaN(floorZ)
-                  || GpuLosResult.pointedLevel(floorZ) == Math.round(unit.location().elevation())) {
+            BoardScene.Tile tile = scene.tile(coords);
+            float elevation = unit.location().elevation();
+            if (Float.isNaN(floorZ) || (tile.building() ? GpuLosResult.pointedLevel(floorZ) == Math.round(elevation)
+                  : BoardBridge.onSurface(tile, floorZ) == BoardBridge.onSurface(tile, elevation * BoardGeometry.level()))) {
                 return unit.id();
             }
         }

@@ -35,9 +35,12 @@
 package megamek.common.units;
 
 import java.io.Serial;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
+import jakarta.annotation.Nullable;
 import megamek.common.Hex;
 import megamek.common.HexTarget;
 import megamek.common.Messages;
@@ -102,17 +105,18 @@ public class BuildingTarget implements Targetable {
      * @param coords - the <code>Coords</code> of the hex being targeted.
      * @param board  - the game's <code>Board</code> object.
      * @param nType  the target type
+     * @param deck   whether the target is the deck over the hex's building, see {@link #allAt}
      *
      * @throws IllegalArgumentException will be thrown if the given coordinates do not contain a building.
      */
-    protected void init(Coords coords, Board board, int nType) {
+    protected void init(Coords coords, Board board, int nType, boolean deck) {
         position = coords;
         boardId = board.getBoardId();
         type = nType;
-        id = HexTarget.locationToId(getBoardLocation());
+        id = deck ? HexTarget.deckToId(getBoardLocation()) : HexTarget.locationToId(getBoardLocation());
 
         // Get the building at the given coordinates.
-        IBuilding bldg = board.getBuildingAt(position);
+        IBuilding bldg = structure(board);
         if (bldg == null) {
             throw new IllegalArgumentException("No building at %s.".formatted(getBoardLocation()));
         }
@@ -135,7 +139,7 @@ public class BuildingTarget implements Targetable {
         // Note that height of 0 is a single story building.
         // Bridges are always height 0, and the BRIDGE_ELEV indicates the elevation
         Hex targetHex = board.getHex(position);
-        elevation = Math.max(-targetHex.depth(), targetHex.terrainLevel(Terrains.BRIDGE_ELEV));
+        elevation = -targetHex.depth();
         height = targetHex.terrainLevel(Terrains.BLDG_ELEV);
         if (height <= 0) {
             height = 0;
@@ -159,7 +163,24 @@ public class BuildingTarget implements Targetable {
      * @throws IllegalArgumentException will be thrown if the given coordinates do not contain a building.
      */
     public BuildingTarget(Coords coords, Board board, int nType) {
-        init(coords, board, nType);
+        init(coords, board, nType, false);
+    }
+
+    /** The structure of the target's hex that is meant: the building, or the deck over it ({@link #allAt}). */
+    public @Nullable IBuilding structure(Board board) {
+        return HexTarget.isDeck(id) ? board.getBridgeAt(position) : board.getBuildingAt(position);
+    }
+
+    /** Every structure of the hex as a target of its own: the building, and a deck over it. */
+    public static List<BuildingTarget> allAt(Coords coords, Board board, int nType) {
+        IBuilding building = board.getBuildingAt(coords);
+        List<BuildingTarget> targets = new ArrayList<>();
+        for (IBuilding structure : board.getStructuresAt(coords)) {
+            BuildingTarget target = new BuildingTarget();
+            target.init(coords, board, nType, structure != building);
+            targets.add(target);
+        }
+        return targets;
     }
 
     /** A single floor and hex for range and LOS checks on an aimed shot against a structure entity. */
@@ -174,8 +195,10 @@ public class BuildingTarget implements Targetable {
         name = building.getShortName() + " " + building.getLocationName(location);
     }
 
-    public BuildingTarget(Game game, BoardLocation boardLocation, int nType) {
-        init(boardLocation.coords(), game.getBoard(boardLocation.boardId()), nType);
+    /** The target with the id ({@link #getId()}). */
+    public BuildingTarget(Game game, int id, int nType) {
+        BoardLocation boardLocation = HexTarget.idToLocation(id);
+        init(boardLocation.coords(), game.getBoard(boardLocation.boardId()), nType, HexTarget.isDeck(id));
     }
 
     /**
@@ -189,7 +212,7 @@ public class BuildingTarget implements Targetable {
      * @throws IllegalArgumentException will be thrown if the given coordinates do not contain a building.
      */
     public BuildingTarget(Coords coords, Board board, boolean ignite) {
-        init(coords, board, ignite ? Targetable.TYPE_BLDG_IGNITE : Targetable.TYPE_BUILDING);
+        init(coords, board, ignite ? Targetable.TYPE_BLDG_IGNITE : Targetable.TYPE_BUILDING, false);
     }
 
     // Implementation of Targetable

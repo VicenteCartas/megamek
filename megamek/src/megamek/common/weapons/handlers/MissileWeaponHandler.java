@@ -65,6 +65,7 @@ import megamek.common.loaders.EntityLoadingException;
 import megamek.common.options.OptionsConstants;
 import megamek.common.rolls.Roll;
 import megamek.common.rolls.TargetRoll;
+import megamek.common.units.BuildingTarget;
 import megamek.common.units.Entity;
 import megamek.common.units.IBuilding;
 import megamek.common.units.Infantry;
@@ -697,7 +698,8 @@ public class MissileWeaponHandler extends AmmoWeaponHandler {
         }
 
         // Which building takes the damage?
-        IBuilding bldg = game.getBuildingAt(target.getPosition(), target.getBoardId()).orElse(null);
+        IBuilding bldg = target instanceof BuildingTarget structure ? structure.structure(game.getBoard(target.getBoardId()))
+              : game.getBuildingAt(target.getPosition(), target.getBoardId()).orElse(null);
         String number = numWeapons > 1 ? " (" + numWeapons + ")" : "";
         // Report weapon attack and its to-hit value.
         Report r = new Report(3115);

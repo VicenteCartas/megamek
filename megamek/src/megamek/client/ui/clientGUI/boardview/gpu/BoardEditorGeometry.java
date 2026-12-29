@@ -48,7 +48,7 @@ final class BoardEditorGeometry {
                 }
                 for (var feature : tile.features()) {
                     if (feature.decoration() != null) {
-                        Coords owner = feature.kind() == BoardScene.FeatureKind.BUILDING && GpuAuthoredBuilding.supports(feature)
+                        Coords owner = GpuAuthoredBuilding.share(feature)
                               ? tile.cover().reference().anchor() : tile.coords();
                         result.put(feature.decoration().id(), new Placement(owner, feature));
                     }

@@ -1449,7 +1449,8 @@ uvec3 packGround(uint tag, vec3 n, float turf, vec3 pigment, float rough, float 
     uvec3 c = uvec3(round(sqrt(pigment) * vec3(2047.0, 2047.0, 1023.0)));
     uvec3 share = uvec3(round(coverShares.xyz * vec3(15.0, 15.0, 7.0)));
     // The sun fades with the square of the occlusion, twice over.
-    uvec4 finish = uvec4(round(clamp(vec4(rough, occlusion * occlusion, reliefSun, turf), 0.0, 1.0) * vec4(127.0, 511.0, 255.0, 7.0)));
+    // Of 126 steps one begins at a roughness of 3/4, where local lights stop glinting (lavaLighting).
+    uvec4 finish = uvec4(round(clamp(vec4(rough, occlusion * occlusion, reliefSun, turf), 0.0, 1.0) * vec4(126.0, 511.0, 255.0, 7.0)));
     return uvec3(o.x | o.y << 11 | tag << 22 | finish.w << 26 | share.z << 29, c.r | c.g << 11 | c.b << 22,
           finish.x | finish.y << 7 | finish.z << 16 | share.x << 24 | share.y << 28);
 }
@@ -1460,12 +1461,25 @@ vec3 unpackGround(uvec3 kept, out float turf, out vec3 pigment, out vec3 orm) {
     turf = float(kept.x >> 26 & 7u) / 7.0;
     pigment = vec3(kept.y & 2047u, kept.y >> 11 & 2047u, kept.y >> 22) / vec3(2047.0, 2047.0, 1023.0);
     pigment *= pigment;
-    orm = vec3(sqrt(float(kept.z >> 7 & 511u) / 511.0), float(kept.z & 127u) / 127.0, 0.0);
+    orm = vec3(sqrt(float(kept.z >> 7 & 511u) / 511.0), float(kept.z & 127u) / 126.0, 0.0);
     reliefSun = float(kept.z >> 16 & 255u) / 255.0;
     coverShares.xyz = vec3(kept.z >> 24 & 15u, kept.z >> 28, kept.x >> 29) / vec3(15.0, 15.0, 7.0);
     coverShares.w = 1.0 - coverShares.x - coverShares.y - coverShares.z;
     return normalize(n);
 }
+#ifdef CRUST_PASS
+// Lava crust adds its glow and its share of the pixel. Red is by far the brightest.
+const vec3 GLOW_SPAN = vec3(1.0, .25, .01), GLOW_STEPS = vec3(2047.0, 1023.0, 31.0);
+uint packGlow(vec3 emission) {
+    uvec3 c = uvec3(round(sqrt(min(emission / GLOW_SPAN, 1.0)) * GLOW_STEPS));
+    return c.r | c.g << 11 | c.b << 21 | uint(round(volcanic * 63.0)) << 26;
+}
+vec3 unpackGlow(uint kept) {
+    volcanic = float(kept >> 26) / 63.0;
+    vec3 c = vec3(kept & 2047u, kept >> 11 & 1023u, kept >> 21 & 31u) / GLOW_STEPS;
+    return c * c * GLOW_SPAN;
+}
+#endif
 
 // The store does this after it has read its material back. The ordinary shader is faster when it does it on the way.
 void shoreLight(vec3 face, vec3 wx, vec3 wy) {
@@ -1497,7 +1511,7 @@ void main() {
     vec4 clip = u_view * point;
     gl_FragDepth = min(gl_FragCoord.z, clip.z / clip.w);
 #ifdef CAMERA_DEPTH
-    // Fixed-function bias skips a written depth. Leave the guard band of VulkanMeshPass.OCCLUDER_BIAS here.
+    // Fixed-function bias skips a written depth. Leave the guard band of VulkanMeshPass.PREPASS_BIAS here.
     gl_FragDepth = intBitsToFloat(max(4, floatBitsToInt(gl_FragDepth)) - 4);
 #endif
     lightPosition = inLight(point);
@@ -1647,7 +1661,7 @@ void main() {
         return;
     }
     vec2 rain = vec2(0.0);
-#ifdef CRUST_PASS
+#if defined(CRUST_PASS) && !defined(SOIL_PASS)
     prepareCrust(slopeNormal, V);
 #endif
     vec4 turf = vec4(0.0);
@@ -1672,6 +1686,9 @@ void main() {
     bool storing = !dryLight && u_store.x != 0 && projected && (mixed || tint.r >= 0.0), own = false, stored = false;
     uvec3 kept = uvec3(~0u);
     uint tag = 0u;
+#ifdef CRUST_PASS
+    uint glow = 0u;
+#endif
 #ifdef GROUND_STORE
     bool keeps = storing && u_storeKeeps != 0;
     ivec2 cell = ivec2(gl_FragCoord.xy) + u_store.xy, size = u_store.zw;
@@ -1691,9 +1708,17 @@ void main() {
     float hit = float(gl_HelperInvocation || own);
     hit = min(hit, hit + other.x * dFdxFine(hit));
     stored = min(hit, hit + other.y * dFdyFine(hit)) > .5;
-    if (own) { kept.yz = uvec2(u_ground[at + plane], u_ground[at + 2 * plane]); }
+    if (own) {
+        kept.yz = uvec2(u_ground[at + plane], u_ground[at + 2 * plane]);
+#ifdef CRUST_PASS
+        glow = u_ground[at + 3 * plane];
+#endif
+    }
 #endif
     if (!stored) {
+#ifdef CRUST_PASS
+    prepareCrust(normalize(direction), V);
+#endif
 #endif
     if (projected) {
         if (!mixed && u_wetness > 0.0) { rain = rainResponse(int(round(tint.a))); }
@@ -2154,7 +2179,6 @@ void main() {
 #ifdef CRUST_PASS
     volcanic = min(volcanic, 1.0);
     emission = heat;
-    if (max(heat.r, max(heat.g, heat.b)) > .05) { glowMark = 3.0; }
 #endif
 #ifdef SOIL_PASS
     if (hasFungus && natural && fungus > 0.0) {
@@ -2225,6 +2249,10 @@ void main() {
             orm.b *= 1.0 - scar.r;
         }
         vec2 scorch = groundScorches(world.xy) * exposed;
+#ifdef SOIL_PASS
+        // The scorch comes with the blast's front: until then this ground is not kept (VulkanGroundStore).
+        if (shockReached(world.xy) < 1.0) { moving = true; }
+#endif
         float severity = max(max(scorch.x, scorch.y), burned);
         if (severity > 0.0) {
             float top = smoothstep(.35, .65, face.z);
@@ -2486,19 +2514,37 @@ void main() {
         orm.r *= (1.0 - .5 * reliefSunk) * (1.0 - .45 * reliefSide);
         base.rgb *= 1.0 - .40 * reliefSide;
     }
+#ifdef CRUST_PASS
+        const bool embers = false;
+#else
+        bool embers = emission != vec3(0.0);
+#endif
         // Only its neighbours needed this pixel. A pan forth and back must not change it.
         if (own) { stored = true; }
-        // What moves under a resting view is computed in every frame, and so are rare metal and embers.
-        else if (storing && !moving && film == 0.0 && orm.b <= .002 && emission == vec3(0.0) && max(base.r, max(base.g, base.b)) <= 1.0) {
+        // What moves under a resting view is computed in every frame, and so are rare metal and glowing fungus.
+        else if (storing && !moving && film == 0.0 && orm.b <= .002 && !embers && max(base.r, max(base.g, base.b)) <= 1.0) {
             kept = packGround(tag, N, remainingTurf, base.rgb, boardRoughness(clamp(orm.g, MIN_ROUGHNESS, 1.0), variance), orm.r);
+#ifdef CRUST_PASS
+            glow = packGlow(emission);
+#endif
 #ifdef GROUND_STORE
             if (keeps) {
                 uint before = atomicExchange(u_ground[at], kept.x);
                 // Two surfaces in one plane share this pixel. The one drawn last shows, so compute both in every frame.
                 if (!seen && before != ~0u && (before >> 22 & 15u) == tag
-                      && uvec3(before, u_ground[at + plane], u_ground[at + 2 * plane]) != kept) { u_ground[at] = joint; }
+                      && (uvec3(before, u_ground[at + plane], u_ground[at + 2 * plane]) != kept
+#ifdef CRUST_PASS
+                            || u_ground[at + 3 * plane] != glow
+#endif
+                      )) { u_ground[at] = joint; }
                 u_ground[at + plane] = kept.y;
                 u_ground[at + 2 * plane] = kept.z;
+#ifdef CRUST_PASS
+                u_ground[at + 3 * plane] = glow;
+#else
+                // Ground beside lava crust shares the edge between them, and does not glow.
+                if (u_ground.length() > 3 * plane) { u_ground[at + 3 * plane] = 0u; }
+#endif
             }
 #endif
             stored = true;
@@ -2511,6 +2557,9 @@ void main() {
     // Read back even what was just computed: a pixel looks the same in every frame that shows it.
     if (stored) {
         N = unpackGround(kept, remainingTurf, base.rgb, orm);
+#ifdef CRUST_PASS
+        emission = unpackGlow(glow);
+#endif
         variance = 0.0;
     }
     if (projected && bankProfile.y == 0.0) { N = meadowNormal(N, world.xy / u_metre, pixelMetres, remainingTurf); }
@@ -2636,7 +2685,10 @@ void main() {
     // The editor composites card cutouts later. Opaque materials may carry height in the same channel.
     outColor = vec4(toDisplay(exposed(linear)), editorCard && surface.z > 0.0 ? base.a : 1.0);
     // The camera's glow (heat-sources.frag) has rules of its own for lamps and lit windows, two codes below opaque, and for
-    // lava, three below.
+    // lava, three below. Kept ground knows its lava only by now, and embers beside the crust are not lava.
+#ifdef CRUST_PASS
+    if (volcanic > 0.0 && max(emission.r, max(emission.g, emission.b)) > .05) { glowMark = 3.0; }
+#endif
     if (glowMark > 0.0) { outColor.a = 1.0 - glowMark / 255.0; }
 #endif
 #ifdef ROAD_PASS

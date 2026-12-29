@@ -64,7 +64,14 @@ final class VulkanCutaways {
         for (var unit : units) {
             for (var tile : picking.nearby(unit)) {
                 var building = buildings.get(tile.coords());
-                if (building == null || occupied.contains(building)) { continue; }
+                // What stands on a building's walkable surface is seen as it is, like on a roof.
+                if (building == null || occupied.contains(building) || BoardBridge.onSurface(tile, unit.min.z)) { continue; }
+                if (tile.cover().surface() > 0) {
+                    // Beneath the surface it is inside, however high the surface is above it. In the next hex it is not, though the
+                    // surface may reach over it.
+                    if (BoardGeometry.contains(tile.coords(), unit.getCenterX(), unit.getCenterY())) { occupied.add(building); }
+                    continue;
+                }
                 for (var box : building.footprints) {
                     if (box.intersects(unit)) {
                         occupied.add(building);

@@ -639,7 +639,10 @@ public class MoveStep implements Serializable {
 
         if (getType() == MoveStepType.DFA) {
             Hex hex = game.getBoard(boardId).getHex(getPosition());
-            setElevation(Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV)));
+            Targetable target = getTarget(game);
+            // A target on a bridge deck is as high as the deck, not as what is beneath it.
+            setElevation((target != null) && hex.isOnDeck(target.getElevation()) ? target.getElevation()
+                  : Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV)));
             // If we're DFA-ing, we want to be 1 above the level of the target. However, if that puts us in the
             // ground, we're instead 1 above the level of the hex right before the target.
             Hex hex2 = game.getBoard(boardId).getHex(prev.getPosition());
@@ -715,7 +718,16 @@ public class MoveStep implements Serializable {
                 int bridgeElev = hex.terrainLevel(Terrains.BRIDGE_ELEV);
                 // A jumping WiGE vehicle comes down one elevation above the bridge deck (TO:AUE p.162)
                 int onBridgeElevation = isWiGEVehicle(entity) ? bridgeElev + 1 : bridgeElev;
-                if (climbMode() && (maxElevation >= bridgeElev)) {
+                // The deck is over the building, not inside it: only a unit under the roof cannot jump up to it
+                if (isInsideTheSameBuilding
+                      && entity.getElevation() >= game.getHexOf(entity).terrainLevel(Terrains.BLDG_ELEV)) {
+                    maxElevation = getAvailableJumpMP(entity) + entity.getElevation() + game.getHexOf(entity).getLevel() - hex.getLevel();
+                }
+                // A walkable surface is closed: a jump along it stays over it or beneath it, whatever the climb mode
+                Hex prevHex = game.getBoard(boardId).getHex(prev.getPosition());
+                boolean over = prevHex.joinsSurface(hex, prev.getPosition().direction(getPosition()))
+                      ? prevHex.isOverDeck(prev.getElevation()) : climbMode();
+                if (over && (maxElevation >= bridgeElev)) {
                     // Climb mode ON - go onto bridge if reachable
                     setElevation(Math.max(getElevation(), onBridgeElevation));
                 } else if (!entity.isElevationValid(getElevation(), hex)) {
@@ -777,6 +789,12 @@ public class MoveStep implements Serializable {
                                                   elevation,
                                                   climbMode()));
             }
+        }
+
+        // A walkable surface of an authored building is no pavement, whatever lies on the ground beneath it
+        if (destHex.hasSurfaceDeck() && destHex.isOnDeck(getElevation())) {
+            setPavementStep(false);
+            setOnlyPavementOrRoad(false);
         }
 
         // if this is a flying aero, then there is no MP cost for moving
@@ -1766,18 +1784,18 @@ public class MoveStep implements Serializable {
      */
     private static boolean isOnBridgeDeck(@Nullable Hex hex,
                                           int assumedElevation) {
-        return (hex != null) && hex.containsTerrain(Terrains.BRIDGE)
-               && (assumedElevation == hex.terrainLevel(Terrains.BRIDGE_ELEV));
+        return (hex != null) && hex.isOnDeck(assumedElevation);
     }
 
     /**
      * @param hex the hex to check, or null
      * @return {@code true} if the hex holds a bridge that a ground unit must use the bridge to cross - one over water,
-     * or one whose deck is raised above the hex. A bridge flush with dry ground acts as a road and is not
-     * constrained to its exits, so it returns {@code false}.
+     * or one whose deck is raised above the hex. A bridge flush with dry ground acts as a road and a walkable
+     * surface of an authored building is open along its rim: neither is constrained to its exits, so they return
+     * {@code false}.
      */
     private static boolean isRealBridgeSpan(@Nullable Hex hex) {
-        return (hex != null) && hex.containsTerrain(Terrains.BRIDGE)
+        return (hex != null) && hex.containsTerrain(Terrains.BRIDGE) && !hex.hasSurfaceDeck()
                && ((hex.terrainLevel(Terrains.WATER) > 0) || (hex.terrainLevel(Terrains.BRIDGE_ELEV) > 0));
     }
 
@@ -3113,7 +3131,8 @@ public class MoveStep implements Serializable {
         if ((entity instanceof Mek mek) &&
             mek.isSuperHeavy() &&
             climbMode &&
-            game.getBoard(boardId).getHex(curPos).containsTerrain(Terrains.BUILDING)) {
+            game.getBoard(boardId).getHex(curPos).containsTerrain(Terrains.BUILDING) &&
+            !isOnBridgeDeck(game.getBoard(boardId).getHex(curPos), getElevation())) {
             movementType = EntityMovementType.MOVE_ILLEGAL;
         }
 
@@ -3924,6 +3943,23 @@ public class MoveStep implements Serializable {
     }
 
     /**
+     * Whether the step leads through a walkable surface of an authored building, from over it to beneath it or back: only
+     * a hex without the surface leads to its other side. A death from above comes down from over it, unless the attacker
+     * jumps along beneath it.
+     */
+    private boolean passesThroughSurface(Game game, Coords src, Hex srcHex, int srcEl, Hex destHex) {
+        if (!destHex.hasSurfaceDeck() || getPosition().equals(src)) {
+            return false;
+        }
+        boolean joined = srcHex.joinsSurface(destHex, src.direction(getPosition()));
+        Targetable target = type == MoveStepType.DFA ? getTarget(game) : null;
+        if (target != null) {
+            return destHex.isOverDeck(target.getElevation()) != (!joined || srcHex.isOverDeck(srcEl));
+        }
+        return joined && (srcHex.isOverDeck(srcEl) != destHex.isOverDeck(elevation));
+    }
+
+    /**
      * Is movement possible from a previous position to this one?
      * <p>
      * This function does not comment on whether an overall movement path is possible, just whether the <em>current</em>
@@ -3981,6 +4017,10 @@ public class MoveStep implements Serializable {
 
         if ((type == MoveStepType.CLIMB_MODE_ON) || (type == MoveStepType.CLIMB_MODE_OFF)) {
             return true;
+        }
+
+        if (passesThroughSurface(game, src, srcHex, srcEl, destHex)) {
+            return false;
         }
 
         // Assault dropping units cannot move
@@ -4629,7 +4669,7 @@ public class MoveStep implements Serializable {
                 (type == MoveStepType.LATERAL_RIGHT_BACKWARDS) ||
                 (type == MoveStepType.TURN_LEFT) ||
                 (type == MoveStepType.TURN_RIGHT)) {
-                if (getClearance() == 0) {// can't move on the ground.
+                if ((getClearance() == 0) || isOnBridgeDeck(srcHex, srcEl)) {// can't move on the ground.
                     return false;
                 }
             }

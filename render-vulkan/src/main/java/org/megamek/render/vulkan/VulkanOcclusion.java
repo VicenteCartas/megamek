@@ -15,10 +15,6 @@ import org.lwjgl.vulkan.*;
  * half-resolution result during opaque shading. One graphics queue orders the two scratch images across frames.
  */
 public final class VulkanOcclusion implements AutoCloseable {
-    private static final int DEPTH_STAGES = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
-          | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    private static final int DEPTH_ACCESS = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
-          | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     private static final int COMPUTE = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     private static final int FRAGMENT = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     private static final int DEPTH_READ = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
@@ -26,15 +22,13 @@ public final class VulkanOcclusion implements AutoCloseable {
 
     private final VulkanDevice gpu;
     private final VkDevice device;
-    private long pass, sampler, descriptors, layout, horizon, blur;
+    private long sampler, descriptors, layout, horizon, blur;
     private Targets targets;
-    private VkCommandBuffer recording;
 
     public VulkanOcclusion(VulkanDevice gpu, long cache, ByteBuffer horizon, ByteBuffer blur) {
         this.gpu = gpu;
         device = gpu.handle();
         try (var stack = MemoryStack.stackPush()) {
-            pass = createDepthPass(stack);
             var result = stack.mallocLong(1);
             var nearest = VkSamplerCreateInfo.calloc(stack).sType$Default()
                   .addressModeU(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
@@ -63,59 +57,17 @@ public final class VulkanOcclusion implements AutoCloseable {
         }
     }
 
-    private long createDepthPass(MemoryStack stack) {
-        var depth = VkAttachmentDescription.calloc(1, stack).format(VK_FORMAT_D32_SFLOAT).samples(VK_SAMPLE_COUNT_1_BIT)
-              .loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).storeOp(VK_ATTACHMENT_STORE_OP_STORE)
-              .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE).stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
-              .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED).finalLayout(DEPTH_READ);
-        var ref = VkAttachmentReference.calloc(stack).attachment(0)
-              .layout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-        var subpass = VkSubpassDescription.calloc(1, stack).pipelineBindPoint(VK_PIPELINE_BIND_POINT_GRAPHICS)
-              .pDepthStencilAttachment(ref);
-        // The previous frame can have tested, sampled or copied this same scene attachment.
-        var deps = VkSubpassDependency.calloc(2, stack);
-        deps.get(0).srcSubpass(VK_SUBPASS_EXTERNAL).dstSubpass(0)
-              .srcStageMask(DEPTH_STAGES | FRAGMENT | COMPUTE | VK_PIPELINE_STAGE_TRANSFER_BIT)
-              .srcAccessMask(DEPTH_ACCESS | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT
-                    | VK_ACCESS_TRANSFER_READ_BIT)
-              .dstStageMask(DEPTH_STAGES).dstAccessMask(DEPTH_ACCESS);
-        deps.get(1).srcSubpass(0).dstSubpass(VK_SUBPASS_EXTERNAL)
-              .srcStageMask(DEPTH_STAGES).srcAccessMask(VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
-              .dstStageMask(COMPUTE).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-        var result = stack.mallocLong(1);
-        check(vkCreateRenderPass(device, VkRenderPassCreateInfo.calloc(stack).sType$Default()
-              .pAttachments(depth).pSubpasses(subpass).pDependencies(deps), null, result),
-              "Create occlusion depth pass");
-        return result.get(0);
-    }
-
-    public long depthPass() { return pass; }
-
-    /** Reacquire by image identity when the scene resolution changes. The target owner retires old draws first. */
-    public void begin(VkCommandBuffer cmd, VulkanTarget target) {
-        if (recording != null) { throw new IllegalStateException("Occlusion depth pass already open"); }
-        if (!target.hasDepth()) { throw new IllegalArgumentException("Occlusion requires scene depth"); }
+    /**
+     * Read the depth that the target has just drawn (VulkanTarget.beginDepth), find the horizon, then filter across rows
+     * and columns. The last two parameters give pixel size. Reacquire by image identity when the scene resolution
+     * changes. The target owner retires old draws first.
+     */
+    public void find(VkCommandBuffer cmd, VulkanTarget target, float[] parameters) {
+        if (parameters.length != PARAMETERS) { throw new IllegalArgumentException("Expected four occlusion vectors"); }
         if (targets == null || targets.depth != target.depth()) {
             releaseTargets();
             targets = new Targets(target);
         }
-        try (var stack = MemoryStack.stackPush()) {
-            var info = VkRenderPassBeginInfo.calloc(stack).sType$Default().renderPass(pass)
-                  .framebuffer(targets.frame).pClearValues(VkClearValue.calloc(1, stack));
-            info.renderArea().extent().set(target.width(), target.height());
-            vkCmdBeginRenderPass(cmd, info, VK_SUBPASS_CONTENTS_INLINE);
-            recording = cmd;
-        }
-    }
-
-    /** Finish depth, find the horizon, then filter across rows and columns. The last two parameters give pixel size. */
-    public void finish(VkCommandBuffer cmd, float[] parameters) {
-        if (recording == null || recording != cmd) {
-            throw new IllegalStateException("No matching occlusion depth pass");
-        }
-        if (parameters.length != PARAMETERS) { throw new IllegalArgumentException("Expected four occlusion vectors"); }
-        vkCmdEndRenderPass(cmd);
-        recording = null;
         try (var stack = MemoryStack.stackPush()) {
             // Both images are completely overwritten. Wait for their previous readers before discarding either.
             var images = VkImageMemoryBarrier.calloc(2, stack);
@@ -128,19 +80,21 @@ public final class VulkanOcclusion implements AutoCloseable {
                       .subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
             }
             vkCmdPipelineBarrier(cmd, COMPUTE | FRAGMENT, COMPUTE, 0, null, null, images);
+            var depth = VkImageMemoryBarrier.calloc(1, stack).sType$Default().image(targets.depth.handle())
+                  .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                  .oldLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL).newLayout(DEPTH_READ)
+                  .srcAccessMask(VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            depth.subresourceRange().aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).levelCount(1).layerCount(1);
+            vkCmdPipelineBarrier(cmd, VulkanTarget.DEPTH_STAGES, COMPUTE, 0, null, null, depth);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, horizon);
             dispatch(cmd, stack, targets.find, stack.floats(parameters));
 
             // Only the horizon reads depth. Return it to the scene while the two blur dispatches run.
-            var depth = VkImageMemoryBarrier.calloc(1, stack).sType$Default().image(targets.depth.handle())
-                  .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                  .oldLayout(DEPTH_READ).newLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-                  .srcAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
-                  .dstAccessMask(DEPTH_ACCESS);
-            depth.subresourceRange().aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).levelCount(1).layerCount(1);
+            depth.oldLayout(DEPTH_READ).newLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                  .srcAccessMask(VK_ACCESS_SHADER_READ_BIT).dstAccessMask(VulkanTarget.DEPTH_ACCESS);
             var memory = VkMemoryBarrier.calloc(1, stack).sType$Default()
                   .srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-            vkCmdPipelineBarrier(cmd, COMPUTE | DEPTH_STAGES, COMPUTE | DEPTH_STAGES, 0, memory, null, depth);
+            vkCmdPipelineBarrier(cmd, COMPUTE, COMPUTE | VulkanTarget.DEPTH_STAGES, 0, memory, null, depth);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, blur);
             var axis = stack.floats(parameters[14], parameters[15], 1, 0);
             dispatch(cmd, stack, targets.horizontal, axis);
@@ -167,7 +121,7 @@ public final class VulkanOcclusion implements AutoCloseable {
         private final VulkanImage depth;
         private final int groupsX, groupsY;
         private VulkanImage visibility, scratch;
-        private long frame, pool, find, horizontal, vertical;
+        private long pool, find, horizontal, vertical;
 
         Targets(VulkanTarget target) {
             depth = target.depth();
@@ -181,10 +135,6 @@ public final class VulkanOcclusion implements AutoCloseable {
                 scratch = new VulkanImage(gpu, width, height, VK_FORMAT_R16G16B16A16_SFLOAT, usage,
                       VK_IMAGE_ASPECT_COLOR_BIT);
                 var result = stack.mallocLong(1);
-                check(vkCreateFramebuffer(device, VkFramebufferCreateInfo.calloc(stack).sType$Default().renderPass(pass)
-                      .pAttachments(stack.longs(depth.view())).width(target.width()).height(target.height()).layers(1),
-                      null, result), "Create occlusion framebuffer");
-                frame = result.get(0);
                 var sizes = VkDescriptorPoolSize.calloc(2, stack);
                 sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(3);
                 sizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(3);
@@ -221,7 +171,6 @@ public final class VulkanOcclusion implements AutoCloseable {
         @Override
         public void close() {
             vkDestroyDescriptorPool(device, pool, null);
-            vkDestroyFramebuffer(device, frame, null);
             if (scratch != null) { scratch.close(); }
             if (visibility != null) { visibility.close(); }
         }
@@ -240,7 +189,6 @@ public final class VulkanOcclusion implements AutoCloseable {
         vkDestroyPipelineLayout(device, layout, null);
         vkDestroyDescriptorSetLayout(device, descriptors, null);
         vkDestroySampler(device, sampler, null);
-        vkDestroyRenderPass(device, pass, null);
-        blur = horizon = layout = descriptors = sampler = pass = 0;
+        blur = horizon = layout = descriptors = sampler = 0;
     }
 }

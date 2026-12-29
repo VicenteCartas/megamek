@@ -21,7 +21,7 @@ import org.megamek.render.math.Vector3;
 /** Raised connected storeys retain their ground footprint and close only above shorter neighbours. */
 class ConnectedKitFootprintTest {
     private static final List<String> ASSETS = List.of("buildings/standard/building-light",
-          "buildings/lunar_habitat/lunar_habitat", "buildings/lunar_habitat/lunar_habitat@parapet", "buildings/civic/civic",
+          "buildings/lunar_habitat/lunar_habitat", "buildings/lunar_habitat/lunar_habitat@armoured", "buildings/civic/civic",
           "buildings/utopia/utopia", "buildings/frontier/frontier", "buildings/imperial/imperial",
           "buildings/heritage/heritage");
 
@@ -156,7 +156,7 @@ class ConnectedKitFootprintTest {
 
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
-    void exposedHabitatRoofEdgesCurveUpToTheDeck(boolean square) {
+    void exposedHabitatRoofEdgesStandInABorderAroundTheDeck(boolean square) {
         var kit = GpuBuilding.kit(ASSETS.get(1) + (square ? "-square" : ""));
         for (int lod = 0; lod < kit.lods().size(); lod++) {
             for (int[] pattern : List.of(new int[] { 1, 0, 0, 0, 0, 0 }, new int[] { 1, 1, 0, 0, 0, 0 },
@@ -165,6 +165,8 @@ class ConnectedKitFootprintTest {
                     int[] reach = new int[6];
                     for (int direction = 0; direction < 6; direction++) { reach[(direction + rotation) % 6] = pattern[direction]; }
                     var shape = triangles(kit, lod, 4, reach);
+                    var deck = new Vector3();
+                    assertTrue(Intersector.intersectRayTriangles(new Ray(new Vector3(7, 3, 100), new Vector3(0, 0, -1)), shape, deck));
                     for (int direction = 0; direction < 6; direction++) {
                         if (reach[direction] == 0) { continue; }
                         var turn = ConnectedKit.placement(0, direction);
@@ -175,9 +177,9 @@ class ConnectedKitFootprintTest {
                               + ", reach " + java.util.Arrays.toString(reach);
                         assertTrue(Intersector.intersectRayTriangles(edge, shape, hit), context);
                         if (reach[direction] < 4) {
-                            assertTrue(hit.z > 72.5f && hit.z < 77, "The exposed edge must be the curved rim, not a flat deck: " + context + " " + hit);
+                            assertTrue(Math.abs(hit.z - deck.z) > .2f && hit.z > 72 && hit.z < 78, "The exposed edge must be the border, not the deck: " + context + " " + hit);
                         } else {
-                            assertEquals(78, hit.z, .1f, "An equal-height connection keeps its uninterrupted roof: " + context);
+                            assertEquals(deck.z, hit.z, .1f, "An equal-height connection keeps its uninterrupted roof: " + context);
                         }
                     }
                 }

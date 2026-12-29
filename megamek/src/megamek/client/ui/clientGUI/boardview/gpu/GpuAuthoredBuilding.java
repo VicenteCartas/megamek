@@ -29,17 +29,46 @@ import org.megamek.render.math.Vector3;
 
 /** One authored placement, assembled in full then cut into hex-owned meshes. Collapsed neighbours do not change the cut. */
 final class GpuAuthoredBuilding {
-    record Layout(Coords cell, Coords anchor, BoardDecoration object, double base, int ground, int height,
-          BuildingInteriors interiors, List<Coords> members, int boardWidth, int boardHeight) { }
+    /** Where the share of a hex that lost its surface or the building beneath it is cut, in levels above the roof. */
+    private static final float ROOF_CUT = .1f;
 
-    /** Geometry for this hex. Each walking surface includes a separate outline for the solid slab below. */
+    /**
+     * {@code members}: the hexes of the whole building ({@link #members}). {@code surface}: the level of the standing
+     * walkable surface over the hex, 0 for none. {@code top} and {@code bottom}: the level above which the share is gone
+     * with its surface, and the one below which it is gone with the building; infinite for a whole share.
+     */
+    record Layout(Coords cell, Coords anchor, BoardDecoration object, double base, int ground, int height,
+          BuildingInteriors interiors, List<Coords> members, int boardWidth, int boardHeight, int surface, float bottom, float top) {
+        Layout(Coords cell, Coords anchor, BoardDecoration object, double base, int ground, int height,
+              BuildingInteriors interiors, List<Coords> members, int boardWidth, int boardHeight) {
+            this(cell, anchor, object, base, ground, height, interiors, members, boardWidth, boardHeight, 0,
+                  Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY);
+        }
+    }
+
+    /**
+     * Geometry for this hex. Each walking surface includes a separate outline for the solid slab below. {@code deck}: the
+     * triangles of the walkable surface over it, for what stands and lies on it; the model itself draws it.
+     */
     record Prepared(Layout layout, List<ModelData> levels, List<List<Vector3>> floors, List<List<Vector3>> bodies,
-          List<Vector3> roof, BoundingBox localBounds) { }
+          List<Vector3> roof, BoundingBox localBounds, List<Vector3> deck) {
+        /** The surface as a bridge deck's shape on the board, null without one. */
+        BoardBridge.Shape shape() {
+            if (deck.isEmpty()) { return null; }
+            float x = BoardGeometry.centerX(layout.cell()), y = BoardGeometry.centerY(layout.cell()), scale = BoardGeometry.hexScale();
+            List<Vector3> points = deck.stream().map(p -> new Vector3(p).scl(scale).add(x, y, 0)).toList();
+            List<BoardBridge.Facet> facets = new ArrayList<>();
+            for (int i = 0; i < points.size(); i += 3) {
+                BoardBridge.triangle(facets, points.get(i), points.get(i + 1), points.get(i + 2), BoardBridge.Part.TOP);
+            }
+            return BoardBridge.shape(BoardScene.Surface.CONCRETE, layout.surface(), facets);
+        }
+    }
     private record Assembly(String asset, List<BuildingVolumes.Module> modules) { }
     private record Placement(Coords anchor, BoardDecoration object, double base, int width, int height) { }
     private record Geometry(ModelData source, GeneratedMesh mesh) { }
-    private record Whole(List<Geometry> levels, List<BuildingVolumes.Solid> solids, Map<Double, Area> roofs,
-          Map<Double, Area> sections, AtomicInteger sliced) { }
+    private record Whole(List<Geometry> levels, List<BuildingVolumes.Solid> solids, List<BuildingVolumes.Solid> surfaces,
+          Map<Double, Area> roofs, Map<Double, Area> sections, AtomicInteger sliced) { }
     /**
      * One immutable tile snapshot's buildings by member, the whole placements its workers are cutting, and the layouts it
      * asked for ({@link #SLICES}); never owns GPU resources.
@@ -112,7 +141,8 @@ final class GpuAuthoredBuilding {
         List<RigidGlb.NightLight> lights = new ArrayList<>();
         for (var light : source) {
             Vector3 position = new Vector3(light.position()).mul(frame);
-            if (!board.contains(position.x, position.y)) { continue; }
+            if (!board.contains(position.x, position.y) || position.z < layout.bottom() * HexTile.LEVEL_HEIGHT
+                  || position.z > layout.top() * HexTile.LEVEL_HEIGHT) { continue; }
             // The stable coordinate tie-break assigns a boundary fixture only once, regardless of tile-list order.
             Coords owner = layout.members().stream().min(Comparator.<Coords>comparingDouble(at -> {
                 double x = position.x - HexTile.centerX(at, HexTile.MODEL_WIDTH), y = position.y - HexTile.centerY(at, HexTile.HEIGHT);
@@ -185,19 +215,27 @@ final class GpuAuthoredBuilding {
               && BuildingVolumes.of(feature.asset()).present();
     }
 
+    /** Whether the feature is a hex's share of a building in the game: the building, or its surface alone. Else a prop. */
+    static boolean share(BoardScene.Feature feature) { return feature.height() > 0 && supports(feature); }
+
     static List<Coords> members(BoardScene scene, BuildingVolumes.Reference reference) {
         return cached(scene).members().get(reference.id());
     }
 
     static Layout layout(BoardScene scene, BoardScene.Tile tile, BoardScene.Feature feature) {
-        if (feature.kind() == BoardScene.FeatureKind.PROP) {
+        if (!share(feature)) {
             return new Layout(tile.coords(), tile.coords(), feature.decoration(), feature.elevation(), tile.elevation(),
                   0, BuildingInteriors.NO, List.of(tile.coords()), scene.width(), scene.height());
         }
         var reference = tile.cover().reference();
         var members = members(scene, reference);
+        var cover = tile.cover();
+        float roof = tile.elevation() + Math.max(cover.height(), cover.collapsedHeight()) + ROOF_CUT;
         return new Layout(tile.coords(), reference.anchor(), feature.decoration(), feature.elevation(), tile.elevation(),
-              tile.cover().height(), tile.cover().interiors(), members, scene.width(), scene.height());
+              cover.height(), cover.interiors(), members, scene.width(), scene.height(),
+              cover.surface() > 0 ? tile.elevation() + cover.surface() : 0,
+              cover.collapsed() ? roof : Float.NEGATIVE_INFINITY,
+              cover.surface() < 0 ? roof : Float.POSITIVE_INFINITY);
     }
 
     static List<ModelData> load(String asset) {
@@ -256,7 +294,7 @@ final class GpuAuthoredBuilding {
     }
 
     static boolean missing(BuildingVolumes.Reference reference, BoardScene.Tile tile) {
-        return tile.cover().structure() == 0 && member(reference, tile);
+        return tile.cover().collapsed() && member(reference, tile);
     }
 
     static Prepared prepare(Layout layout, List<ModelData> source) {
@@ -284,7 +322,8 @@ final class GpuAuthoredBuilding {
             clipped.meshes.clear(); clipped.nodes.clear();
             levels.add(new Geometry(clipped, mesh));
         }
-        return new Whole(List.copyOf(levels), solids, BuildingVolumes.roofs(solids), new ConcurrentHashMap<>(), new AtomicInteger());
+        return new Whole(List.copyOf(levels), solids, BuildingVolumes.surfaces(layout.anchor(), object, layout.base()),
+              BuildingVolumes.roofs(solids), new ConcurrentHashMap<>(), new AtomicInteger());
     }
 
     /** The authored frame in model units, shared with the immediate editor transform preview. */
@@ -338,6 +377,8 @@ final class GpuAuthoredBuilding {
             List<float[]> region = polygon;
             var active = boundaries.stream().filter(plane -> region.stream().anyMatch(p -> Math.abs(plane.at(p[0], p[1])) < .02)).toList();
             var share = polygon.isEmpty() ? new GeneratedMesh() : lod.mesh().clipped(active, minX - .01f, minY - .01f, maxX + .01f, maxY + .01f);
+            if (Float.isFinite(layout.bottom())) { share = cut(share, layout.bottom() * HexTile.LEVEL_HEIGHT, true); }
+            if (Float.isFinite(layout.top())) { share = cut(share, layout.top() * HexTile.LEVEL_HEIGHT, false); }
             for (var part : share.parts.values()) {
                 for (int i = 0; i < part.size; i += RigidGlb.STRIDE) {
                     // Retain the near mesh's object-space envelope before the per-hex translation. Editor outlines
@@ -349,7 +390,18 @@ final class GpuAuthoredBuilding {
             }
             levels.add(share.data("authored-" + object.id() + "-" + layout.cell(), lod.source()));
         }
-        if (layout.height() == 0) { return new Prepared(layout, List.copyOf(levels), List.of(), List.of(), List.of(), localBounds); }
+        List<Vector3> deck = new ArrayList<>();
+        var sheet = layout.surface() == 0 ? null : BuildingVolumes.sheet(placed.surfaces(), layout.cell());
+        if (sheet != null) {
+            for (var t : sheet.triangles()) {
+                for (var p : List.of(t.a(), t.b(), t.c())) {
+                    deck.add(new Vector3((float) (p.x() - cx), (float) (p.y() - cy), (float) p.z()));
+                }
+            }
+        }
+        if (layout.height() == 0) {
+            return new Prepared(layout, List.copyOf(levels), List.of(), List.of(), List.of(), localBounds, List.copyOf(deck));
+        }
         Area cell = BuildingVolumes.hex(layout.cell());
         Area interiorCell = new Area(cell);
         // Floor slab edges must sit behind the neutral map cap, not flicker through its coincident plane.
@@ -404,7 +456,22 @@ final class GpuAuthoredBuilding {
             standing.add(new Vector3(triangle.c()).set(triangle.c().x, triangle.c().y, roofZ));
         }
         return new Prepared(layout, List.copyOf(levels), List.copyOf(floors), List.copyOf(bodies),
-              List.copyOf(standing), localBounds);
+              List.copyOf(standing), localBounds, List.copyOf(deck));
+    }
+
+    /** What stands of a share {@code above} or below {@code z}. The cut stays open: neither half was modelled to end there. */
+    private static GeneratedMesh cut(GeneratedMesh share, float z, boolean above) {
+        var result = new GeneratedMesh();
+        share.parts.forEach((material, part) -> {
+            for (int i = 0; i < part.size; i += 3 * RigidGlb.STRIDE) {
+                List<float[]> face = new ArrayList<>(3);
+                for (int k = 0; k < 3; k++) {
+                    face.add(java.util.Arrays.copyOfRange(part.items, i + k * RigidGlb.STRIDE, i + (k + 1) * RigidGlb.STRIDE));
+                }
+                result.polygon(material, GeneratedMesh.clipBy(face, p -> above ? p[2] - z : z - p[2]));
+            }
+        });
+        return result;
     }
 
     static float floorHeight(Layout layout, int level) {

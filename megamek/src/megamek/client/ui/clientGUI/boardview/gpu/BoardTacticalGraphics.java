@@ -48,6 +48,7 @@ final class BoardTacticalGraphics extends AbstractGraphics2D {
     private final Map<BorderStyle, Shape> borderShapes;
     private BoardTactical.Point anchor;
     private BoardTactical.Point planeAnchor;
+    private int planeHeight;
     private BoardTactical.Playback playback = BoardTactical.Playback.LIVE;
     private boolean deploymentZone;
 
@@ -73,6 +74,7 @@ final class BoardTacticalGraphics extends AbstractGraphics2D {
         borderShapes = parent.borderShapes;
         anchor = parent.anchor;
         planeAnchor = parent.planeAnchor;
+        planeHeight = parent.planeHeight;
         playback = parent.playback;
         deploymentZone = parent.deploymentZone;
     }
@@ -141,8 +143,14 @@ final class BoardTacticalGraphics extends AbstractGraphics2D {
 
     /** {@link #at}, with every shape on the hex's flat annotation plane in 3D. */
     static BoardTacticalGraphics onHexPlane(BoardTacticalGraphics graph, Coords coords) {
+        return onHexPlane(graph, coords, 0);
+    }
+
+    /** {@link #onHexPlane(BoardTacticalGraphics, Coords)}, {@code height} levels above the hex. */
+    static BoardTacticalGraphics onHexPlane(BoardTacticalGraphics graph, Coords coords, int height) {
         BoardTacticalGraphics copy = at(graph, coords);
         copy.planeAnchor = copy.anchor;
+        copy.planeHeight = height;
         return copy;
     }
 
@@ -216,7 +224,8 @@ final class BoardTacticalGraphics extends AbstractGraphics2D {
             contours.add(new BoardTactical.Contour(points));
         }
         if (!contours.isEmpty()) {
-            destination.add(new BoardTactical.Fill(contours, winding, color, playback, border, owner));
+            destination.add(new BoardTactical.Fill(contours, winding, color, playback, border, owner,
+                  owner == null ? 0 : planeHeight));
         }
     }
 

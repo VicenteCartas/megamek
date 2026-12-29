@@ -1470,9 +1470,10 @@ public final class Game extends AbstractGame implements Serializable,
 
                 case Targetable.TYPE_FUEL_TANK, Targetable.TYPE_FUEL_TANK_IGNITE, Targetable.TYPE_BUILDING,
                      Targetable.TYPE_BLDG_IGNITE, Targetable.TYPE_BLDG_TAG -> {
-                    final BoardLocation boardLocation = HexTarget.idToLocation(targetId);
-                    yield getBuildingAt(boardLocation)
-                            .map(b -> new BuildingTarget(this, boardLocation, targetType))
+                    BoardLocation at = HexTarget.idToLocation(targetId);
+                    yield getBuildingAt(at)
+                            .filter(b -> !HexTarget.isDeck(targetId) || getBoard(at.boardId()).getBridgeAt(at.coords()) != null)
+                            .map(b -> new BuildingTarget(this, targetId, targetType))
                             .orElse(null);
                 }
                 case Targetable.TYPE_MINEFIELD_CLEAR -> new MinefieldTarget(MinefieldTarget.idToCoords(targetId));
@@ -1990,16 +1991,18 @@ public final class Game extends AbstractGame implements Serializable,
      *
      * @param coords The <code>Coords</code> of the hex in which the accidental fall from above happens
      * @param ignore The entity who is falling, so shouldn't be returned
+     * @param onDeck Whether it comes down on the hex's bridge deck, not on what is beneath
      * @return The <code>Entity</code> that should be an AFFA target.
      */
     public @Nullable Entity getAFFATarget(Coords coords,
-                                          Entity ignore) {
+                                          Entity ignore, boolean onDeck) {
         List<Entity> candidates = new ArrayList<>();
         if (hasBoardLocation(coords, ignore.getBoardId())) {
             Hex hex = getHex(coords, ignore.getBoardId());
             for (Entity entity : getEntitiesVector(coords, ignore.getBoardId())) {
-                if (entity.isTargetable() && ((entity.getElevation() == 0) // Standing on hex surface
-                                              || (entity.getElevation() == -hex.depth())) // Standing on hex floor
+                if (entity.isTargetable() && (onDeck ? hex.isOnDeck(entity.getElevation())
+                                              : (entity.getElevation() == 0) // Standing on hex surface
+                                                || (entity.getElevation() == -hex.depth())) // Standing on hex floor
                     && (entity.getAltitude() == 0) && !(entity instanceof Infantry) && (entity != ignore)) {
                     candidates.add(entity);
                 }

@@ -243,17 +243,20 @@ class BoardEditorBlueprintPaletteTest {
         }
         assertFalse(files.isEmpty());
         // A bridge's Pillars toggle is stored as a design of its own, with no blueprint variant; so are the implicit
-        // bridge a road or rail makes for itself (BridgeSpan.carry), a rail junction's track layout and a connected
-        // building's Square footprint.
+        // bridge a road or rail makes for itself (BridgeSpan.carry), a building's own walkable surface
+        // (BuildingVolumes.decks), a rail junction's track layout and a connected building's Square footprint. A generated
+        // kit names its variants itself (LunarHabitatKitTest).
         var pillars = Set.of(HexAppearance.PILLARS.variant(), HexAppearance.TRUSS_PILLARS.variant(),
               HexAppearance.MILITARY_PILLARS.variant(), HexAppearance.IMPLICIT_BRIDGE.variant(),
-              HexAppearance.IMPLICIT_PILLARS.variant(), HexAppearance.tracks(1).variant(), HexAppearance.SQUARE.variant());
+              HexAppearance.IMPLICIT_PILLARS.variant(), HexAppearance.SURFACE_DECK.variant(), HexAppearance.tracks(1).variant(),
+              HexAppearance.SQUARE.variant());
         for (Path file : files) {
             Board board = BoardFile.read(file, true);
             for (int y = 0; y < board.getHeight(); y++) {
                 for (int x = 0; x < board.getWidth(); x++) {
                     Hex hex = board.getHex(x, y);
-                    hex.getAppearance().values().stream().filter(design -> design.variant() != null && !pillars.contains(design.variant()))
+                    hex.getAppearance().entrySet().stream().filter(entry -> !entry.getKey().equals("kitVariant")).map(java.util.Map.Entry::getValue)
+                          .filter(design -> design.variant() != null && !pillars.contains(design.variant()))
                           .forEach(design -> assertNotNull(BLUEPRINT.variant(design.variant()), file + ": " + design.variant()));
                     hex.getDecorations().forEach(object -> assertNotNull(BLUEPRINT.asset(object.asset()), file + ": " + object.asset()));
                 }

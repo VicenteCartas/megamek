@@ -52,6 +52,7 @@ import megamek.common.IndustrialElevator;
 import megamek.common.Report;
 import megamek.common.ToHitData;
 import megamek.common.battleArmor.BattleArmor;
+import megamek.common.board.Board;
 import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
@@ -162,7 +163,8 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
             final Hex curHex = getGame().getBoard(bldg.getBoardId()).getHex(coords);
             final int numFloors = bldg instanceof AbstractBuildingEntity ? bldg.getHeight(coords)
                   : Math.max(0, curHex.terrainLevel(Terrains.BLDG_ELEV));
-            final int bridgeEl = curHex.terrainLevel(Terrains.BRIDGE_ELEV);
+            // What stands on a deck over the building loads the deck
+            final int bridgeEl = bldg.getBldgClass() == IBuilding.BRIDGE ? curHex.terrainLevel(Terrains.BRIDGE_ELEV) : Terrain.LEVEL_NONE;
             int numLoads = numFloors;
             if (bridgeEl != Terrain.LEVEL_NONE) {
                 numLoads++;
@@ -198,7 +200,7 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
                     }
                     // WiGEs can collapse a building hex by flying over it.
                     final int entityElev = entity.getElevation() - levelBase(bldg, entity.getPosition());
-                    final boolean wigeFlyover = isWiGEFlyingOver(entity, entityElev, numFloors);
+                    final boolean wigeFlyover = entityElev != bridgeEl && isWiGEFlyingOver(entity, entityElev, numFloors);
 
                     if (entityElev != bridgeEl && !wigeFlyover) {
                         // Ignore entities not *inside* the building
@@ -435,9 +437,13 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
         if (vector != null) {
             // How many levels does this building have in this hex?
             final Hex curHex = getGame().getBoard(bldg.getBoardId()).getHex(coords);
-            final int bridgeEl = curHex.terrainLevel(Terrains.BRIDGE_ELEV);
+            final boolean deck = bldg.getBldgClass() == IBuilding.BRIDGE;
+            final int bridgeEl = deck ? curHex.terrainLevel(Terrains.BRIDGE_ELEV) : Terrain.LEVEL_NONE;
             final int numFloors = bldg instanceof AbstractBuildingEntity ? authoredHeight
-                  : Math.max(bridgeEl, curHex.terrainLevel(Terrains.BLDG_ELEV));
+                  : deck ? bridgeEl : curHex.terrainLevel(Terrains.BLDG_ELEV);
+            // A building under a falling deck shelters what is inside it and holds up what is on its roof
+            final boolean sheltered = deck && bldg instanceof BuildingTerrain && curHex.containsTerrain(Terrains.BUILDING);
+            final int roof = sheltered ? curHex.terrainLevel(Terrains.BLDG_ELEV) : 0;
 
             // Now collapse the building in this hex, so entities fall to
             // the ground
@@ -478,6 +484,9 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
                 if (entity instanceof IBuilding || floor < 0 && (physicalBase != 0
                       || getGame().getBoard(bldg.getBoardId()).getBuildingsAt(coords).stream()
                             .anyMatch(other -> other != bldg && BuildingElevation.contains(other, coords, entity.getElevation())))) {
+                    continue;
+                }
+                if (sheltered && (floor < roof)) {
                     continue;
                 }
                 // units trapped in a basement under a collapsing building are
@@ -557,7 +566,7 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
 
                 // all entities should fall
                 floor = entity.getElevation() - physicalBase;
-                if ((floor > 0) || (floor == bridgeEl)) {
+                if ((floor > roof) || (floor == bridgeEl)) {
                     // ASSUMPTION: PSR to avoid pilot damage
                     // should use mods for entity damage and
                     // 20+ points of collapse damage (if any).
@@ -619,6 +628,11 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
         } else if (!bridge && bldg instanceof MobileStructure mobile && mobile.isSplit()) {
             vPhaseReport.addAll(gameManager.destroyEntity(mobile, "structure split by destroyed hexes"));
         }
+        if (collapseAll) {
+            for (IBuilding surface : surfacesLosingTheirBuilding(getGame().getBoard(bldg.getBoardId()), bldg)) {
+                collapseRemainingBuilding(surface, vPhaseReport);
+            }
+        }
     }
 
     /** An underground open space caves in around the hex that falls, whatever else has. */
@@ -632,6 +646,33 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
      */
     private static boolean losesTheRest(IBuilding building, int hexes) {
         return !(building instanceof MobileStructure) && hexes * 2 > building.getOriginalHexCount();
+    }
+
+    /**
+     * The walkable surfaces of the authored model whose building this is, once more than half of the building's hexes are
+     * gone or have lost their last construction factor: like a bridge, a surface doesn't outlast what carries it.
+     */
+    static List<IBuilding> surfacesLosingTheirBuilding(Board board, IBuilding building) {
+        if (!board.hasWalkableSurfaces() || !(building instanceof BuildingTerrain) || building.getBldgClass() == IBuilding.BRIDGE) {
+            return List.of();
+        }
+        // A collapsed hex keeps its reference.
+        var model = board.getHex(building.getBoardOrigin()).getBuildingReference();
+        List<IBuilding> surfaces = new ArrayList<>();
+        int original = 0, standing = 0;
+        for (IBuilding part : board.getBuildingsVector()) {
+            if (model == null || !(part instanceof BuildingTerrain terrain)
+                  || !model.equals(board.getHex(part.getBoardOrigin()).getBuildingReference())) {
+                continue;
+            }
+            if (terrain.isSurface()) {
+                surfaces.add(part);
+            } else {
+                original += part.getOriginalHexCount();
+                standing += (int) part.getCoordsList().stream().filter(hex -> part.getCurrentCF(hex) > 0).count();
+            }
+        }
+        return (original - standing) * 2 > original ? surfaces : List.of();
     }
 
     /**
@@ -680,7 +721,7 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
      */
     private void dropWiGEOverRubble(Entity entity, Coords coords, int boardId, Vector<Report> vPhaseReport) {
         Hex collapsedHex = getGame().getBoard(boardId).getHex(coords);
-        int newElevation = collapsedHex.maxTerrainFeatureElevation(false) + 1;
+        int newElevation = collapsedHex.landing(entity.getElevation()) + 1;
         LOGGER.info("[WiGEFlyover] {} drops from elevation {} to {} over the collapsed building at {}",
               entity.getDisplayName(), entity.getElevation(), newElevation, coords);
         entity.setElevation(newElevation);
@@ -910,6 +951,9 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
 
     /** The spans of {@code standing} that no longer connect to either of the bridge's original banks. */
     private static Set<Coords> cutOffSpans(IBuilding bridge, Collection<Coords> standing) {
+        if (bridge instanceof BuildingTerrain terrain && terrain.isSurface()) {
+            return Set.of(); // An authored building's surface has no banks; its building carries it.
+        }
         var span = BuildingConstruction.bridgeSpan(bridge.getInternalBuilding().getOriginalCoordsList());
         if (span == null) {
             return Set.of();
@@ -933,7 +977,8 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
     }
 
     /**
-     * Tell the clients to replace the given building with rubble hexes.
+     * Tell the clients to replace the given building with rubble hexes. The packet names a deck by its id: a building may
+     * stand under it.
      *
      * @param coords - the Coords that has collapsed.
      *
@@ -944,8 +989,8 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
     }
 
     Packet createCollapseBuildingPacket(Coords coords, IBuilding building) {
-        return building instanceof Entity entity
-              ? new Packet(PacketCommand.BLDG_COLLAPSE, new Vector<>(List.of(coords)), building.getBoardId(), entity.getId())
+        return building instanceof Entity || building.getBldgClass() == IBuilding.BRIDGE
+              ? new Packet(PacketCommand.BLDG_COLLAPSE, new Vector<>(List.of(coords)), building.getBoardId(), building.getId())
               : createCollapseBuildingPacket(coords, building.getBoardId());
     }
 }

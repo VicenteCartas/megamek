@@ -227,7 +227,8 @@ public class TWGameManager extends AbstractGameManager {
      * For the animation alone: the structure hex {@code coords} of {@code building} lost its last construction factor
      * to the detonation or the attack being resolved, if any, which its collapse then plays as their doing, with the
      * hexes still up that now fall with it (BuildingCollapseHandler#fallingWithTheRest). What an earlier loss brought
-     * down that way is named already.
+     * down that way is named already. The animation takes down all that stands in a named hex: one where a building or the
+     * deck over it stays up is left to the phase's end.
      */
     private void noteCollapse(IBuilding building, Coords coords) {
         var capture = attackAnimationCapture.get();
@@ -237,8 +238,16 @@ public class TWGameManager extends AbstractGameManager {
         standing.add(coords);
         Set<Coords> named = Set.copyOf(BuildingCollapseHandler.fallingWithTheRest(building, standing));
         standing.remove(coords);
-        Stream.concat(Stream.of(coords), BuildingCollapseHandler.fallingWithTheRest(building, standing).stream())
-              .filter(hex -> !named.contains(hex))
+        Board board = game.getBoard(building.getBoardId());
+        List<IBuilding> surfaces = named.isEmpty() ? BuildingCollapseHandler.surfacesLosingTheirBuilding(board, building) : List.of();
+        Stream.concat(Stream.concat(Stream.of(coords), BuildingCollapseHandler.fallingWithTheRest(building, standing).stream())
+                    .filter(hex -> !named.contains(hex)), surfaces.stream().flatMap(surface -> surface.getCoordsList().stream()))
+              .distinct()
+              .filter(hex -> {
+                  List<IBuilding> both = board.getStructuresAt(hex);
+                  return both.size() < 2 || both.stream().allMatch(structure -> structure.equals(building)
+                        || surfaces.contains(structure) || structure.getCurrentCF(hex, 0) <= 0);
+              })
               .forEach(hex -> capture.collapse(BoardLocation.of(hex, building.getBoardId())));
     }
 
@@ -4127,7 +4136,7 @@ public class TWGameManager extends AbstractGameManager {
                 alreadyHit.add(entity.getId());
             }
         }
-        game.getBuildingAt(centralHexCoords, boardId).ifPresent(
+        game.getBoard(boardId).getStructuresAt(centralHexCoords).forEach(
               bldg -> buildingCollapseHandler.collapseBuilding(bldg, positionMap, centralHexCoords, mainPhaseReport));
         for (int i = 0; i < 6; i++) {
             Coords translatedCoords = centralHexCoords.translated(i);
@@ -4137,7 +4146,7 @@ public class TWGameManager extends AbstractGameManager {
                 }
                 alreadyHit.add(entity.getId());
             }
-            game.getBuildingAt(translatedCoords, boardId).ifPresent(
+            game.getBoard(boardId).getStructuresAt(translatedCoords).forEach(
                   building -> buildingCollapseHandler.collapseBuilding(building, positionMap, translatedCoords, mainPhaseReport));
         }
 
@@ -4495,10 +4504,10 @@ public class TWGameManager extends AbstractGameManager {
                 // Flying units unload to the same elevation as the flying
                 // transport
                 unit.setElevation(elevation);
-            } else if (game.getBuildingAt(pos, unit.getBoardId()).isPresent()) {
-                // non-flying unit unloaded from a flying onto a building
-                // -> sit on the roof
-                unit.setElevation(hex.terrainLevel(Terrains.BLDG_ELEV));
+            } else if (hex.landing(elevation) > 0) {
+                // non-flying unit unloaded from a flying onto a building or bridge
+                // -> sit on the roof or deck
+                unit.setElevation(hex.landing(elevation));
             } else {
                 // Check if infantry can use glider wings to descend (IO p.85)
                 boolean canGlide = unit.isInfantry() &&
@@ -5025,7 +5034,7 @@ public class TWGameManager extends AbstractGameManager {
             Hex hex = getGame().getBoard().getHex(curPos);
             int elevation = 0;
             if (hex != null) {
-                elevation = (hex.getTerrain(Terrains.BLDG_ELEV) != null) ? hex.maxTerrainFeatureElevation(false) : 0;
+                elevation = hex.landing(Aero.AERO_EFFECTIVE_ELEVATION);
             }
             EntityMovementMode moveMode = drop.getMovementMode();
             if (moveMode == EntityMovementMode.VTOL) {
@@ -5428,13 +5437,11 @@ public class TWGameManager extends AbstractGameManager {
                 // Is there a bridge to "catch" the unit?
                 if (nextHex.containsTerrain(Terrains.BRIDGE)) {
                     // unit will land on the bridge, if at a higher level, and the bridge exits towards the current hex,
-                    // otherwise the bridge has no effect
-                    int exitDir = (direction + 3) % 6;
-                    exitDir = 1 << exitDir;
-                    if ((nextHex.getTerrain(Terrains.BRIDGE).getExits() & exitDir) == exitDir) {
-                        nextAltitude = Math.clamp(nextAltitude,
-                              nextHex.getLevel() + nextHex.terrainLevel(Terrains.BRIDGE_ELEV),
-                              curAltitude);
+                    // otherwise the bridge has no effect; a building's surface has no closed sides
+                    int deckAltitude = nextHex.getLevel() + nextHex.terrainLevel(Terrains.BRIDGE_ELEV);
+                    if ((curAltitude >= deckAltitude) && (nextHex.hasSurfaceDeck()
+                          || nextHex.containsTerrainExit(Terrains.BRIDGE, (direction + 3) % 6))) {
+                        nextAltitude = Math.max(nextAltitude, deckAltitude);
                     }
                 }
                 if ((nextAltitude <= nextHex.getLevel()) && (curAltitude >= curHex.getLevel())) {
@@ -5963,7 +5970,7 @@ public class TWGameManager extends AbstractGameManager {
             skidDistance++;
 
             // Check for collapse of any building the entity might be on
-            IBuilding roof = board.getBuildingAt(nextPos);
+            IBuilding roof = board.getStructureUnder(nextPos, nextElevation);
             if (roof != null) {
                 if (checkForCollapse(roof, nextPos, true, mainPhaseReport)) {
                     break; // stop skidding if the building collapsed
@@ -6651,11 +6658,11 @@ public class TWGameManager extends AbstractGameManager {
             int crash_damage = orig_crash_damage;
             int direction = entity.getFacing();
             // first check for buildings
-            IBuilding bldg = game.getBoard(entity.getBoardId()).getBuildingAt(hitCoords);
-            if ((bldg != null) && (bldg.getBuildingType() == BuildingType.HARDENED)) {
+            List<IBuilding> structures = game.getBoard(entity.getBoardId()).getStructuresAt(hitCoords);
+            if (structures.stream().anyMatch(bldg -> bldg.getBuildingType() == BuildingType.HARDENED)) {
                 crash_damage *= 2;
             }
-            if (bldg != null) {
+            for (IBuilding bldg : structures) {
                 buildingCollapseHandler.collapseBuilding(bldg, game.getPositionMapMulti(), hitCoords, vReport);
             }
             if (!damageDealt) {
@@ -10037,6 +10044,25 @@ public class TWGameManager extends AbstractGameManager {
     }
 
     /**
+     * Whether a unit that falls or is pushed into a hex comes onto its bridge deck: when it is over the deck of its own hex,
+     * where a step from the hex it comes from leads there, or when the deck, or the way beneath it, is further down than a
+     * step. A building's surface catches whatever comes from over it.
+     *
+     * @param srcHex       the hex the unit comes from, {@code destHex} itself for a fall in place
+     * @param srcElevation the elevation it comes from, measured in {@code srcHex}
+     */
+    private static boolean comesOntoDeck(Entity entity, Hex srcHex, int srcElevation, Hex destHex) {
+        int altitude = srcHex.getLevel() + srcElevation;
+        boolean over = destHex.isOverDeck(altitude - destHex.getLevel());
+        if ((srcHex == destHex) || (over && destHex.hasSurfaceDeck())) {
+            return over;
+        }
+        int step = entity.calcElevation(srcHex, destHex, srcElevation, entity.climbMode());
+        int rise = destHex.getLevel() + Math.min(step, destHex.terrainLevel(Terrains.BRIDGE_ELEV)) - altitude;
+        return destHex.isOnDeck(step) ? rise <= entity.getMaxElevationChange() : over && (-rise > entity.getMaxElevationChange());
+    }
+
+    /**
      * Process a fall when moving from the source hex to the destination hex. Depending on the elevations of the hexes,
      * the Entity could land in the source or destination hexes. Check for any conflicts and resolve them. Deal damage
      * to faller.
@@ -10058,9 +10084,22 @@ public class TWGameManager extends AbstractGameManager {
         // use the entity's board ID; can't image an x-board MovePath that includes a fall opportunity (aero unit!)
         Hex srcHex = game.getHex(origSrc, entity.getBoardId());
         Hex destHex = game.getHex(origDest, entity.getBoardId());
+        final Hex origSrcHex = srcHex;
         Coords src, dest;
-        // We need to fall into the lower of the two hexes, TW pg 68
-        if (srcHex.getLevel() < destHex.getLevel()) {
+        // We need to fall into the lower of the two hexes, TW pg 68. A step from or onto a deck is as high as the deck.
+        int altitude = entitySrcElevation + srcHex.getLevel();
+        boolean stepFromOrOntoDeck = !origSrc.equals(origDest) && (srcHex.isOnDeck(entitySrcElevation)
+              || comesOntoDeck(entity, srcHex, entitySrcElevation, destHex));
+        int stepElevation = entitySrcElevation;
+        if (stepFromOrOntoDeck) {
+            stepElevation = entity.calcElevation(srcHex, destHex, entitySrcElevation, entity.climbMode());
+            if (destHex.getLevel() + stepElevation - altitude > entity.getMaxElevationChange()) {
+                // climb mode names a roof out of reach
+                stepElevation = entity.calcElevation(srcHex, destHex, entitySrcElevation, false);
+            }
+        }
+        if (stepFromOrOntoDeck ? destHex.getLevel() + stepElevation > altitude : srcHex.getLevel() < destHex.getLevel()) {
+            altitude = destHex.getLevel() + stepElevation;
             Hex swapHex = destHex;
             destHex = srcHex;
             srcHex = swapHex;
@@ -10070,15 +10109,21 @@ public class TWGameManager extends AbstractGameManager {
             src = origSrc;
             dest = origDest;
         }
-        final int srcHeightAboveFloor = entitySrcElevation + srcHex.depth(false);
-        int fallElevation = Math.abs((srcHex.floor() + srcHeightAboveFloor) -
+        int fallElevation = Math.abs(altitude -
               (destHex.containsTerrain(Terrains.ICE) ?
                     destHex.getLevel() :
                     destHex.floor())) - fallReduction;
-        if (destHex.containsTerrain(Terrains.BLDG_ELEV)) {
+        boolean ontoDeck = comesOntoDeck(entity, origSrcHex, entitySrcElevation, destHex);
+        if (ontoDeck) {
+            fallElevation = altitude - destHex.getLevel() - destHex.terrainLevel(Terrains.BRIDGE_ELEV) - fallReduction;
+        } else if (stepFromOrOntoDeck && destHex.containsTerrain(Terrains.BLDG_ELEV)) {
+            // Between a deck and a building: onto the floor or the roof the step leads to, or back to where it began.
+            entity.setElevation((destHex == origSrcHex) ? entitySrcElevation : stepElevation);
+            fallElevation = altitude - destHex.getLevel() - entity.getElevation() - fallReduction;
+        } else if (destHex.containsTerrain(Terrains.BLDG_ELEV)) {
             fallElevation -= destHex.terrainLevel(Terrains.BLDG_ELEV);
         }
-        if (destHex.containsTerrain(Terrains.BLDG_BASEMENT_TYPE)) {
+        if (!ontoDeck && !stepFromOrOntoDeck && destHex.containsTerrain(Terrains.BLDG_BASEMENT_TYPE)) {
             if (entity.getElevation() == 0) { // floor 0 falling into basement
                 fallElevation = destHex.depth(true);
             }
@@ -10099,7 +10144,7 @@ public class TWGameManager extends AbstractGameManager {
               .filter(contact -> mobileRoofOccupant == null || contact.coords().equals(mobileRoofOccupant.getPosition()))
               .min(java.util.Comparator.comparingInt(MobileStructureCollisionHandler.FallContact::levels)).orElse(null);
         Entity affaTarget = mobileRoofOccupant != null ? mobileRoofOccupant
-              : firstMobileContact == null ? game.getAFFATarget(dest, entity) : firstMobileContact.target();
+              : firstMobileContact == null ? game.getAFFATarget(dest, entity, ontoDeck) : firstMobileContact.target();
         if (firstMobileContact != null) {
             fallElevation = firstMobileContact.levels();
         } else if (affaTarget instanceof MobileStructure) {
@@ -10125,10 +10170,13 @@ public class TWGameManager extends AbstractGameManager {
                       direction,
                       roll,
                       false,
-                      srcHex.hasCliffTopTowards(destHex)));
+                      srcHex.hasCliffTopTowards(destHex),
+                      null,
+                      ontoDeck));
             } else {
                 // Otherwise, we'll roll for the direction after the fall
-                vPhaseReport.addAll(doEntityFall(entity, dest, fallElevation, roll));
+                vPhaseReport.addAll(doEntityFall(entity, dest, fallElevation,
+                      Game.rulesManager.getRulesCharts().getFacingForFall(), roll, false, false, null, ontoDeck));
             }
 
             return vPhaseReport;
@@ -10156,7 +10204,7 @@ public class TWGameManager extends AbstractGameManager {
                     return vPhaseReport; // Size-based displacement is resolved with the complete footprint above.
                 }
                 vPhaseReport.addAll(doEntityFall(entity, dest, fallElevation, 3, pilotRoll, false, false,
-                      firstMobileContact));
+                      firstMobileContact, ontoDeck));
                 vPhaseReport.addAll(doEntityDisplacementMinefieldCheck(entity, src, dest, entity.getElevation()));
                 displaceUnitFallenOn(entity, dest, direction, vPhaseReport);
                 return vPhaseReport;
@@ -10192,7 +10240,7 @@ public class TWGameManager extends AbstractGameManager {
                 return vPhaseReport;
             }
             vPhaseReport.addAll(doEntityFall(entity, dest, fallElevation, Compute.d6() - 1, roll, false, false,
-                  firstMobileContact));
+                  firstMobileContact, ontoDeck));
             Entity violation = Compute.stackingViolation(game, entity, dest, null, entity.climbMode(), false);
             if (violation != null) {
                 PilotingRollData prd = new PilotingRollData(violation.getId(), 0, "domino effect");
@@ -10277,6 +10325,12 @@ public class TWGameManager extends AbstractGameManager {
                   .mapToInt(building -> BuildingElevation.roof(building, dest))
                   .filter(roof -> destHex.getLevel() + roof <= sourceAltitude).max().orElse(0);
         }
+        // A push from the deck's height or above ends on the deck, whichever way climb mode would take.
+        boolean ontoDeck = comesOntoDeck(entity, srcHex, entity.getElevation(), destHex) || (!entity.isAirborneVTOLorWIGE()
+              && destHex.isOverDeck(srcHex.getLevel() + entity.getElevation() - destHex.getLevel()));
+        if (ontoDeck) {
+            bldgElev = destHex.terrainLevel(Terrains.BRIDGE_ELEV);
+        }
         int fallElevation = srcHex.getLevel() + entity.getElevation() - (destHex.getLevel() + bldgElev);
         if (fallElevation > 1) {
             if (roll == null) {
@@ -10294,7 +10348,7 @@ public class TWGameManager extends AbstractGameManager {
         entity.setStuck(false);
         // move the entity into the new location gently
         entity.setPosition(dest);
-        entity.setElevation(entity.calcElevation(srcHex, destHex));
+        entity.setElevation(ontoDeck ? bldgElev : entity.calcElevation(srcHex, destHex));
         IBuilding bldg = BuildingElevation.at(game, dest, entity.getBoardId(), entity.getElevation());
         if (bldg != null) {
             passBuildingWall(entity, bldg, src, dest, 1, "displaced into",
@@ -10367,9 +10421,9 @@ public class TWGameManager extends AbstractGameManager {
             }
         }
 
-        int waterDepth = destHex.terrainLevel(Terrains.WATER);
+        int waterDepth = destHex.isOnDeck(entity.getElevation()) ? 0 : destHex.terrainLevel(Terrains.WATER);
 
-        if (destHex.containsTerrain(Terrains.ICE) && destHex.containsTerrain(Terrains.WATER)) {
+        if (destHex.containsTerrain(Terrains.ICE) && (waterDepth > 0)) {
             if (!(entity instanceof Infantry)) {
                 Roll diceRoll = Compute.rollD6(1);
                 r = new Report(2118);
@@ -14776,7 +14830,7 @@ public class TWGameManager extends AbstractGameManager {
         }
 
         // Damage building if present
-        IBuilding building = game.getBoard().getBuildingAt(position);
+        IBuilding building = game.getBoard().getStructureUnder(position, infantry.getElevation());
         if (building != null) {
             int buildingDamage = SuicideImplantsAttackAction.getBuildingDamageFor(troopersDetonating);
             if (buildingDamage > 0) {
@@ -17593,7 +17647,10 @@ public class TWGameManager extends AbstractGameManager {
      * @param damage   the accumulated demolition charge damage
      */
     private void finishLayingExplosives(Infantry infantry, int damage) {
-        IBuilding building = game.getBoard().getBuildingAt(infantry.getPosition());
+        IBuilding building = game.getBoard().getStructureUnder(infantry.getPosition(), infantry.getElevation());
+        if (building == null) {
+            building = game.getBoard().getBuildingAt(infantry.getPosition()); // from beneath a bridge
+        }
         if (building != null) {
             building.addDemolitionCharge(infantry.getOwner().getId(), damage, infantry.getPosition());
             Report r = new Report(4275);
@@ -17683,6 +17740,8 @@ public class TWGameManager extends AbstractGameManager {
         Report r;
 
         final int direction = ae.getFacing();
+        // On a bridge deck the attacker comes down where its target stood; a hit pushes that away first.
+        final boolean ontoDeck = teHex.isOnDeck(target.getElevation());
 
         // Check if the target isn't dead, if it is, exit
         if (targetEntity != null &&
@@ -17782,7 +17841,7 @@ public class TWGameManager extends AbstractGameManager {
                 addReport(r);
                 // entity isn't DFA-ing anymore
                 ae.setDisplacementAttack(null);
-                addReport(doEntityFall(ae, dest, 2, 3, ae.getBasePilotingRoll(), false, false), 1);
+                addReport(doEntityFall(ae, dest, 2, 3, ae.getBasePilotingRoll(), false, false, null, ontoDeck), 1);
                 Entity violation = Compute.stackingViolation(game, ae, dest, null, ae.climbMode(), false);
                 if (violation != null) {
                     // target gets displaced
@@ -17820,7 +17879,7 @@ public class TWGameManager extends AbstractGameManager {
         if ((Targetable.isBuildingType(target.getTargetType())) ||
               (target.getTargetType() == Targetable.TYPE_FUEL_TANK)) {
             // Which building takes the damage?
-            IBuilding bldg = board.getBuildingAt(daa.getTargetPos());
+            IBuilding bldg = megamek.common.units.WallRules.getBuilding(game, target);
 
             // The building takes the full brunt of the attack.
             Vector<Report> buildingReport = damageBuilding(bldg, damage, target.getPosition());
@@ -17949,7 +18008,7 @@ public class TWGameManager extends AbstractGameManager {
               (target.getTargetType() == Targetable.TYPE_FUEL_TANK)) {
             return;
         }
-        ae.setElevation(ae.calcElevation(aeHex, teHex, 0, false));
+        ae.setElevation(ontoDeck ? teHex.terrainLevel(Terrains.BRIDGE_ELEV) : ae.calcElevation(aeHex, teHex, 0, false));
         // HACK: to avoid automatic falls, displace from dest to dest
         addReport(doEntityDisplacement(ae,
               dest,
@@ -17985,13 +18044,18 @@ public class TWGameManager extends AbstractGameManager {
         report.indent();
         addReport(report);
 
+        // A target that is gone left no elevation: the attacker meets the deck first.
+        Targetable target = game.getTarget(dfaAttack.getTargetType(), dfaAttack.getTargetId());
+        boolean ontoDeck = target == null ? targetHex.isOverDeck(Aero.AERO_EFFECTIVE_ELEVATION)
+              : targetHex.isOnDeck(target.getElevation());
         if (attacker.isProne()) {
             // attacker prone during weapons phase
             addReport(doEntityFall(attacker, dfaAttack.getTargetPos(), 2, 3, attacker.getBasePilotingRoll(), false,
-                  false));
+                  false, null, ontoDeck));
         } else {
             // same effect as successful DFA
-            attacker.setElevation(attacker.calcElevation(attackerHex, targetHex, 0, false));
+            attacker.setElevation(ontoDeck ? targetHex.terrainLevel(Terrains.BRIDGE_ELEV)
+                  : attacker.calcElevation(attackerHex, targetHex, 0, false));
             addReport(doEntityDisplacement(attacker,
                   attacker.getPosition(),
                   dfaAttack.getTargetPos(),
@@ -19477,7 +19541,7 @@ public class TWGameManager extends AbstractGameManager {
                                 r.add(loss);
                                 vReport.add(r);
                                 Hex hex = game.getHexOf(e);
-                                int elevation = Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV));
+                                int elevation = hex.landing(e.getElevation());
                                 if (e.getElevation() - loss <= elevation) {
                                     crashAirMek(e, target, vReport);
                                 } else {
@@ -21207,8 +21271,7 @@ public class TWGameManager extends AbstractGameManager {
 
         // This ISN'T part of the blast, but if there's ANYTHING in the ground
         // zero hex, destroy it.
-        IBuilding tmpB = game.getBoard().getBuildingAt(position);
-        if (tmpB != null) {
+        for (IBuilding tmpB : game.getBoard().getStructuresAt(position)) {
             r = new Report(2415);
             r.add(tmpB.getName());
             addReport(r);
@@ -23388,11 +23451,7 @@ public class TWGameManager extends AbstractGameManager {
 
         lam.setPosition(pos);
         Hex hex = game.getBoard().getHex(pos);
-        if (hex.containsTerrain(Terrains.BLDG_ELEV)) {
-            lam.setElevation(hex.terrainLevel(Terrains.BLDG_ELEV));
-        } else {
-            lam.setElevation(0);
-        }
+        lam.setElevation(hex.landing(elevation));
         PilotingRollData psr = lam.checkAirMekLanding();
         if (psr.getValue() != TargetRoll.CHECK_FALSE &&
               (0 > doSkillCheckWhileMoving(lam, elevation, pos, pos, psr, false, vDesc))) {
@@ -23443,11 +23502,7 @@ public class TWGameManager extends AbstractGameManager {
 
         en.setPosition(pos);
         Hex hex = game.getBoard().getHex(pos);
-        if (hex.containsTerrain(Terrains.BLDG_ELEV)) {
-            en.setElevation(hex.terrainLevel(Terrains.BLDG_ELEV));
-        } else {
-            en.setElevation(0);
-        }
+        en.setElevation(hex.landing(startElevation));
         PilotingRollData psr = en.checkGliderLanding();
         if ((psr.getValue() != TargetRoll.CHECK_FALSE) &&
               (0 > doSkillCheckWhileMoving(en, startElevation, pos, pos, psr, false, vDesc))) {
@@ -25412,12 +25467,16 @@ public class TWGameManager extends AbstractGameManager {
      */
     Vector<Report> doEntityFall(Entity entity, Coords fallPos, int fallHeight, int facing,
           PilotingRollData roll, boolean intoBasement, boolean fromCliff) {
-        return doEntityFall(entity, fallPos, fallHeight, facing, roll, intoBasement, fromCliff, null);
+        Hex fallHex = game.getHex(fallPos, entity.getBoardId());
+        Hex srcHex = game.hasBoardLocation(entity.getPosition(), entity.getBoardId()) ? game.getHexOf(entity) : fallHex;
+        return doEntityFall(entity, fallPos, fallHeight, facing, roll, intoBasement, fromCliff, null,
+              comesOntoDeck(entity, srcHex, entity.getElevation(), fallHex));
     }
 
+    /** As above; {@code ontoDeck} when the deck of the hex's bridge catches the unit. */
     private Vector<Report> doEntityFall(Entity entity, Coords fallPos, int fallHeight, int facing,
           PilotingRollData roll, boolean intoBasement, boolean fromCliff,
-          MobileStructureCollisionHandler.FallContact mobileLanding) {
+          MobileStructureCollisionHandler.FallContact mobileLanding, boolean ontoDeck) {
         if (entity instanceof MobileStructure mobile) {
             return new MobileStructureCollisionHandler(this).fall(mobile, fallPos, fallHeight);
         }
@@ -25468,15 +25527,6 @@ public class TWGameManager extends AbstractGameManager {
             // we get Terrain.LEVEL_NONE, i.e. Integer.minValue...
             waterDepth = fallHex.terrainLevel(Terrains.WATER);
         }
-        boolean fallOntoBridge = (entity.climbMode() &&
-              (entity.getPosition() != fallPos) &&
-              fallHex.containsTerrain(Terrains.BRIDGE) &&
-              fallHex.containsTerrainExit(Terrains.BRIDGE,
-                    fallPos.direction(entity.getPosition()))) ||
-              (entity.getElevation() == fallHex.terrainLevel(Terrains.BRIDGE_ELEV));
-        // only fall onto the bridge if we were in the hex and on it,
-        // or we fell from a hex that the bridge exits to
-        int bridgeElev = fallHex.terrainLevel(Terrains.BRIDGE_ELEV);
         int buildingElev = fallHex.terrainLevel(Terrains.BLDG_ELEV);
         int damageHeight = fallHeight;
         int newElevation = 0;
@@ -25491,21 +25541,21 @@ public class TWGameManager extends AbstractGameManager {
             waterDepth = Math.max(0, -mobileRoof);
             damageHeight = Math.max(0, fallHeight - waterDepth);
             checkCollapse = true;
-        } else if ((entity.getElevation() >= buildingElev) && (buildingElev >= 0)) {
-            // fallHeight should already reflect this
-            newElevation = buildingElev;
-            checkCollapse = true;
-        } else if (fallOntoBridge && (entity.getElevation() >= bridgeElev) && (bridgeElev >= 0)) {
+        } else if (ontoDeck) {
             // fallHeight should already reflect this
             waterDepth = 0;
             newElevation = fallHex.terrainLevel(Terrains.BRIDGE_ELEV);
+            checkCollapse = true;
+        } else if ((entity.getElevation() >= buildingElev) && (buildingElev >= 0)) {
+            // fallHeight should already reflect this
+            newElevation = buildingElev;
             checkCollapse = true;
         } else if (fallHex.containsTerrain(Terrains.ICE) && (entity.getElevation() == 0)) {
             waterDepth = 0;
             // If we are in a basement, we are at a negative elevation, and so
             // setting newElevation = 0 will cause us to "fall up"
         } else if ((entity.getMovementMode() != EntityMovementMode.VTOL) &&
-              (game.getBoard(entity.getBoardId()).getBuildingAt(fallPos) != null)) {
+              (BuildingElevation.at(game, fallPos, entity.getBoardId(), entity.getElevation()) != null)) {
             newElevation = entity.getElevation();
         }
         // HACK: if the destination hex is water, assume that the fall height given is
@@ -25811,7 +25861,8 @@ public class TWGameManager extends AbstractGameManager {
         // came from
         if (checkCollapse && !handlingBasement) {
 
-            checkForCollapse(mobileLanding == null ? game.getBoard(entity.getBoardId()).getBuildingAt(fallPos)
+            checkForCollapse(mobileLanding == null
+                        ? game.getBoard(entity.getBoardId()).getStructureUnder(fallPos, newElevation)
                   : mobileLanding.target(), fallPos, false, vPhaseReport);
         }
 
@@ -25940,17 +25991,11 @@ public class TWGameManager extends AbstractGameManager {
         if (currHex.containsTerrain(Terrains.ICE) && (entity.getElevation() != -currHex.depth())) {
             fallToSurface = true;
         }
-        // on a bridge
-        if (currHex.containsTerrain(Terrains.BRIDGE_ELEV) &&
-              (entity.getElevation() >= currHex.terrainLevel(Terrains.BRIDGE_ELEV))) {
+        // on a bridge or building
+        if (currHex.isOverDeck(entity.getElevation()) || (currHex.containsTerrain(Terrains.BLDG_ELEV) &&
+              (entity.getElevation() >= currHex.terrainLevel(Terrains.BLDG_ELEV)))) {
             fallToSurface = true;
-            toSubtract = currHex.terrainLevel(Terrains.BRIDGE_ELEV);
-        }
-        // on a building
-        if (currHex.containsTerrain(Terrains.BLDG_ELEV) &&
-              (entity.getElevation() >= currHex.terrainLevel(Terrains.BLDG_ELEV))) {
-            fallToSurface = true;
-            toSubtract = currHex.terrainLevel(Terrains.BLDG_ELEV);
+            toSubtract = currHex.landing(entity.getElevation());
         }
         return doEntityFall(entity,
               entity.getPosition(),
@@ -32995,10 +33040,9 @@ public class TWGameManager extends AbstractGameManager {
             entity.setPosition(c);
 
             // do fall damage from accidental fall
-            // set elevation to fall height above ground or building roof
+            // set elevation to fall height above ground, building roof or deck
             Hex hex = game.getBoard().getHex(entity.getPosition());
-            int bldgElev = hex.containsTerrain(Terrains.BLDG_ELEV) ? hex.terrainLevel(Terrains.BLDG_ELEV) : 0;
-            entity.setElevation(fallHeight + bldgElev);
+            entity.setElevation(fallHeight + hex.landing(Aero.AERO_EFFECTIVE_ELEVATION));
             if (entity.isConventionalInfantry()) {
                 HitData hit = new HitData(ConvInfantry.LOC_INFANTRY);
                 addReport(damageEntity(entity, hit, 1));
@@ -33010,10 +33054,9 @@ public class TWGameManager extends AbstractGameManager {
         } else {
             // set entity to expected elevation
             Hex hex = game.getBoard().getHex(entity.getPosition());
-            int bldgElev = hex.containsTerrain(Terrains.BLDG_ELEV) ? hex.terrainLevel(Terrains.BLDG_ELEV) : 0;
-            entity.setElevation(bldgElev);
+            entity.setElevation(hex.landing(Aero.AERO_EFFECTIVE_ELEVATION));
 
-            IBuilding bldg = game.getBoard().getBuildingAt(entity.getPosition());
+            IBuilding bldg = game.getBoard().getStructureUnder(entity.getPosition(), entity.getElevation());
             if (bldg != null) {
                 // whoops we step on the roof
                 checkBuildingCollapseWhileMoving(bldg, entity, entity.getPosition());
@@ -33222,10 +33265,6 @@ public class TWGameManager extends AbstractGameManager {
 
         Hex hex = game.getHex(coords, boardId);
         int effectiveLevel = (hex != null) ? hex.getLevel() : 0;
-        IBuilding bldg = hex == null ? null : game.getBoard(boardId).getBuildingAt(coords, altitude - effectiveLevel);
-        if (bldg == null) {
-            bldg = game.getBuildingAt(coords, boardId).orElse(null);
-        }
 
         Report r;
 
@@ -33253,80 +33292,84 @@ public class TWGameManager extends AbstractGameManager {
                 }
             }
 
-            // Castles Brian resolve their threshold protection; ordinary buildings do not shield artillery targets.
-            if ((bldg != null) && megamek.common.units.BuildingElevation.canAttack(game, bldg, killer, coords, altitude - effectiveLevel) &&
-                  ((bldg instanceof AbstractBuildingEntity && megamek.common.units.BuildingElevation.contains(bldg, coords, altitude - effectiveLevel)) ||
-                        (altitude < effectiveLevel + hex.terrainLevel(Terrains.BLDG_ELEV)) ||
-                        (altitude < effectiveLevel + hex.terrainLevel(Terrains.BRIDGE_ELEV)) ||
-                        (altitude < effectiveLevel + hex.terrainLevel(Terrains.FUEL_TANK_ELEV))) &&
-                  !(asfFlak) && (!bldg.usesCapitalScale()
-                        || game.getOptions().booleanOption(OptionsConstants.ADVANCED_BUILDING_EXPANDED_CF)
-                        || !damagedCapitalBuildings.contains(BoardLocation.of(coords, boardId)))) {
-                if (!((ammo != null) && (ammo.getMunitionType().contains(Munitions.M_FLECHETTE)))) {
-                    // An armored building halves the fuel-air blast damage, rounding down, before all other effects
-                    // (IO:AE 3rd printing, p.160). Castles Brian qualify for the same reduction, applied only once.
-                    // Armored and light are not mutually exclusive.
-                    int blastDamage = damage;
-                    if (isFuelAirBomb && ((bldg.getArmor(coords) > 0) || bldg.usesCapitalScale())) {
-                        blastDamage = (int) Math.floor(damage * .5);
+            IBuilding interior = game.getBoard(boardId).getBuildingAt(coords, altitude - effectiveLevel);
+            IBuilding deck = game.getBoard(boardId).getBridgeAt(coords);
+            for (IBuilding bldg : interior != null && !(interior instanceof BuildingTerrain) ? List.of(interior)
+                  : game.getBoard(boardId).getStructuresAt(coords)) {
+                // Castles Brian resolve their threshold protection; ordinary buildings do not shield artillery targets.
+                if (megamek.common.units.BuildingElevation.canAttack(game, bldg, killer, coords, altitude - effectiveLevel) &&
+                      ((bldg instanceof AbstractBuildingEntity && megamek.common.units.BuildingElevation.contains(bldg, coords, altitude - effectiveLevel)) ||
+                            (altitude < effectiveLevel + hex.terrainLevel(bldg == deck ? Terrains.BRIDGE_ELEV : Terrains.BLDG_ELEV)) ||
+                            (altitude < effectiveLevel + hex.terrainLevel(Terrains.FUEL_TANK_ELEV))) &&
+                      !(asfFlak) && (!bldg.usesCapitalScale()
+                            || game.getOptions().booleanOption(OptionsConstants.ADVANCED_BUILDING_EXPANDED_CF)
+                            || !damagedCapitalBuildings.contains(BoardLocation.of(coords, boardId)))) {
+                    if (!((ammo != null) && (ammo.getMunitionType().contains(Munitions.M_FLECHETTE)))) {
+                        // An armored building halves the fuel-air blast damage, rounding down, before all other effects
+                        // (IO:AE 3rd printing, p.160). Castles Brian qualify for the same reduction, applied only once.
+                        // Armored and light are not mutually exclusive.
+                        int blastDamage = damage;
+                        if (isFuelAirBomb && ((bldg.getArmor(coords) > 0) || bldg.usesCapitalScale())) {
+                            blastDamage = (int) Math.floor(damage * .5);
 
-                        r = new Report(9992);
-                        r.indent(1);
-                        r.subject = subjectId;
-                        r.newlines = 1;
-                        vPhaseReport.addElement(r);
-                    }
-
-                    int buildingDamage;
-                    if (bldg.usesCapitalScale()) {
-                        // Castles Brian receive no area-effect building damage bonus (TO:AR p. 113).
-                        buildingDamage = variableDamage ? Compute.d6(blastDamage) : blastDamage;
-                    } else if (variableDamage) {
-                        // Dropship exhaust? Sayonara, buildings!
-                        buildingDamage = Compute.d6(blastDamage) * 3;
-                    } else {
-                        // Central hex damage is determined by AE radius
-                        buildingDamage = blastDamage * ((falloff.radius > 0) ? 3 : 2);
-                        // Lower damage as distance increases
-                        int hDist = coords.distance(attackSource);
-                        int vDist = Math.abs(targetLevel - altitude);
-                        if (falloff.radius == 0) {
-                            // For single-hex AE attacks, damage above and below center is normal damage
-                            if (hDist == 0 && vDist == 1) {
-                                buildingDamage = blastDamage;
-                            }
-                        } else {
-                            // For multi-hex AE attacks, damage reduces in two stages
-                            if (hDist + vDist == 1) {
-                                buildingDamage = blastDamage * 2;
-                            } else if (hDist + vDist >= 2) {
-                                buildingDamage = blastDamage;
-                            }
+                            r = new Report(9992);
+                            r.indent(1);
+                            r.subject = subjectId;
+                            r.newlines = 1;
+                            vPhaseReport.addElement(r);
                         }
-                    }
 
-                    // light buildings take 1.5x damage from fuel-air bombs, rounding up (IO:AE 3rd printing, p.160)
-                    if (isFuelAirBomb && (bldg.getBuildingType() == BuildingType.LIGHT)) {
-                        buildingDamage = (int) Math.ceil(buildingDamage * 1.5);
-
-                        r = new Report(9991);
-                        r.indent(1);
-                        r.subject = subjectId;
-                        r.newlines = 1;
-                        vPhaseReport.addElement(r);
-                    }
-
-                    // damage the building (skip basement damage if no basement has been discovered)
-                    if (bldg instanceof AbstractBuildingEntity || altitude >= hex.getLevel() || !(bldg.getBasement(coords).isUnknownOrNone())) {
+                        int buildingDamage;
                         if (bldg.usesCapitalScale()) {
-                            damagedCapitalBuildings.add(BoardLocation.of(coords, boardId));
+                            // Castles Brian receive no area-effect building damage bonus (TO:AR p. 113).
+                            buildingDamage = variableDamage ? Compute.d6(blastDamage) : blastDamage;
+                        } else if (variableDamage) {
+                            // Dropship exhaust? Sayonara, buildings!
+                            buildingDamage = Compute.d6(blastDamage) * 3;
+                        } else {
+                            // Central hex damage is determined by AE radius
+                            buildingDamage = blastDamage * ((falloff.radius > 0) ? 3 : 2);
+                            // Lower damage as distance increases
+                            int hDist = coords.distance(attackSource);
+                            int vDist = Math.abs(targetLevel - altitude);
+                            if (falloff.radius == 0) {
+                                // For single-hex AE attacks, damage above and below center is normal damage
+                                if (hDist == 0 && vDist == 1) {
+                                    buildingDamage = blastDamage;
+                                }
+                            } else {
+                                // For multi-hex AE attacks, damage reduces in two stages
+                                if (hDist + vDist == 1) {
+                                    buildingDamage = blastDamage * 2;
+                                } else if (hDist + vDist >= 2) {
+                                    buildingDamage = blastDamage;
+                                }
+                            }
                         }
-                        Vector<Report> buildingReport = damageBuilding(bldg, buildingDamage, " absorbs ", coords,
-                              megamek.common.units.BuildingElevation.floor(bldg, coords, altitude - effectiveLevel), killer, false);
-                        for (Report report : buildingReport) {
-                            report.subject = subjectId;
+
+                        // light buildings take 1.5x damage from fuel-air bombs, rounding up (IO:AE 3rd printing, p.160)
+                        if (isFuelAirBomb && (bldg.getBuildingType() == BuildingType.LIGHT)) {
+                            buildingDamage = (int) Math.ceil(buildingDamage * 1.5);
+
+                            r = new Report(9991);
+                            r.indent(1);
+                            r.subject = subjectId;
+                            r.newlines = 1;
+                            vPhaseReport.addElement(r);
                         }
-                        vPhaseReport.addAll(buildingReport);
+
+                        // damage the building (skip basement damage if no basement has been discovered)
+                        if (bldg instanceof AbstractBuildingEntity || altitude >= hex.getLevel() || !(bldg.getBasement(coords).isUnknownOrNone())) {
+                            if (bldg.usesCapitalScale()) {
+                                damagedCapitalBuildings.add(BoardLocation.of(coords, boardId));
+                            }
+                            Vector<Report> buildingReport = damageBuilding(bldg, buildingDamage, " absorbs ", coords,
+                                  megamek.common.units.BuildingElevation.floor(bldg, coords, altitude - effectiveLevel), killer, false);
+                            for (Report report : buildingReport) {
+                                report.subject = subjectId;
+                            }
+                            vPhaseReport.addAll(buildingReport);
+                        }
                     }
                 }
             }
@@ -33369,7 +33412,7 @@ public class TWGameManager extends AbstractGameManager {
 
                 AreaEffectHelper.artilleryDamageEntity(entity,
                       damage,
-                      bldg,
+                      shelter,
                       0,
                       variableDamage,
                       asfFlak,

@@ -60,7 +60,7 @@ final class VulkanLifetimeCheck {
     /**
      * The lobby inspects one board after another, each in an inset with its own session on the desktop's device. The
      * second board has the first one's size and raises one hex: its inset must draw and pick that hex at its own
-     * height, and no inspection may leave an allocation behind.
+     * height with the pointer over it, and no inspection may leave an allocation behind.
      */
     private static void lobby(String filter) throws Exception {
         var raised = new Coords(2, 2);
@@ -99,7 +99,8 @@ final class VulkanLifetimeCheck {
                 VulkanBoardSession.run(gpu, cache, null, VulkanTarget.Mode.READBACK, camera, ignored -> inset.install(),
                       false, false, null, view -> {
                           inset.attach(view);
-                          if (!inset.update(frame, preferences, 1, 0, null, Float.NaN, null, new Image())) {
+                          if (!inset.update(frame, preferences, 1, 0, raised, BoardGeometry.center(raised, level).z,
+                                null, new Image())) {
                               throw new AssertionError("Attached inset did not update");
                           }
                           var target = view.target();

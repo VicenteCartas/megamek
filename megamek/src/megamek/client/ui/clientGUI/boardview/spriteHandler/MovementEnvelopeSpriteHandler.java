@@ -73,8 +73,9 @@ public class MovementEnvelopeSpriteHandler extends BoardViewSpriteHandler {
         game.removeGameListener(this);
     }
 
+    /** @param surfaces the height of the building's walkable surface over each hex where the move ends on it */
     public void setMovementEnvelope(Map<Coords, Integer> mvEnvData, int boardId, int walk, int run, int jump,
-          int gear) {
+          int gear, Map<Coords, Integer> surfaces) {
         clear();
 
         if (mvEnvData == null) {
@@ -98,16 +99,17 @@ public class MovementEnvelopeSpriteHandler extends BoardViewSpriteHandler {
                 continue;
             }
 
-            // Next: check the adjacent hexes and find those with the same movement type,
+            // Next: check the adjacent hexes and find those with the same movement type, up on a surface or not,
             // send this to the Sprite so it paints only the borders of the movement type areas
             int edgesToPaint = 0;
             for (int dir = 0; dir < 6; dir++) {
                 // other movement type: paint a border in this direction
-                if (adjacentBands.get(loc.translated(dir)) != band) {
+                Coords next = loc.translated(dir);
+                if ((adjacentBands.get(next) != band) || (surfaces.containsKey(next) != surfaces.containsKey(loc))) {
                     edgesToPaint += (1 << dir);
                 }
             }
-            marks.add(new TacticalMark.Envelope(loc, edgesToPaint, color(band)));
+            marks.add(new TacticalMark.Envelope(loc, edgesToPaint, color(band), surfaces.getOrDefault(loc, 0)));
         }
         addMarks(boardView, marks);
     }

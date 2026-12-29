@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.Set;
 
 import megamek.common.Hex;
+import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.board.CubeCoords;
 import megamek.common.game.Game;
@@ -65,7 +66,8 @@ public final class WallRules {
         if (target instanceof Entity entity) {
             return BuildingElevation.at(game, entity.getPosition(), entity.getBoardId(), entity.getElevation());
         }
-        return game.getBoard(target.getBoardId()).getBuildingAt(target.getPosition());
+        Board board = game.getBoard(target.getBoardId());
+        return target instanceof BuildingTarget structure ? structure.structure(board) : board.getBuildingAt(target.getPosition());
     }
 
     /** A live view of one authored segment. Relative direction is retained for its independent combat state. */

@@ -61,6 +61,7 @@ import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.IlluminationLevel;
 import megamek.common.preference.IPreferenceChangeListener;
 import megamek.common.units.Entity;
+import megamek.common.units.Terrains;
 import megamek.logging.MMLogger;
 
 /**
@@ -385,6 +386,11 @@ public class FovHighlightingAndDarkening {
                   1 :
                   (GUIPreferences.getInstance().getMekInSecond()) ? 1 : 0;
             attackInfo.targetAbsHeight = dstHex.getLevel() + attackInfo.targetHeight;
+            // Who looks from over a building's walkable surface sees what is on it, not beneath it.
+            int surface = dstHex.hasSurfaceDeck() ? dstHex.terrainLevel(Terrains.BRIDGE_ELEV) : 0;
+            if (attackInfo.attackAbsHeight >= dstHex.getLevel() + surface) {
+                attackInfo.targetAbsHeight += surface;
+            }
         }
         return LosEffects.calculateLos(state.getGame(), attackInfo);
     }

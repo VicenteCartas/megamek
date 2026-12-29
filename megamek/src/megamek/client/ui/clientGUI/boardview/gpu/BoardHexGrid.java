@@ -85,12 +85,16 @@ final class BoardHexGrid {
         return fill << 6 | outline;
     }
 
-    /** The fill code of a tile: a structure, else a liquid or ice, else woods or jungle by density; 0 for none. */
+    /**
+     * The fill code of a tile: a structure, else a liquid or ice, else woods or jungle by density; 0 for none. The land
+     * plane would hide a walkable surface, so over one only a liquid has a fill, as beneath a bridge.
+     */
     static int fill(BoardScene.Tile tile) {
         BoardScene.Cover cover = tile.cover();
-        if (cover.structure() == BoardScene.Cover.FUEL_TANK) { return FUEL_TANK; }
-        if (cover.structure() == BoardScene.Cover.INDUSTRIAL) { return INDUSTRIAL; }
-        if (cover.structure() > 0) { return BUILDING + Math.min(cover.structure(), 5) - 1; }
+        boolean open = cover.surface() <= 0;
+        if (open && cover.structure() == BoardScene.Cover.FUEL_TANK) { return FUEL_TANK; }
+        if (open && cover.structure() == BoardScene.Cover.INDUSTRIAL) { return INDUSTRIAL; }
+        if (open && cover.structure() > 0) { return BUILDING + Math.min(cover.structure(), 5) - 1; }
         if (tile.frozen() && tile.water()) { return ICE; }
         switch (tile.liquid().kind()) {
             case MAGMA -> { return MAGMA; }
@@ -99,7 +103,7 @@ final class BoardHexGrid {
             case WATER -> { return WATER + Math.clamp(tile.waterDepth(), 0, 3); }
             default -> { }
         }
-        if (cover.woods() > 0) { return (cover.jungle() ? JUNGLE : WOODS) + Math.min(cover.woods(), 3) - 1; }
+        if (open && cover.woods() > 0) { return (cover.jungle() ? JUNGLE : WOODS) + Math.min(cover.woods(), 3) - 1; }
         return 0;
     }
 

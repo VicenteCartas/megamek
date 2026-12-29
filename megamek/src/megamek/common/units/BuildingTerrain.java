@@ -71,6 +71,7 @@ public class BuildingTerrain implements IBuilding {
     private final Map<CubeCoords, Coords> relativeToBoardMap = new HashMap<>();  // Relative CubeCoords -> Board Coords
     private int structureType;
     private Map<CubeCoords, Integer> bridgeDecks = new HashMap<>();
+    private final boolean surface;
 
     /**
      * Construct a BuildingTerrain from board information. Reads the building from the board and creates internal
@@ -90,11 +91,14 @@ public class BuildingTerrain implements IBuilding {
         }
 
         BuildingType type = BuildingType.getType(startHex.terrainLevel(structureType));
-        int bldgClass = startHex.terrainLevel(Terrains.BLDG_CLASS);
-        int id = IBuilding.currentId(board, coords);
+        boolean deck = structureType == Terrains.BRIDGE;
+        int bldgClass = deck ? IBuilding.STANDARD : startHex.terrainLevel(Terrains.BLDG_CLASS);
+        surface = deck && startHex.hasSurfaceDeck();
+        int id = IBuilding.currentId(board, coords, deck);
 
-        // Create Building with relative coordinates
-        building = new Building(type, bldgClass, id, structureType);
+        // Create Building with relative coordinates. The mark of a deck's id is not part of the number in its name.
+        building = deck ? new Building(type, bldgClass, id, (surface ? "Upper Surface #" : "Bridge #") + (id & Integer.MAX_VALUE))
+              : new Building(type, bldgClass, id, structureType);
 
         // Set building height from BLDG_ELEV
         int buildingHeight = structureType == Terrains.BRIDGE ? 1
@@ -125,6 +129,10 @@ public class BuildingTerrain implements IBuilding {
         if (hex == null || !hex.containsTerrain(structureType)) {
             return;
         }
+        // A bridge and a walkable surface that meet stay two structures.
+        if (structureType == Terrains.BRIDGE && hex.hasSurfaceDeck() != surface) {
+            return;
+        }
 
         // Add to mapping
         boardToRelativeMap.put(boardCoords, relativeCoords);
@@ -140,14 +148,18 @@ public class BuildingTerrain implements IBuilding {
             cf = hex.terrainLevel(Terrains.FUEL_TANK_CF);
         }
 
-        int armor = hex.containsTerrain(Terrains.BLDG_ARMOR) ? hex.terrainLevel(Terrains.BLDG_ARMOR) : 0;
+        // Armor and basement are the building's in this hex, not those of a deck above it.
+        boolean deck = structureType == Terrains.BRIDGE;
+        int armor = !deck && hex.containsTerrain(Terrains.BLDG_ARMOR) ? hex.terrainLevel(Terrains.BLDG_ARMOR) : 0;
         BuildingInteriors.normalizeBasement(hex);
-        BasementType basement = BasementType.getType(hex.terrainLevel(Terrains.BLDG_BASEMENT_TYPE));
-        boolean collapsed = hex.terrainLevel(Terrains.BLDG_BASE_COLLAPSED) == 1;
+        BasementType basement = deck ? BasementType.NONE : BasementType.getType(hex.terrainLevel(Terrains.BLDG_BASEMENT_TYPE));
+        boolean collapsed = !deck && hex.terrainLevel(Terrains.BLDG_BASE_COLLAPSED) == 1;
 
         // Add hex to building with CubeCoords
         building.addHex(relativeCoords, cf, armor, basement, collapsed);
-        if (structureType == Terrains.BRIDGE) {
+        if (structureType == Terrains.BUILDING) {
+            building.setHeight(Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV)), relativeCoords);
+        } else if (structureType == Terrains.BRIDGE) {
             bridgeDecks.put(relativeCoords, hex.terrainLevel(Terrains.BRIDGE_ELEV));
         }
 
@@ -255,6 +267,9 @@ public class BuildingTerrain implements IBuilding {
     public int getBldgClass() {
         return structureType == Terrains.BRIDGE ? IBuilding.BRIDGE : building.getBldgClass();
     }
+
+    /** Whether this is the walkable surface of an authored building ({@link Hex#hasSurfaceDeck}) rather than a bridge. */
+    public boolean isSurface() { return surface; }
 
     public int getBridgeDeck(Coords coords) {
         return bridgeDecks == null ? 0 : bridgeDecks.getOrDefault(boardToRelative(coords), 0);

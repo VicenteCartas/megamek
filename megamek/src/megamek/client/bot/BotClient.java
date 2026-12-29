@@ -1135,15 +1135,7 @@ public abstract class BotClient extends Client {
     }
 
     /**
-     * @return The total weight of all units in or on the building or bridge (but not fuel tank) at the given map
-     *       location. If the given position doesn't exist, returns 0. Only units weighing on the building count, not
-     *       those flying above it.
-     */
-    public double getMassOfAllInBuilding(final Game game, final Coords coords, int boardId) {
-        return getMassOfAllInBuilding(game, coords, boardId, null);
-    }
-
-    /**
+     * @param elevation   the elevation of whoever asks, which tells a deck from the building or the ground beneath it
      * @param countedUnit a unit the caller has already weighed, such as the unit moving, so its weight is not added a
      *                    second time; {@code null} counts everyone
      *
@@ -1151,21 +1143,22 @@ public abstract class BotClient extends Client {
      *       fuel tank) at the given map location. If the given position doesn't exist, returns 0. Only units weighing
      *       on the building count, not those flying above it.
      */
-    public double getMassOfAllInBuilding(final Game game, final Coords coords, int boardId,
+    public double getMassOfAllInBuilding(final Game game, final Coords coords, int boardId, int elevation,
           @Nullable Entity countedUnit) {
         double mass = 0;
 
         // Add the mass of anyone else standing in/on this building.
         Hex hex = game.getHex(coords, boardId);
         if (hex != null) {
+            IBuilding structure = game.getBoard(boardId).getStructureUnder(coords, elevation);
             int buildingElevation = hex.terrainLevel(Terrains.BLDG_ELEV);
             int bridgeElevation = hex.terrainLevel(Terrains.BRIDGE_ELEV);
             for (Entity unit : game.getEntitiesVector(coords, boardId)) {
                 if ((countedUnit != null) && (unit.getId() == countedUnit.getId())) {
                     continue;
                 }
-                //FIXME: This looks like a unit standing under a bridge would be inlcuded in the weight
-                if (buildingElevation >= unit.getElevation() || bridgeElevation >= unit.getElevation()) {
+                if ((buildingElevation >= unit.getElevation() || bridgeElevation >= unit.getElevation())
+                      && (game.getBoard(boardId).getStructureUnder(coords, unit.getElevation()) == structure)) {
                     mass += unit.getWeight();
                 }
             }
@@ -1194,7 +1187,8 @@ public abstract class BotClient extends Client {
             // Make sure we don't overload any buildings in this hex.
             IBuilding building = game.getBoard(deployedUnit).getBuildingAt(dest);
             if (building != null) {
-                double mass = getMassOfAllInBuilding(game, dest, deployedUnit.getBoardId()) + deployedUnit.getWeight();
+                double mass = getMassOfAllInBuilding(game, dest, deployedUnit.getBoardId(), 0, null)
+                      + deployedUnit.getWeight();
                 if (mass > building.getCurrentCF(dest)) {
                     continue;
                 }

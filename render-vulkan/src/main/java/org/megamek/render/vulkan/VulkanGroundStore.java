@@ -13,15 +13,18 @@ import org.lwjgl.vulkan.*;
  * by whole pixels, wraps around the edges of the store and computes just the pixels that came into view.
  */
 final class VulkanGroundStore implements AutoCloseable {
-    /** Normal with a tag, pigment, finish: three planes of words. mesh.frag packs them. */
-    private static final int WORDS = 3;
     private final VulkanDevice gpu;
+    /** Normal with a tag, pigment, finish: planes of words that mesh.frag packs. With lava crust a fourth holds its glow. */
+    private final int words;
     private float[] key = {};
     private int width, height, x, y, stepX, stepY;
     private boolean fresh, current;
     private VulkanBuffer buffer;
 
-    VulkanGroundStore(VulkanDevice gpu) { this.gpu = gpu; }
+    VulkanGroundStore(VulkanDevice gpu, boolean crust) {
+        this.gpu = gpu;
+        words = crust ? 4 : 3;
+    }
 
     /** Null until a frame could use it, and without the memory. */
     VulkanBuffer buffer() { return buffer; }
@@ -46,7 +49,7 @@ final class VulkanGroundStore implements AutoCloseable {
         x = nextX;
         y = nextY;
         if (usable && buffer == null) {
-            int bytes = WORDS * Integer.BYTES * width * height;
+            int bytes = words * Integer.BYTES * width * height;
             // It only saves time. A card that is nearly full keeps its room for the board.
             if (gpu.spareLocalBytes() < 4L * bytes) { return false; }
             try {

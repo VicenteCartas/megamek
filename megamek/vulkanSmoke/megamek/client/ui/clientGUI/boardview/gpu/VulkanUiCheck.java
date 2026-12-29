@@ -78,7 +78,6 @@ record VulkanUiCheck(VulkanBoardSession view, VulkanBuffer readback, ByteBuffer 
         var board = view.board();
         var pick = board.selection(w / 2, h / 2, w, h);
         if (pick.coords() == null) { throw new AssertionError("Missing center hex for hover"); }
-        view.ui().prepareOutline();
         view.ui().hover(board, pick);
         var pixels = draw();
         VulkanBoardPreview.save(pixels, output.resolveSibling(output.getFileName().toString()
@@ -135,7 +134,7 @@ record VulkanUiCheck(VulkanBoardSession view, VulkanBuffer readback, ByteBuffer 
     }
 
     /** Hover a hex whose ring the scene partly hides. Its hidden stretches still draw, faded, on every edge. */
-    private int buried(VulkanBoardRenderer board) {
+    private int buried(VulkanBoardRenderer board) throws IOException {
         var scene = board.scene();
         int w = view.target().width(), h = view.target().height();
         for (var tile : scene.tiles()) {

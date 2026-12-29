@@ -47,6 +47,7 @@ import megamek.common.orders.LanceRoles;
 import megamek.common.pathfinder.BoardClusterTracker;
 import megamek.common.pathfinder.BoardEdgePathFinder;
 import megamek.common.pathfinder.MovementType;
+import megamek.common.units.BuildingTerrain;
 import megamek.common.units.Entity;
 import megamek.common.units.IBuilding;
 import megamek.common.units.Terrains;
@@ -334,9 +335,10 @@ final class WaypointDistanceField {
      * building for two rounds (HammerGS's playtest, 2026-09-27).
      */
     static boolean wouldBringDownBuilding(Entity mover, Board board, Coords coords) {
-        // most hexes hold no building: look for one before asking anything of the unit
+        // most hexes hold no building: look for one before asking anything of the unit; a route leads beneath a surface
         IBuilding building = board.getBuildingAt(coords);
-        if ((building == null) || mover.isAirborne() || mover.hasETypeFlag(Entity.ETYPE_VTOL)) {
+        if ((building == null) || ((building instanceof BuildingTerrain terrain) && terrain.isSurface())
+              || mover.isAirborne() || mover.hasETypeFlag(Entity.ETYPE_VTOL)) {
             return false;
         }
         return (mover.getWeight() + COLLAPSE_MARGIN_TONS) > building.getCurrentCF(coords);

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.awt.geom.Area;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -69,31 +70,20 @@ class BuildingVolumesTest {
         assertTrue(definition.present()); assertFalse(definition.modular());
         var solids = definition.assemble(20, 1);
         var roofs = BuildingVolumes.roofs(solids);
-        // The marked reference is relative to the level-three plateau, not absolute map elevation.
-        assertEquals(Set.of(18.0, 36.0, 54.0), roofs.keySet());
+        // Heights count from the lawn, level three of the printed map: decks 1, towers 2, halls 3, the small radar 4, the dark block 5.
+        assertEquals(Set.of(18.0, 36.0, 54.0, 72.0, 90.0), roofs.keySet());
         var bounds = BoardModelBounds.bounds("buildings/authored/hpg-headquarters");
-        assertTrue(bounds[5] > 300, "The radar can be tall without creating any extra building floors");
+        assertTrue(bounds[5] > 300, "The dish can be tall without creating any extra building floors");
         assertTrue(bounds[3] - bounds[0] > 1050, "The full reference facility spans about eighteen staggered columns");
-        double lower = BuildingVolumes.area(BuildingVolumes.section(solids, 9));
-        double upper = BuildingVolumes.area(BuildingVolumes.section(solids, 45));
-        assertTrue(lower > upper * 1.5);
-        assertEquals(0, BuildingVolumes.area(BuildingVolumes.section(solids, 55)), .001,
-              "The pedestal, bearing, reflector and aerials have no floors");
-        Area first = BuildingVolumes.section(solids, 9);
-        Area second = BuildingVolumes.section(solids, 27);
-        Area third = BuildingVolumes.section(solids, 45);
-        // Exposed one-level terraces in the registered source map. The last
-        // point is inside the partially covered 0802 hex, just north of its center.
-        for (double[] point : new double[][] {{-561.09375, 108}, {-561.09375, -108},
-              {-561.09375, -174}, {124.6875, 72}, {249.375, 72}}) {
-            assertTrue(first.contains(point[0], point[1]), "The source terrace is present");
-            assertFalse(second.contains(point[0], point[1]), "A terrace remains one level high");
-        }
-        // Opposing circular service bays occupy 1014/1214/1414 and 1002/1202/1402.
-        for (double x : new double[] {-436.40625, -311.71875, -187.03125}) {
-            for (double y : new double[] {-180, 180}) {
-                assertTrue(second.contains(x, y), "The service bay follows the source hex lattice");
-                assertFalse(third.contains(x, y), "The service bay is two levels high");
+        assertEquals(0, BuildingVolumes.area(BuildingVolumes.section(solids, 91)), .001,
+              "The mount, reflector and aerials have no floors");
+        // The middles of printed hexes from each part of the facility, and their levels over the lawn.
+        for (double[] hex : new double[][] {{-561.09375, 108, 1}, {-498.75, 144, 1}, {-561.09375, -108, 1}, {-498.75, -144, 1},
+              {-436.40625, 180, 2}, {-436.40625, -180, 2}, {187.03125, -36, 2}, {-311.71875, -36, 3}, {-124.6875, 0, 3},
+              {249.375, 72, 4}, {62.34375, -36, 5}}) {
+            for (int level = 1; level <= 5; level++) {
+                assertEquals(level <= hex[2], BuildingVolumes.section(solids, level * 18 - 9).contains(hex[0], hex[1]),
+                      "Level " + level + " at " + hex[0] + ", " + hex[1]);
             }
         }
     }
@@ -106,7 +96,7 @@ class BuildingVolumesTest {
                 solids.add(new BuildingVolumes.Solid(role, solid.triangles()));
             }
         }
-        var definition = new BuildingVolumes.Definition(Map.of("base0", 0.0, "floor0", 0.0, "roof0", 0.0), solids);
+        var definition = new BuildingVolumes.Definition(Map.of("base0", 0.0, "floor0", 0.0, "roof0", 0.0), solids, List.of());
         assertTrue(definition.present()); assertTrue(definition.modular());
         var shortBuilding = definition.assemble(2, 12);
         var tallBuilding = definition.assemble(5, 12);

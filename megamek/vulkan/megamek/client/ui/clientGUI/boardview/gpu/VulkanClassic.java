@@ -200,10 +200,11 @@ final class VulkanClassic {
                 }
             }
             var shape = prepared.bridgeShapes().get(at);
-            if (shape != null) {
+            var deck = prepared.bridges().get(at);
+            if (shape != null && deck != null) {
                 var cap = caps.get(at);
                 sink.bridge(true);
-                VulkanGround.bridge(sink, tile, shape, prepared.bridges().get(at), cap != null);
+                VulkanGround.bridge(sink, tile, shape, deck, cap != null);
                 if (cap != null) {
                     for (var f : shape.facets()) {
                         if (f.part() == BoardBridge.Part.TOP) {

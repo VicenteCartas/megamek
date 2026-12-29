@@ -200,7 +200,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
               || (step.getType() == MoveStepType.LATERAL_LEFT_BACKWARDS)
               || (step.getType() == MoveStepType.LATERAL_RIGHT_BACKWARDS);
         // Climbing onto a bridge level with the hex left changes no level
-        boolean onLevelBridge = step.climbMode() && curHex.containsTerrain(Terrains.BRIDGE)
+        boolean onLevelBridge = curHex.isOnDeck(step.getElevation())
               && ((curHex.terrainLevel(Terrains.BRIDGE_ELEV) + curHex.getLevel()) == (prevHex.getLevel()
               + (prevHex.containsTerrain(Terrains.BRIDGE) ? prevHex.terrainLevel(Terrains.BRIDGE_ELEV) : 0)));
         return backward && !(md.isJumping() && step.isUsingMekJumpBooster())
@@ -1651,15 +1651,16 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 gameManager.getMainPhaseReport()
                            .addAll(gameManager.doEntityFallsInto(entity,
                                                                  entity.getElevation(),
-                                                                 md.getJumpPathHighestPoint(),
+                                                                 curPos,
                                                                  curPos,
                                                                  entity.getBasePilotingRoll(overallMoveType),
                                                                  false,
-                                                                 entity.getMechanicalJumpBoosterMP()));
+                                                                 entity.getMechanicalJumpBoosterMP()
+                                                                 - md.getJumpMaxElevationChange()));
             }
 
             // jumped into water?
-            int waterLevel = curHex.terrainLevel(Terrains.WATER);
+            int waterLevel = curHex.isOnDeck(entity.getElevation()) ? 0 : curHex.terrainLevel(Terrains.WATER);
             if (curHex.containsTerrain(Terrains.ICE) && (waterLevel > 0)) {
                 if (!(entity instanceof Infantry)) {
                     // check for breaking ice
@@ -1698,8 +1699,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                         }
                     }
                 }
-            } else if (!(prevStep.climbMode() && curHex.containsTerrain(Terrains.BRIDGE)) && !(entity.getMovementMode()
-                                                                                                     .isHoverOrWiGE())) {
+            } else if (!entity.getMovementMode().isHoverOrWiGE()) {
                 rollTarget = entity.checkWaterMove(waterLevel, overallMoveType);
                 if (rollTarget.getValue() != TargetRoll.CHECK_FALSE) {
                     // For falling elevation, Entity must not on hex surface
@@ -1736,7 +1736,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
             }
 
             // check for building collapse
-            IBuilding bldg = getGame().getBoard(curBoardId).getBuildingAt(curPos);
+            IBuilding bldg = getGame().getBoard(curBoardId).getStructureUnder(curPos, entity.getElevation());
             if (bldg != null) {
                 gameManager.checkForCollapse(bldg, curPos, true, gameManager.getMainPhaseReport());
             }
@@ -1914,11 +1914,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                         entity.setAltitude(0);
                     } else {
                         Hex hex = getGame().getBoard(curBoardId).getHex(entity.getPosition());
-                        if (hex.containsTerrain(Terrains.BLDG_ELEV)) {
-                            entity.setElevation(hex.terrainLevel(Terrains.BLDG_ELEV));
-                        } else {
-                            entity.setElevation(0);
-                        }
+                        entity.setElevation(hex.landing(entity.getElevation()));
                     }
                 }
                 entity.setMovementMode(md.getFinalConversionMode());
@@ -2020,10 +2016,10 @@ class MovePathHandler extends AbstractTWRuleHandler {
                         if (gameManager.resolveWiGELanding(landingWiGE, elevation, entity.delta_distance)) {
                             entity.setElevation(0);
                         }
-                    } else if (hex.containsTerrain(Terrains.BLDG_ELEV)) {
-                        // Land-Air Meks and glider ProtoMeks use Mek terrain rules and may land on a roof
-                        IBuilding bldg = getGame().getBoard(curBoardId).getBuildingAt(entity.getPosition());
-                        entity.setElevation(hex.terrainLevel(Terrains.BLDG_ELEV));
+                    } else if (hex.landing(elevation) > 0) {
+                        // Land-Air Meks and glider ProtoMeks use Mek terrain rules and may land on a roof or bridge
+                        IBuilding bldg = getGame().getBoard(curBoardId).getStructureUnder(entity.getPosition(), elevation);
+                        entity.setElevation(hex.landing(elevation));
                         gameManager.addAffectedBldg(bldg,
                                                     gameManager.checkBuildingCollapseWhileMoving(bldg,
                                                                                                  entity,
@@ -3686,8 +3682,8 @@ class MovePathHandler extends AbstractTWRuleHandler {
             // when first entering a building, we need to roll what type
             // of basement it has
             if (isOnGround && curHex.containsTerrain(Terrains.BUILDING)) {
-                IBuilding bldg = getGame().getBoard(curBoardId).getBuildingAt(curPos);
-                if (bldg.rollBasement(curPos, getGame().getBoard(curBoardId), gameManager.getMainPhaseReport())) {
+                IBuilding bldg = getGame().getBoard(curBoardId).getStructureUnder(curPos, curElevation);
+                if ((bldg != null) && bldg.rollBasement(curPos, getGame().getBoard(curBoardId), gameManager.getMainPhaseReport())) {
                     gameManager.sendChangedHex(curPos);
                     Vector<IBuilding> buildings = new Vector<>();
                     buildings.add(bldg);
@@ -4875,9 +4871,9 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 // it falls into the lower hex. The caveat is if it already fell from some other
                 // PSR in this
                 // invocation of processMovement, then it can't fall again.
-                if ((entity instanceof Mek) && (curHex.getLevel() < getGame().getBoard(curBoardId)
-                                                                             .getHex(lastPos)
-                                                                             .getLevel()) && !entity.hasFallen()) {
+                if ((entity instanceof Mek) && (curHex.getLevel() + curElevation
+                                                < getGame().getBoard(curBoardId).getHex(lastPos).getLevel() + lastElevation)
+                    && !entity.hasFallen()) {
                     rollTarget = entity.getBasePilotingRoll(overallMoveType);
                     rollTarget.addModifier(0, "moving backwards over an elevation change");
                     gameManager.doSkillCheckWhileMoving(entity,
@@ -4962,17 +4958,14 @@ class MovePathHandler extends AbstractTWRuleHandler {
                   || curElevation == curHex.terrainLevel(Terrains.BLDG_ELEV)
                   || curElevation == curHex.terrainLevel(Terrains.BRIDGE_ELEV)
                   || megamek.common.units.BuildingElevation.at(getGame(), curPos, curBoardId, curElevation) != null)) {
-                IBuilding bldg = getGame().getBoard(curBoardId).getBuildingAt(curPos);
+                IBuilding bldg = getGame().getBoard(curBoardId).getStructureUnder(curPos, curElevation);
                 IBuilding interior = megamek.common.units.BuildingElevation.at(getGame(), curPos, curBoardId, curElevation);
                 if (interior != null) {
                     bldg = interior;
                 }
                 if ((bldg != null) && (entity.getElevation() >= megamek.common.units.BuildingElevation.base(bldg, curPos))) {
                     boolean wigeFlyingOver = entity.getMovementMode() == EntityMovementMode.WIGE
-                                             && ((curHex.containsTerrain(
-                            Terrains.BLDG_ELEV) && curElevation > curHex.terrainLevel(Terrains.BLDG_ELEV))
-                                                 || (curHex.containsTerrain(
-                            Terrains.BRIDGE_ELEV) && curElevation > curHex.terrainLevel(Terrains.BRIDGE_ELEV)));
+                                             && curElevation > megamek.common.units.BuildingElevation.roof(bldg, curPos);
                     boolean collapse = gameManager.checkBuildingCollapseWhileMoving(bldg, entity, curPos);
                     gameManager.addAffectedBldg(bldg, collapse);
                     if (collapse && !wasProne && entity.isProne() && curElevation > entity.getElevation()) {
@@ -5374,21 +5367,22 @@ class MovePathHandler extends AbstractTWRuleHandler {
 
             // Check for crushing buildings by Dropships/Mobile Structures
             for (Coords pos : step.getCrushedBuildingLocs()) {
-                IBuilding bldg = getGame().getBoard(curBoardId).getBuildingAt(pos);
-                Hex hex = getGame().getBoard(curBoardId).getHex(pos);
+                for (IBuilding bldg : getGame().getBoard(curBoardId).getStructuresAt(pos)) {
+                    Hex hex = getGame().getBoard(curBoardId).getHex(pos);
 
-                report = new Report(3443);
-                report.subject = entity.getId();
-                report.addDesc(entity);
-                report.add(bldg.getName());
-                gameManager.getMainPhaseReport().add(report);
+                    report = new Report(3443);
+                    report.subject = entity.getId();
+                    report.addDesc(entity);
+                    report.add(bldg.getName());
+                    gameManager.getMainPhaseReport().add(report);
 
-                final int cf = bldg.getCurrentCF(pos);
-                final int numFloors = Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV));
-                gameManager.getMainPhaseReport().addAll(gameManager.damageBuilding(bldg, 150, " is crushed for ", pos));
-                int damage = (int) Math.round((cf / 10.0) * numFloors);
-                HitData hit = entity.rollHitLocation(ToHitData.HIT_NORMAL, ToHitData.SIDE_FRONT);
-                gameManager.getMainPhaseReport().addAll(gameManager.damageEntity(entity, hit, damage));
+                    final int cf = bldg.getCurrentCF(pos);
+                    final int numFloors = bldg.getBldgClass() == IBuilding.BRIDGE ? 0 : Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV));
+                    gameManager.getMainPhaseReport().addAll(gameManager.damageBuilding(bldg, 150, " is crushed for ", pos));
+                    int damage = (int) Math.round((cf / 10.0) * numFloors);
+                    HitData hit = entity.rollHitLocation(ToHitData.HIT_NORMAL, ToHitData.SIDE_FRONT);
+                    gameManager.getMainPhaseReport().addAll(gameManager.damageEntity(entity, hit, damage));
+                }
             }
 
             // Track this step's location.

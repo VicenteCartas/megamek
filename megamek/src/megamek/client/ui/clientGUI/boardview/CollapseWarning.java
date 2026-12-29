@@ -224,29 +224,27 @@ public final class CollapseWarning {
     /*
      * Determine the total weight burden for a building hex at a location.
      * This includes the entity current weight summed with any unit weights
-     * at the hex location that could cause a building to collapse.
+     * at the hex location that could cause a building to collapse. Of a deck and
+     * a building beneath it, the more heavily loaded one counts.
      */
     public static double calculateTotalTonnage(Game g, Entity selected, Coords c) {
         Hex hex = g.getBoard().getHex(c);
-        double totalWeight = selected.getWeight();
-        List<Entity> units = g.getEntitiesVector(c, true);
-        for (Entity ent : units) {
-            boolean weightCounts = (hex.hasBridge() && isEntityPartOfBridgeWeight(selected, ent,
-                  hex.terrainLevel(Terrains.BRIDGE_ELEV)))
-                  || (!hex.hasBridge() && isEntityPartOfWeight(selected, ent));
-            if (weightCounts) {
-                totalWeight += ent.getWeight();
+        double onDeck = 0;
+        double inBuilding = 0;
+        for (Entity ent : g.getEntitiesVector(c, true)) {
+            if (isEntityPartOfWeight(selected, ent)) {
+                if (hex.isOnDeck(ent.getElevation())) {
+                    onDeck += ent.getWeight();
+                } else if (!hex.hasBridge() || hex.containsTerrain(Terrains.BUILDING)) {
+                    inBuilding += ent.getWeight();
+                }
             }
         }
-        return totalWeight;
+        return selected.getWeight() + Math.max(onDeck, inBuilding);
     }
 
     private static boolean isEntityPartOfWeight(Entity selected, Entity inHex) {
         return ((selected != inHex) && inHex.isGround() && !inHex.isAirborneVTOLorWIGE());
-    }
-
-    private static boolean isEntityPartOfBridgeWeight(Entity selected, Entity inHex, int bridgeElevation) {
-        return isEntityPartOfWeight(selected, inHex) && (inHex.getElevation() == bridgeElevation);
     }
 
     private CollapseWarning() {

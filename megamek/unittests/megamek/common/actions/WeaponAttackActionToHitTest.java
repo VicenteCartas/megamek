@@ -465,6 +465,12 @@ public class WeaponAttackActionToHitTest {
             flightPath.add(mockTarget.getPosition());
         }
 
+        /** Only energy weapons strafe (TW p. 243). */
+        private void fireLaser() {
+            when(mockWeaponType.hasFlag(WeaponType.F_DIRECT_FIRE)).thenReturn(true);
+            when(mockWeaponType.hasAnyFlag(WeaponType.F_LASER, WeaponType.F_PPC)).thenReturn(true);
+        }
+
         @Test
         void cannotStrikeGroundWithoutStrafing() {
             try (MockedStatic<LosEffects> mockedLosEffects = mockStatic(LosEffects.class,
@@ -486,8 +492,7 @@ public class WeaponAttackActionToHitTest {
 
                 when(mockAttackingEntity.getAltitude()).thenReturn(3);
 
-                when(mockWeaponType.hasFlag(WeaponType.F_DIRECT_FIRE)).thenReturn(true);
-                when(mockWeaponType.hasFlag(WeaponType.F_LASER)).thenReturn(true);
+                fireLaser();
 
                 ToHitData toHit = WeaponAttackAction.toHit(mockGame, 0, mockTarget, 0, true);
                 assertEquals(EXPECTED_RESULT, toHit.getValue());
@@ -504,8 +509,7 @@ public class WeaponAttackActionToHitTest {
                 when(mockAttackingEntity.getPosition()).thenReturn(new Coords(150, 150));
                 when(mockAttackingEntity.getAltitude()).thenReturn(3);
 
-                when(mockWeaponType.hasFlag(WeaponType.F_DIRECT_FIRE)).thenReturn(true);
-                when(mockWeaponType.hasFlag(WeaponType.F_LASER)).thenReturn(true);
+                fireLaser();
 
                 ToHitData toHit = WeaponAttackAction.toHit(mockGame, 0, mockTarget, 0, true);
                 assertEquals(EXPECTED_RESULT, toHit.getValue());
@@ -521,8 +525,7 @@ public class WeaponAttackActionToHitTest {
 
                 when(mockAttackingEntity.getAltitude()).thenReturn(6);
 
-                when(mockWeaponType.hasFlag(WeaponType.F_DIRECT_FIRE)).thenReturn(true);
-                when(mockWeaponType.hasFlag(WeaponType.F_LASER)).thenReturn(true);
+                fireLaser();
 
                 ToHitData toHit = WeaponAttackAction.toHit(mockGame, 0, mockTarget, 0, true);
                 assertEquals(ToHitData.IMPOSSIBLE, toHit.getValue());

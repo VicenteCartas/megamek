@@ -75,6 +75,7 @@ final class VulkanFalls {
 
     private static boolean structure(BoardScene.Feature feature) {
         return feature.kind() == BoardScene.FeatureKind.BUILDING || feature.kind() == BoardScene.FeatureKind.FUEL_TANK
+              || GpuAuthoredBuilding.share(feature)
               || BoardRail.route(feature) && RailRoute.onDeck(feature.decoration());
     }
 

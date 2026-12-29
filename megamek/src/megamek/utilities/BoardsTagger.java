@@ -223,7 +223,7 @@ public class BoardsTagger {
                 forestHU += hex.containsTerrain(JUNGLE, 2) ? 1 : 0;
                 forestHU += hex.containsTerrain(JUNGLE, 3) ? 1 : 0;
                 foliage += hex.containsTerrain(FOLIAGE_ELEV, 1) ? 1 : 0;
-                roads += hex.containsAnyTerrainOf(ROAD, BRIDGE) ? 1 : 0;
+                roads += hex.containsTerrain(ROAD) || hex.hasBridgeSpan() ? 1 : 0;
                 roughs += hex.containsTerrain(ROUGH) ? 1 : 0;
                 swamps += hex.containsTerrain(SWAMP) ? 1 : 0;
                 lavas += hex.containsTerrain(MAGMA) ? 1 : 0;

@@ -45,6 +45,8 @@ public final class BoardSceneryLayouts {
     /** A hex in the rows' model px. */
     private static final float TILE_WIDTH = HexTile.MODEL_WIDTH, TILE_HEIGHT = HexTile.HEIGHT;
     private static final String ROAD_TREES = "scenery/saxarba/roads/road_trees";
+    /** What a legacy map means to stand on a building ({@link #looseOnRoof}). */
+    private static final Set<String> ROOF_FIXTURES = Set.of("decal/landing-pads/heli-pad", "scenery/military/orbital-gun");
     private static final Map<String, Layout> LAYOUTS = read();
 
     private BoardSceneryLayouts() { }
@@ -616,7 +618,8 @@ public final class BoardSceneryLayouts {
      * ({@link RailRoute#lay}), on the ground or its bridge's deck ({@link #railOnDeck}), and its token goes: the terrain
      * draws the rail sprite in 2D; art without sides joins the rails beside it ({@link #railJoins}) or lays nothing. On a
      * legacy (not native) board only, converted maglevs a level up or beside a row of pillar art stand on Pillars
-     * ({@link #maglevPillars}) and a rail bridge carries its rail across its span ({@link #carryRails}), a crane tip that a
+     * ({@link #maglevPillars}) and a rail bridge carries its rail across its span ({@link #carryRails}), loose art on a roof
+     * places nothing ({@link #looseOnRoof}), a crane tip that a
      * converted crane's boom reaches places nothing ({@link #reachedTips}), a building without connections is Square
      * ({@link #squareIsolatedBuildings}), minor objects step clear of the fitted concrete walls
      * ({@link #clearOfConcreteWalls}), and, once the bridges are typed, every deck gets the road the 3D
@@ -744,6 +747,7 @@ public final class BoardSceneryLayouts {
                     if (pillarRows.contains(coords) && LAYOUTS.get(model.key()).pillars()) { continue; }
                     // Every model key has rows: TilesetScenery counts only layouts.json keys as models.
                     Layout rows = layout(model.key(), hex);
+                    if (!nativeBoard && looseOnRoof(hex, rows)) { continue; }
                     while (used.contains(prefix + "g" + keys)) { keys++; }
                     String group = rows.pieces() > 1 ? prefix + "g" + keys : null;
                     keys++;
@@ -883,15 +887,12 @@ public final class BoardSceneryLayouts {
     /** The lunar theme's building designs, generated over whole buildings (the 3D board's BoardMultiHexBuilding). */
     static final String LUNAR_HABITAT = "building/lunar-habitat", GLASS_DOME = "building/glass-dome",
           BIODOME = "building/biodome";
-    private static final Set<String> GLAZING = Set.of("scenery/roofs/skylight", "scenery/roofs/glass-roof-wide",
-          "scenery/roofs/glass-dome");
 
     /**
      * Lunar bases (the lunar theme's sealed buildings): every standard building of a legacy board without a design of its own
      * becomes a lunar habitat, except a round one glazed over most of its hexes (skylights or glass roofs), which is a
-     * glass dome: a full ring of hexes round a centre holds most of it. Two full rings make it a biodome. A dome's
-     * glazing objects go, since the dome is its glass; the tokens stay for the 2D board. The old sealed buildings of
-     * Mars and volcano boards use glass domes. Hangars and gun emplacements keep their class kits.
+     * glass dome: a full ring of hexes round a centre holds most of it. Two full rings make it a biodome. The old sealed
+     * buildings of Mars and volcano boards use glass domes. Hangars and gun emplacements keep their class kits.
      */
     private static void themedBuildings(Board board, List<Coords> hexes) {
         Set<Coords> done = new HashSet<>();
@@ -932,10 +933,6 @@ public final class BoardSceneryLayouts {
                 Map<String, HexAppearance> appearance = new HashMap<>(next.getAppearance());
                 appearance.put("building", new HexAppearance(variant, null, null, null));
                 next.setAppearance(appearance);
-                if (dome) {
-                    next.setDecorations(next.getDecorations().stream().filter(object -> !GLAZING.contains(object.asset()))
-                          .toList());
-                }
                 designed.put(BoardLocation.of(member, board.getBoardId()), next);
             }
         }
@@ -1755,6 +1752,17 @@ public final class BoardSceneryLayouts {
               : hex.containsTerrain(Terrains.FUEL_TANK) ? "fuelTank"
               : hex.containsTerrain(Terrains.ICE) ? "ice" : "ground";
         return BoardDecoration.Placement.on(support, 0);
+    }
+
+    /**
+     * A legacy map's loose art on a building or fuel tank: parked cars, machines, skylights, chimneys. It was placed on a
+     * flat sprite, and the building draws its own roof, so it would float or stand in the roof's equipment. Helipads,
+     * orbital guns and the maglevs and rails that cross the hex stay, as does paint (a red cross, an emblem), which is no
+     * layout.
+     */
+    private static boolean looseOnRoof(Hex hex, Layout rows) {
+        return hex.containsAnyTerrainOf(Terrains.BUILDING, Terrains.FUEL_TANK) && !rows.pillars()
+              && rows.components().stream().noneMatch(row -> row.route() || ROOF_FIXTURES.contains(row.asset()));
     }
 
     /** The hex's own dry ground carries its objects: no roof, deck, industrial top, fuel tank, ice or water. */

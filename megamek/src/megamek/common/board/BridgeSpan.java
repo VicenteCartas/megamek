@@ -57,7 +57,7 @@ public final class BridgeSpan {
     }
 
     private static boolean bridges(Hex hex, Hex next) {
-        return hex != null && next != null && hex.containsTerrain(Terrains.BRIDGE) && next.containsTerrain(Terrains.BRIDGE);
+        return hex != null && next != null && hex.hasBridgeSpan() && next.hasBridgeSpan();
     }
 
     /**

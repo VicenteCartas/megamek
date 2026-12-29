@@ -340,7 +340,7 @@ class LegacySceneryCorpusTest {
         untaken.forEach((token, count) -> System.out.printf("CORPUS untaken %6d hexes  %s%n", count, token));
         assertEquals(Map.of(), untaken, "Batch 10: the conversion takes every legacy art token");
         assertEquals(28, omitted);
-        assertEquals(16, widened);
+        assertEquals(9, widened);
         assertEquals(1, bridgeLinks, "The Depot 1432 reconnects to its southwest bridge");
         assertEquals(22, droppedHairpins, "Road hairpins without a gentle rail turn");
         designs.forEach((design, count) -> System.out.printf("CORPUS design %7d hexes  %s%n", count, design));
@@ -367,7 +367,7 @@ class LegacySceneryCorpusTest {
         assertEquals(0, storedTracks);
         // Terrain also includes maglev and the fixture's 64 ruined ground tracks.
         assertEquals(11_983 + 1_982 + 64, railTerrain);
-        assertEquals(199 + 341, deckRailTerrain);
+        assertEquals(199 + 334, deckRailTerrain);
         receivers.forEach((receiver, count) -> System.out.printf("CORPUS receiver %7d objects  %s%n", count, receiver));
         System.out.printf("CORPUS woods drawn without trees (a container yard look): %d hexes%n", noTrees);
         System.out.printf("CORPUS emblems: %d sets as one decal each, %d one-hex variants%n", emblemSets, emblemSingles);
@@ -383,7 +383,7 @@ class LegacySceneryCorpusTest {
         System.out.printf("CORPUS maglev markers=%d (absolute %d), joined sides=%d, adjacent markers apart=%d sides, "
               + "station/train hexes=%d, of which on a climbing route=%d%n", markers, absolute, joinedSides, apart, stations, sloped);
         System.out.printf("CORPUS maglev markers on Pillars=%d, lifted by a row of pillar art=%d%n", pillaredMaglevs, raisedMaglevs);
-        assertEquals(2_323, markers);
+        assertEquals(2_316, markers);
         assertEquals(257, pillaredMaglevs);
         assertEquals(18, raisedMaglevs);
         results.stream().filter(r -> r.board().contains("Valencia_City"))

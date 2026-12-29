@@ -254,16 +254,13 @@ public class ShortestPathFinder extends MovePathFinder<MovePath> {
         int currElevation = mp.getFinalElevation();
         // Get elevation in destination hex, ignoring buildings
         int destElevation = ent.elevationOccupied(destHex, mp.getFinalElevation());
-        // If there's a building, we could stand on it
-        if (destHex.containsTerrain(Terrains.BLDG_ELEV)) {
+        if (destHex.isOnDeck(currElevation)) {
+            // Assume that we stay on same level if bridge is high enough
+            destElevation = currElevation;
+            // If there's a building, we could stand on it
+        } else if (destHex.containsTerrain(Terrains.BLDG_ELEV)) {
             // Assume that we stay on same level if building is high enough
             if (destHex.terrainLevel(Terrains.BLDG_ELEV) >= currElevation) {
-                destElevation = currElevation;
-            }
-            // If there's a bridge, we could stand on it
-        } else if (destHex.containsTerrain(Terrains.BRIDGE_ELEV)) {
-            // Assume that we stay on same level if bridge is high enough
-            if (destHex.terrainLevel(Terrains.BRIDGE_ELEV) == currElevation) {
                 destElevation = currElevation;
             }
         }

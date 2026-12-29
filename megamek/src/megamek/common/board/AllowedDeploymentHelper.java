@@ -176,7 +176,8 @@ public record AllowedDeploymentHelper(Entity entity, Coords coords, Board board,
         // WiGE may also deploy flying wherever they can be grounded
         List<ElevationOption> wIGEOptions = new ArrayList<>();
         for (ElevationOption currentOption : result) {
-            if (!hasElevationOption(result, currentOption.elevation() + 1)) {
+            if (!hasElevationOption(result, currentOption.elevation() + 1)
+                  && hex.clearsDeck(currentOption.elevation() + 1, entity.height())) {
                 // If an elevation already exists, it is probably a bridge; at that elevation, the WiGE is landed
                 wIGEOptions.add(new ElevationOption(currentOption.elevation() + 1, ELEVATION));
             }
@@ -216,19 +217,20 @@ public record AllowedDeploymentHelper(Entity entity, Coords coords, Board board,
         }
         if (hex.containsTerrain(Terrains.BRIDGE)) {
             result.addAll(allowedBridgeElevations());
-        } else if (hex.containsTerrain(Terrains.BUILDING)) {
-            result.addAll(findAllowedElevationsWithBuildings());
+        }
+        if (hex.containsTerrain(Terrains.BUILDING)) {
+            for (ElevationOption option : findAllowedElevationsWithBuildings()) {
+                if (!hasElevationOption(result, option.elevation())) {
+                    result.add(option);
+                }
+            }
         }
         if (!hasZeroElevationOption(result)) {
             result.addAll(allowedZeroElevation());
         }
 
-        // Bridges block deployment for units of more than 1 level height if they intersect; height() == 0 is 1 level
-        if (hex.containsTerrain(Terrains.BRIDGE) && (entity.height() > 0)) {
-            int bridgeHeight = hex.terrainLevel(Terrains.BRIDGE_ELEV);
-            result.removeIf(o -> (o.elevation() < bridgeHeight) &&
-                  (o.elevation() + entity.getHeight() >= bridgeHeight));
-        }
+        // Bridges block deployment for units that intersect them
+        result.removeIf(o -> !hex.clearsDeck(o.elevation(), entity.height()));
 
         // Check for VTOL movement mode (includes powered flight infantry whose getMovementMode() returns VTOL)
         if (entity.getMovementMode().isVTOL()) {
@@ -295,7 +297,7 @@ public record AllowedDeploymentHelper(Entity entity, Coords coords, Board board,
         List<ElevationOption> result = new ArrayList<>();
         int bridgeHeight = hex.terrainLevel(Terrains.BRIDGE_ELEV);
         if ((bridgeHeight > 0) && !entity.isNaval()) {
-            result.add(new ElevationOption(bridgeHeight, BRIDGE));
+            result.add(new ElevationOption(bridgeHeight, hex.hasSurfaceDeck() ? UPPER_SURFACE : BRIDGE));
         }
         return result;
     }

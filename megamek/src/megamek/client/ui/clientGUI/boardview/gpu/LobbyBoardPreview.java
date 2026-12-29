@@ -361,7 +361,7 @@ final class LobbyBoardPreview extends Table {
     private void boardClick(float x, float y, int button, int modifiers) {
         Pick hit = pick(x, y);
         if (hit == null) { source.setHover(null); return; }
-        float z = hit.height();
+        float z = BoardBridge.pointedZ(scene.tile(hit.coords()), hit.height());
         if (button == Buttons.LEFT) {
             source.setHover(hit.coords(), z);
             source.measure(hit.coords(), modifiers, z);

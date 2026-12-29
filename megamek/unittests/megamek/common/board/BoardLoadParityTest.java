@@ -123,7 +123,8 @@ class BoardLoadParityTest {
                         Coords centre = piece.centre(at);
                         assertTrue(!game.contains(centre) || game.getHex(centre).getDecorations().stream()
                               .anyMatch(object -> object.asset().equals(piece.decal())), at + " has its emblem on " + centre);
-                    } else {
+                    } else if (!after.containsAnyTerrainOf(Terrains.BUILDING, Terrains.FUEL_TANK)) {
+                        // Loose art on a building or fuel tank goes (BoardSceneryLayoutsTest).
                         assertTrue(!after.getDecorations().isEmpty() || HexAppearance.pillars(after.getAppearance())
                                     || railed,
                               at + " has the objects of " + layer.key());
@@ -142,7 +143,7 @@ class BoardLoadParityTest {
         assertEquals(9, board.getHex(2, 0).getTerrain(Terrains.ROAD).getExits(), "A ground car park gets its lane");
         assertFalse(board.getHex(4, 0).containsTerrain(Terrains.ROAD), "A roof car park gets no road");
         assertFalse(board.getHex(6, 0).containsTerrain(Terrains.ROAD), "A 2b car park has no lane");
-        assertTrue(board.getHex(4, 0).getDecorations().stream().anyMatch(object -> object.asset().startsWith("decal/car-park/")));
+        assertTrue(board.getHex(4, 0).getDecorations().isEmpty(), "Nor its cars: the building draws its own roof");
         assertEquals(1, board.getHex(3, 6).getDecorations().size(), "The 7-hex set is one emblem on its centre");
         for (Coords piece : List.of(new Coords(3, 5), new Coords(4, 6), new Coords(4, 7), new Coords(3, 7),
               new Coords(2, 7), new Coords(2, 6))) {
@@ -187,10 +188,9 @@ class BoardLoadParityTest {
     void theRoofAndGroundCarParksOf48x48LoadAsOneBoardEverywhere() throws Exception {
         File file = new File(Configuration.boardsDir(), BIG_BOARD + ".board");
         Board board = loadEveryWay(file);
-        for (Coords carPark : List.of(new Coords(7, 0), new Coords(41, 10))) {
-            assertTrue(board.getHex(carPark).getDecorations().stream().anyMatch(object -> object.asset().startsWith("decal/car-park/")),
-                  carPark + " has its bays");
-        }
+        assertTrue(board.getHex(7, 0).getDecorations().stream().anyMatch(object -> object.asset().startsWith("decal/car-park/")),
+              "The ground car park has its bays");
+        assertTrue(board.getHex(41, 10).getDecorations().isEmpty(), "The roof has no cars");
     }
 
     /** A save made before game boards were converted holds the legacy board: loading it converts it as a sheet load does. */

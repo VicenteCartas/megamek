@@ -48,6 +48,9 @@ public class HexTarget implements Targetable {
     @Serial
     private static final long serialVersionUID = -5742445409423125942L;
 
+    /** The sign bit, which no location reaches. */
+    private static final int DECK = Integer.MIN_VALUE;
+
     private final Coords coords;
     private final int boardId;
     private final boolean isIgnite;
@@ -170,7 +173,17 @@ public class HexTarget implements Targetable {
               + boardLocation.coords().getX();
     }
 
+    /** The id of the hex's deck when it lies over a building, which has the id of the hex itself. */
+    public static int deckToId(BoardLocation boardLocation) {
+        return locationToId(boardLocation) | DECK;
+    }
+
+    public static boolean isDeck(int id) {
+        return (id & DECK) != 0;
+    }
+
     public static BoardLocation idToLocation(int id) {
+        id &= ~DECK;
         int boardId = id / 10000000;
         id -= boardId * 10000000;
         int y = id / 10000;

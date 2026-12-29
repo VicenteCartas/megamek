@@ -53,10 +53,10 @@ record MinimapTerrain(int elevation, int waterDepth, boolean frozen, BoardScene.
         return new MinimapTerrain(hex.getLevel(),
               hex.containsTerrain(Terrains.WATER) ? Math.max(0, hex.terrainLevel(Terrains.WATER)) : -1,
               hex.containsTerrain(Terrains.ICE), BoardFeatures.surface(hex), BoardLiquid.capture(hex).kind(),
-              !hex.containsTerrain(Terrains.ULTRA_SUBLEVEL) && hex.containsTerrain(Terrains.BUILDING),
+              !hex.containsTerrain(Terrains.ULTRA_SUBLEVEL) && (hex.containsTerrain(Terrains.BUILDING) || hex.hasSurfaceDeck()),
               Math.max(0, hex.terrainLevel(jungle ? Terrains.JUNGLE : Terrains.WOODS)), jungle,
               BoardFeatures.biome(hex), BoardFeatures.roughTerrain(hex),
-              BoardRoad.capture(hex) != BoardRoad.Kind.NONE, hex.containsTerrain(Terrains.BRIDGE));
+              BoardRoad.capture(hex) != BoardRoad.Kind.NONE, hex.hasBridgeSpan());
     }
 
     /** A changed surface presentation retains terrain facts, including buildings whose visual model is missing. */

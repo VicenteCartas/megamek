@@ -101,7 +101,8 @@ final class GpuEditorPreview {
             if (after.getBuildingReference() != null && after.containsTerrain(Terrains.BUILDING)) {
                 decks.add(new DeckOutline(at, after.getLevel() + after.terrainLevel(Terrains.BLDG_ELEV), false));
             }
-            if (!before.hasBridge() && after.hasBridge() && HexAppearance.implicit(after.getAppearance())) {
+            if (!before.hasBridge() && after.hasBridge()
+                  && (HexAppearance.implicit(after.getAppearance()) || after.hasSurfaceDeck())) {
                 decks.add(new DeckOutline(at, BridgeSpan.deck(after), false));
             } else if (before.hasBridge() && !after.hasBridge()) {
                 decks.add(new DeckOutline(at, BridgeSpan.deck(before), true));
@@ -200,7 +201,8 @@ final class GpuEditorPreview {
         int way = hex.containsTerrain(Terrains.BUILDING) ? Terrains.BUILDING
               : hex.containsTerrain(Terrains.BRIDGE) ? Terrains.BRIDGE : Terrains.ROAD;
         Terrain shown = hex.getTerrain(way), was = other.getTerrain(way);
-        int exits = shown != null && (was == null || was.getLevel() != shown.getLevel() || was.getExits() != shown.getExits())
+        int exits = shown != null && !(way == Terrains.BRIDGE && hex.hasSurfaceDeck())
+              && (was == null || was.getLevel() != shown.getLevel() || was.getExits() != shown.getExits())
               ? shown.getExits() & 63 : 0;
         if (hex.containsTerrain(Terrains.WATER) && hex.terrainLevel(Terrains.WATER) > 0) { low = level - hex.terrainLevel(Terrains.WATER); }
         if (way == Terrains.BRIDGE) {

@@ -1333,9 +1333,7 @@ public class FiringDisplay extends AttackPhaseDisplay implements WeaponDeclarati
                 }
             }
 
-            IBuilding bldg = strafedBoard.getBuildingAt(c);
-            if (bldg != null) {
-                Targetable t = new BuildingTarget(c, strafedBoard, false);
+            for (Targetable t : BuildingTarget.allAt(c, strafedBoard, Targetable.TYPE_BUILDING)) {
                 ToHitData toHit = WeaponAttackAction.toHit(game, currentEntity, t, weaponId,
                       Entity.LOC_NONE, AimingMode.NONE, true);
                 toHitSummary.append("%s: %s<BR>".formatted(t.getDisplayName(), toHit.getDesc()));
@@ -1487,9 +1485,7 @@ public class FiringDisplay extends AttackPhaseDisplay implements WeaponDeclarati
             int boardId = currentEntity().getPassedThroughBoardId();
             for (Coords c : strafingCoords) {
                 targets.add(new HexTarget(c, boardId, Targetable.TYPE_HEX_CLEAR));
-                if (game.hasBuildingAt(c, boardId)) {
-                    targets.add(new BuildingTarget(c, game.getBoard(boardId), false));
-                }
+                targets.addAll(BuildingTarget.allAt(c, game.getBoard(boardId), Targetable.TYPE_BUILDING));
                 // Target all ground units (non-airborne, VTOLs still count)
                 for (Entity t : game.getEntitiesVector(c, boardId)) {
                     boolean infInBuilding = Compute.isInBuilding(game, t) && (t instanceof Infantry);
@@ -3104,10 +3100,7 @@ public class FiringDisplay extends AttackPhaseDisplay implements WeaponDeclarati
 
         // Is there a building in the hex?
         Board board = game.getBoard(boardId);
-        IBuilding bldg = board.getBuildingAt(pos);
-        if (bldg != null) {
-            targets.add(new BuildingTarget(pos, board, false));
-        }
+        targets.addAll(BuildingTarget.allAt(pos, board, Targetable.TYPE_BUILDING));
 
         // If we clicked on a wooded hex with no other targets, clear woods
         if (targets.isEmpty()) {

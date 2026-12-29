@@ -67,7 +67,6 @@ import megamek.common.units.Aero;
 import megamek.common.units.Entity;
 import megamek.common.units.IAero;
 import megamek.common.units.Targetable;
-import megamek.common.units.Terrains;
 import megamek.common.util.BoardUtilities;
 import megamek.logging.MMLogger;
 
@@ -603,9 +602,9 @@ public class PathEnumerator {
         boolean needsAdjust = false;
         for (Coords coords : path.getCoordsSet()) {
             Hex hex = getGame().getBoard(path.getFinalBoardId()).getHex(coords);
-            if ((hex != null) && hex.containsTerrain(Terrains.BRIDGE)) {
+            if ((hex != null) && hex.hasBridgeSpan()) {
                 if (getGame().getBoard(path.getFinalBoardId())
-                             .getBuildingAt(coords)
+                             .getBridgeAt(coords)
                              .getCurrentCF(coords) >= path.getEntity()
                       .getWeight()) {
                     needsAdjust = true;

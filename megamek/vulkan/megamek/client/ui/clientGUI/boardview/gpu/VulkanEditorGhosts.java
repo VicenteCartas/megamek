@@ -191,7 +191,7 @@ final class VulkanEditorGhosts implements AutoCloseable {
             for (var at : cells) {
                 var bounds = brush.erase() && erase ? new BoundingBox().inf() : null;
                 var bridge = prepared.bridgeShapes().get(at);
-                if (bridge != null) {
+                if (bridge != null && prepared.bridges().get(at) != null) {
                     for (var face : bridge.facets()) {
                         triangle(target, face.a(), face.b(), face.c(), colour(at), .55f);
                         if (bounds != null) { bounds.ext(face.a()).ext(face.b()).ext(face.c()); }

@@ -22,7 +22,9 @@ final class BoardHexLabels {
             // Hex Types already shows the water depth in the type block.
             int depth = !types && tile.liquid().present() && !tile.frozen() ? Math.max(0, tile.waterDepth()) : 0;
             var cover = tile.cover();
-            int cf = cover.structure() > 0 && cover.structure() != BoardScene.Cover.INDUSTRIAL ? cover.cf() : 0;
+            // A walkable surface over the building hides its roof and keeps its own height label.
+            int cf = cover.structure() > 0 && cover.structure() != BoardScene.Cover.INDUSTRIAL && cover.surface() <= 0
+                  ? cover.cf() : 0;
             if (depth > 0 || cf > 0) {
                 return BoardHexText.tactical(text, depth, cf, cover.height(), covered);
             }

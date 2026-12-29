@@ -47,7 +47,7 @@ final class VulkanHexGrid {
                 cells[at++] = area(scene, tile);
                 cells[at++] = tile.elevation() << 8 | marks(tile) | (tile.backdrop() == BoardBackdrop.SPACE ? 16 : 0);
                 at++;
-                top = Math.max(top, tile.elevation() + tile.cover().height() + PLANE_HEADROOM);
+                top = Math.max(top, tile.elevation() + Math.max(tile.cover().height(), tile.cover().surface()) + PLANE_HEADROOM);
                 lowest = Math.min(lowest, tile.elevation());
             }
         } else if (arc.equals(next)) { return; }

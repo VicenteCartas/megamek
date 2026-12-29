@@ -499,8 +499,8 @@ specialization constant in `mesh.vert`:
   surfaces wins.
 
 Trees, shrubs and fungi are mostly cutouts and draw in one pass. Two passes cost the Iris Xe 3 ms of vertex work. After a pre-pass they test early
-for exactly its depth and never write (`VulkanMeshPass.primed`), so the empty part of a leaf card is not shaded either. Without one (occlusion off,
-tactical board, mirror images) they keep the late test.
+for exactly its depth and never write (`VulkanMeshPass.primed`), so the empty part of a leaf card is not shaded either. Where it holds no plants
+(tactical board, mirror images, a built-up board at Medium and Low) they keep the late test.
 `VulkanScene.Revision.cutout()` marks the draws with holes, so a city's solid models are not walked twice.
 
 RTX 4070 Laptop, 3840x2160, High, whole GPU frame in milliseconds:
@@ -523,8 +523,7 @@ with an empty driver cache.
 The pre-pass draws the same shares (`VulkanBoardRenderer.drawShares`). Its solid triangles have no fragment stage. A fixed depth bias leaves them and
 the props' holes four steps (about 1.7 mm) behind their surface, so the first of coplanar ones wins the strict test of the color pass, which writes the
 exact depth. Impostors compute their depth in the shader and step it back there. Plants store their exact depth. Where two leaf cards lie at exactly
-the same depth, the last one drawn shows: single pixels, up to 0.02 % of a forest view. Solid shadow casters and the occluders of Medium and Low have
-no fragment stage either.
+the same depth, the last one drawn shows: single pixels, up to 0.02 % of a forest view. Solid shadow casters have no fragment stage either.
 
 `boardSurface` looks the sun's shadow up last, after searchlights, lightning and lamps, and only where the surface reflects any sunlight. The
 shadow filter then holds fewer values in registers, and the RTX shades more pixels at once. Models, leaves and roads compute their point in the
@@ -534,6 +533,36 @@ open is dropped before it shades. RTX 4070 Laptop, 3840x2160, High: `48x48.board
 On the Iris Xe at 1920x1080 only the wide city view gains clearly, about 2 ms. That chip slows down when hot, so a loss of a few ms in another
 view could go unseen. Without the driver's cache the model and road pipelines built more slowly in all four comparisons, 1.1 to 2.0 times. The
 cause is unknown.
+
+## Every preset draws depth first (2026-12-29)
+
+The depth pass used to belong to ambient occlusion, so only High had it. Medium and Low laid down the solid parts of buildings and shaded hidden
+ground and leaves in full. Now every preset starts with `VulkanTarget.beginDepth`, and ambient occlusion only reads that depth
+(`VulkanOcclusion.find`).
+
+One thing stays out where occlusion does not need it: the plants of a built-up board, one with more building than woodland hexes
+(`VulkanBoardRenderer.wooded`). In a street view of `48x48.board` every tree stands behind a building, and their depth cost the Iris Xe 0.6 of
+13 ms. Leaving them out changes no pixel. Drawing them does: of leaf cards at exactly the same depth the last one shows instead of the first, as at
+High. At Medium that is at most 0.01 % of the pixels of a view, at Low 0.006 %, in patches of a few pixels, and none in the city.
+
+Graphics time per frame at rest, Medium, median, in ms:
+
+| View | RTX 4070 Laptop, 3840x2160 | Iris Xe, 1920x1080 |
+| --- | ---: | ---: |
+| `48x48.board`, close | 5.3 -> 5.5 | 16.3 -> 16.9 |
+| `48x48.board`, middle distance | 14.0 -> 13.9 | 46.5 -> 46.3 |
+| `48x48.board`, whole board | 14.9 -> 13.3 | 54.4 -> 54.5 |
+| `16x17 Grassland 3`, close | 23.7 -> 20.3 | 82.5 -> 75.4 |
+| `16x17 Grassland 3`, whole board | 14.4 -> 11.9 | 65.6 -> 59.2 |
+| `32x17 Box Canyon`, close | 22.1 -> 15.7 | 143.9 -> 98.9 |
+| `32x34 Coastal A Bay`, close | 16.5 -> 16.6 | 113.7 -> 117.0 |
+| `32x34 Coastal A Bay`, whole board | 24.5 -> 20.6 | 161.5 -> 141.8 |
+
+Low gains the same way: Grassland 3 close 19.9 -> 17.1 ms on the RTX 4070 and 93.3 -> 82.5 on the Iris Xe. The Iris Xe varies by 3 % between two
+runs of the same build.
+
+A close view of the city loses a little at Medium, because the old pass already drew the buildings and nothing but ground is added: 0.1 ms on the
+RTX 4070, 1 to 3 % on the Iris Xe. High draws what it drew before.
 
 ## Full-screen passes in Vulkan (2026-12-28)
 
@@ -569,8 +598,8 @@ be used, because another program drew on the card meanwhile: there the spread of
 
 At 3840x2160 and High the ground takes up to 15 of 22 ms, nearly all of it for its material: layers, blends, relief, wear. Under a parallel view
 that rests or pans none of that changes, only the light does. `VulkanGroundStore` keeps the result at each pixel (normal, pigment, roughness,
-occlusion, relief shade, turf, cover shares: 12 bytes, 95 MiB at 3840x2160) and `mesh.frag` only lights it in the next frames. A pan wraps around
-the edges of the store and computes just what came into view. **Medium, the default preset, gains nothing from this, and neither does Low:** the
+occlusion, relief shade, turf, cover shares: 12 bytes, 95 MiB at 3840x2160; with lava crust on the board also its glow: 16 bytes, 127 MiB) and
+`mesh.frag` only lights it in the next frames. A pan wraps around the edges of the store and computes just what came into view. **Medium, the default preset, gains nothing from this, and neither does Low:** the
 store needs the depth High draws first for the ambient occlusion. Both allocate nothing.
 
 Graphics time per frame, High, median, in ms:
@@ -584,17 +613,21 @@ Graphics time per frame, High, median, in ms:
 | | Coastal A Bay close | 21.2 | 18.3 | +0.8 |
 | | Coastal A Bay whole | 23.6 | 14.0 | +0.6 |
 | | 48x48 city, middle distance | 14.3 | 13.5 | +0.2 |
+| | Lava Flow whole | 22.2 | 8.8 | +0.6 |
+| | Lava Flow close | 20.2 | 9.9 | |
+| | Aftermath with five fires, night | 68.3 | 42.4 | -0.7 (-0.8 to +2.2) |
 | Iris Xe, 1920x1080 | Grassland 3 close | 94.9 | 30.0 | +1.4 (-1.1 to +3.2) |
 | | Grassland 3 whole | 78.9 | 28.8 | +1.4 (+0.5 to +2.5) |
 | | Coastal A Bay whole | 126.3 | 68.9 | +0.0 to +5.5 |
+| | Lava Flow whole | 70.1 | 26.0 | +0.8 (-2.5 to +6.1) |
 
 - **Whether it still holds** is decided by `VulkanMaterials.groundStore` alone. The store starts anew when one of these changes: the view's
   direction or scale, the direction of the sun, normal maps, rock relief, ground layers, filtering, wave or blade detail, daylight, tints, wetness,
   snow and the other cover values, the grid's shade, the settings and uploads of the ground damage, the target's size, a jump of half a picture, a
   pan beyond three. It does not see how deep the view stands: a parallel camera belongs outside the board, as `BoardCamera` places it.
   A new board has a new store. A new input of the ground's material belongs in that list. A value that moves by itself sets `moving` in the
-  shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails when a changed hex or a new crater is
-  missed, and when a picture changes as it is read back.
+  shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails, on plain ground and on lava, when a changed
+  hex, a new crater or the scorch behind a blast's front is missed, and when a picture changes as it is read back.
 - **The camera** (`BoardProjectionCamera.hold`): a view that turns or zooms is drawn exactly where it is, and so is the shake of an impact. From there
   a pan moves it by whole pixels of the scene, otherwise no pixel would find its own material again. Picture, picks and labels use that one matrix,
   and the camera's own position stays exact, so nothing drifts. With the render resolution at 100 % the board stays exactly under the mouse, at 50 %
@@ -608,6 +641,13 @@ Graphics time per frame, High, median, in ms:
   frame. It now exchanges one word and reads the others only when that one says so.
 - **Two surfaces in one plane** (the tops of quay extensions cross) share a pixel, and the one drawn last shows. Such a pixel is found as it is
   written and computed in every frame.
+- **Lava crust** (2026-12-29) is kept like other ground, with its glow and its share of the pixel in a fourth word. Only a board with crust has it
+  (`VulkanCover.hasCrust`). Nothing in the crust moves by itself. The light of the liquid melt beside it pulses, and like every light it is computed
+  in each frame. Ground beside crust writes a zero there, because the two share the pixels of their edge.
+- **Roughness takes 126 steps**, so that one begins at 3/4, where local lights stop glinting (`lavaLighting`). With 127 steps up to 0.12 % of the
+  pixels of a lava board at night changed by more than 4/255, single ones by 112. Now none does at rest.
+- **A pan** changes the picture without the store too: on the lava board 0.08 % of the pixels by more than 4/255, at the same threshold and on the
+  edges of cracks. The kept pixels stay as they were.
 - **No gain:** rain and wet ground, perspective, the board editor, prints, field crops, walls a waterfall sprays. Shores gain less, because the
   reach of the waves is computed every frame, and so do cities, where little ground shows.
 - **Pipelines:** one more per board, two where lava crust and plain ground meet. They build in the background while the ordinary ones draw: with an
@@ -1311,11 +1351,10 @@ on the same board (now 29 biodome and 21 glass-dome hexes), without the glass (8
 
 The October changes in detail: the near level's vertices stayed the same (digests of every share's near level and glass). Of its 463,729 triangles,
 310,181 were fasteners and trim plates. The first far level keeps the struts whole and the facades' relief as lines:
-those were its largest pops. The lunar habitat kit (`HabitatKit`) draws, a hex of four storeys and the roof, Angled lone /
-in a run / inside a block, 3,976 / 1,092 / 180 triangles near and 1,104 / 468 / 90 far (its far level before: 3,304 /
-648 / 180); Square 2,932 / 1,172 / 332 and 882 / 564 / 196. Its far round fittings are eight-sided (44 triangles, near
-68); far corners in half the segments made the night switch worse (a 123-pixel blob down a corner, its lit window
-bands shifting) and are not used.
+those were its largest pops. The lunar habitat kit, laid from
+bays since December, draws the hull of the Lunar Base's four-hex machinery hall (1213, 1313, 1214, 1314) in 15,832 / 3,498 / 2,274 triangles
+at its three levels of detail (its generated walls before: 4,928 / 2,044, the second level for any distance), the long
+shelter (five hexes) in 21,009 / 6,138 / 2,877 (8,237 / 3,454).
 
 The board's props (`ZzLodCensusSmokeTest`, 1080p), near zoom unchanged:
 

@@ -164,22 +164,22 @@ class BoardEditorSectionTest {
             session.board().setHex(at, hex);
         }
         select(middle);
-        assertEquals(List.of("rounded", "parapet", "hangar"), session.snapshot().kitVariants(), "The panel lists the spec's names");
+        assertEquals(List.of("habitat", "hall", "hall-north", "hall-south", "armoured", "machinery", "shelter", "hangar"), session.snapshot().kitVariants(), "The panel lists the spec's names");
         send(Action.KIT_VARIANT, "", "gone");
         assertEquals("Choose one of the building's variants.", session.snapshot().message(), "Only a listed name");
-        send(Action.KIT_VARIANT, "", "parapet");
-        assertEquals(List.of("parapet", "parapet", "parapet"), variants(north, middle, south), "The whole connected building");
+        send(Action.KIT_VARIANT, "", "armoured");
+        assertEquals(List.of("armoured", "armoured", "armoured"), variants(north, middle, south), "The whole connected building");
         send(Action.UNDO, "", "");
         assertEquals(java.util.Arrays.asList(null, null, null), variants(north, middle, south), "None stored, the first drawn");
         assertFalse(session.snapshot().canUndo(), "One undo step");
-        send(Action.KIT_VARIANT, "", "parapet");
+        send(Action.KIT_VARIANT, "", "armoured");
         Coords added = south.translated(3);
         Hex joining = new Hex(0, "building:1:0;bldg_cf:40;bldg_elev:2", "");
         joining.setAppearance(java.util.Map.of("building", new HexAppearance("building/lunar-habitat", null, null, null)));
         session.board().setHex(added, joining);
         select(added);
         send(Action.EDGE, "building", "0");
-        assertEquals("parapet", HexAppearance.kitVariant(hex(added).getAppearance()), "A new hex of the building joins it");
+        assertEquals("armoured", HexAppearance.kitVariant(hex(added).getAppearance()), "A new hex of the building joins it");
     }
 
     private List<String> variants(Coords... cells) {

@@ -104,7 +104,7 @@ final class VulkanEditorMarks {
         }
         gold = marks.lineCount();
         for (var tile : cells) {
-            float roof = tile.elevation() + tile.cover().height();
+            float roof = tile.elevation() + Math.max(tile.cover().height(), tile.cover().surface());
             GpuHexHover.ring(tile.coords(), (roof + .06f) * BoardGeometry.level(), marks::line);
         }
         red = marks.lineCount();
@@ -147,11 +147,14 @@ final class VulkanEditorMarks {
                     var feature = tile.features().stream().filter(GpuAuthoredBuilding::supports).findFirst().orElse(null);
                     if (feature == null) { continue; }
                     drawn.add(ref.id());
-                    for (var solid : BuildingVolumes.placed(ref.anchor(), feature.decoration(), feature.elevation())) {
-                        for (var face : solid.triangles()) {
-                            edges.add(world(face.a()));
-                            edges.add(world(face.b()));
-                            edges.add(world(face.c()));
+                    for (var helpers : List.of(BuildingVolumes.placed(ref.anchor(), feature.decoration(), feature.elevation()),
+                          BuildingVolumes.surfaces(ref.anchor(), feature.decoration(), feature.elevation()))) {
+                        for (var solid : helpers) {
+                            for (var face : solid.triangles()) {
+                                edges.add(world(face.a()));
+                                edges.add(world(face.b()));
+                                edges.add(world(face.c()));
+                            }
                         }
                     }
                 }
