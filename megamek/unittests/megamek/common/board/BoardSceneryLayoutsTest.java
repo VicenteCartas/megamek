@@ -62,7 +62,7 @@ class BoardSceneryLayoutsTest {
     static Board fixture() {
         Board board = Board.createEmptyBoard(9, 3);
         put(board, PICNIC, "fluff:93:8");
-        put(board, new Coords(1, 0), "building:2;bldg_elev:2;bldg_cf:50;fluff:6:14");
+        put(board, new Coords(1, 0), "building:2;bldg_elev:2;bldg_cf:50;fluff:2:01");
         put(board, BRIDGE, "water:2;bridge:1:09;bridge_cf:40;bridge_elev:1;fluff:4:06");
         put(board, new Coords(3, 0), "road:2:09");
         put(board, new Coords(4, 0), "fluff:9:00");
@@ -165,6 +165,32 @@ class BoardSceneryLayoutsTest {
         BoardSceneryLayouts.joinSheets(board);
         assertEquals(List.of("a"), List.of(board.getHex(ground), board.getHex(roof)).stream()
               .flatMap(hex -> hex.getDecorations().stream()).map(BoardDecoration::id).toList());
+    }
+
+    /** A legacy building draws its own roof: loose art set on it goes; its helipad, gun and paint stay. */
+    @Test
+    void looseArtOnALegacyRoofGoesAndItsFixturesAndPaintStay() {
+        List<String> loose = List.of("fluff:5:02", "fluff:6:0", "fluff:2:03");
+        Map<String, String> kept = Map.of("fluff:2:01", "decal/landing-pads/heli-pad", "fluff:62:1", "decal/emblems/red-cross",
+              "fluff:30:2", "scenery/military/orbital-gun");
+        for (String support : List.of("building:2;bldg_elev:2;bldg_cf:50;",
+              "fuel_tank:1;fuel_tank_elev:2;fuel_tank_cf:50;fuel_tank_magn:100;")) {
+            Coords at = new Coords(0, 0);
+            for (String art : loose) {
+                Board board = Board.createEmptyBoard(1, 1);
+                put(board, at, support + art);
+                BoardSceneryLayouts.convert(board);
+                assertTrue(board.getHex(at).getDecorations().isEmpty(), support + art);
+                BoardSceneryLayouts.convert(board, List.of(at));
+                assertFalse(board.getHex(at).getDecorations().isEmpty(), "Typed in the editor it is placed: " + support + art);
+            }
+            kept.forEach((art, asset) -> {
+                Board board = Board.createEmptyBoard(1, 1);
+                put(board, at, support + art);
+                BoardSceneryLayouts.convert(board);
+                assertTrue(board.getHex(at).getDecorations().stream().anyMatch(object -> object.asset().equals(asset)), support + art);
+            });
+        }
     }
 
     @Test

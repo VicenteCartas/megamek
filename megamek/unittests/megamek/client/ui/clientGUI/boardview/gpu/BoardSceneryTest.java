@@ -322,12 +322,12 @@ class BoardSceneryTest {
     }
 
     @Test
-    void roofFurnitureDecodesToOneObjectOnTheRoof() {
-        // Every legacy key decodes through rows, the glass dome too: the object stands on the roof.
-        var drawn = drawn("building:2;bldg_elev:3;bldg_cf:50;fluff:90:9");
+    void roofFurnitureDecodesToOneObjectOnItsSupport() {
+        // Every legacy key decodes through rows, the glass dome too: the object stands on the industrial top.
+        var drawn = drawn("heavy_industrial:3;fluff:90:9");
         var dome = drawn.hex().getDecorations().stream().filter(o -> o.asset().equals("scenery/roofs/glass-dome")).toList();
         assertEquals(1, dome.size());
-        assertEquals("building", dome.getFirst().placement().receiver().terrain());
+        assertEquals("industrial", dome.getFirst().placement().receiver().terrain());
         assertTrue(drawn.tile().features().stream().anyMatch(f -> dome.getFirst().equals(f.decoration())));
         assertTrue(drawn.tile().features().stream().noneMatch(f -> f.kind() == BoardScene.FeatureKind.SCENERY));
     }

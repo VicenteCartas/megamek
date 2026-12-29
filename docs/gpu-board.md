@@ -273,7 +273,7 @@ Facades keep their backing at every level: where a corridor meets a podium or a 
 shell. Shares draw packed, so they switch level at once (no dissolve). A
 legacy board's lunar-theme buildings take these designs at conversion (`BoardSceneryLayouts`): a building
 glazed over half its hexes (skylights, glass roofs) with a full ring of hexes holding most of it becomes a
-glass dome, two full rings a biodome, any other a habitat; a dome's own glazing objects go.
+glass dome, two full rings a biodome, any other a habitat.
 Sloping entrance roofs measure texture repeats along the slope. A connector too wide for its bend transitions
 between its opening cross-sections, with its rear collar recessed inside the building; texture distances and
 normals follow the drawn surface. Bevels, ribs and rims keep their local texture alignment across hex cuts.

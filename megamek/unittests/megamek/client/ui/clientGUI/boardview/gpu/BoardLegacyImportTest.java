@@ -35,21 +35,21 @@ import org.junit.jupiter.api.Test;
  */
 class BoardLegacyImportTest {
     private static final String PICNIC = "fluff:93:8";
-    private static final Coords TABLES = new Coords(0, 0), ROOF = new Coords(1, 0), BRIDGE = new Coords(2, 0),
+    private static final Coords TABLES = new Coords(0, 0), PLANT = new Coords(1, 0), BRIDGE = new Coords(2, 0),
           ROAD = new Coords(3, 0), MAGLEV = new Coords(4, 0), SEAPORT = new Coords(5, 0), INVALID = new Coords(6, 0),
           ICE = new Coords(7, 0), TANK = new Coords(8, 0);
 
     private static Board fixture() {
         Board board = Board.createEmptyBoard(9, 1);
         board.setHex(TABLES, new Hex(0, PICNIC, ""));
-        board.setHex(ROOF, new Hex(0, "building:2;bldg_elev:2;bldg_cf:50;fluff:6:14", ""));
+        board.setHex(PLANT, new Hex(0, "heavy_industrial:2;fluff:6:14", ""));
         board.setHex(BRIDGE, new Hex(0, "water:2;bridge:1:09;bridge_cf:40;bridge_elev:1;fluff:4:06", ""));
         board.setHex(ROAD, new Hex(0, "road:2:09", ""));
         board.setHex(MAGLEV, new Hex(0, "fluff:9:00", ""));
         board.setHex(SEAPORT, new Hex(0, "woods:1;foliage_elev:2;fluff:80:01", ""));
         board.setHex(INVALID, new Hex(0, "fluff:9:36", ""));
         board.setHex(ICE, new Hex(0, "water:2;ice:1;fluff:8:00", ""));
-        board.setHex(TANK, new Hex(0, "fuel_tank:1;fuel_tank_elev:2;fuel_tank_cf:50;fuel_tank_magn:100;fluff:2:03", ""));
+        board.setHex(TANK, new Hex(0, "fuel_tank:1;fuel_tank_elev:2;fuel_tank_cf:50;fuel_tank_magn:100;fluff:2:01", ""));
         return board;
     }
 
@@ -142,16 +142,16 @@ class BoardLegacyImportTest {
         BoardSceneryLayouts.convert(board);
 
         // bevel3 is the roof bevel turned by -120 degrees about the hex centre (generator row, model px).
-        Hex roof = board.getHex(ROOF);
-        assertTrue(roof.containsTerrain(Terrains.FLUFF));
-        BoardDecoration bevel = roof.getDecorations().getFirst();
-        assertEquals(1, roof.getDecorations().size());
+        Hex plant = board.getHex(PLANT);
+        assertTrue(plant.containsTerrain(Terrains.FLUFF));
+        BoardDecoration bevel = plant.getDecorations().getFirst();
+        assertEquals(1, plant.getDecorations().size());
         assertEquals("scenery/roofs/bevel", bevel.asset());
         assertEquals(-19.486 / BoardGeometry.TILE_WIDTH, bevel.x(), 1e-5);
         assertEquals(11.25 / 72, bevel.y(), 1e-5);
         assertEquals(-120, bevel.rotation(), 1e-4);
         assertNull(bevel.group(), "One object forms no group");
-        assertEquals(BoardDecoration.Placement.surface("building", "roof", 0), bevel.placement());
+        assertEquals(BoardDecoration.Placement.surface("industrial", "top", 0), bevel.placement());
 
         // pillars1 on the bridge: the bridge's Pillars toggle, no objects (the round trip below keeps it).
         Hex bridge = board.getHex(BRIDGE);
@@ -430,10 +430,9 @@ class BoardLegacyImportTest {
 
     @Test
     void carParksOffTheGroundStayDecalsWithoutARoad() {
-        // Car-park art on a roof, deck, industrial top, fuel tank, ice or water was decoration, and the renderer draws no
-        // road on a liquid: none of them gets a road, and their rows stand back to back.
-        String[] supports = { "building:2;bldg_elev:2;bldg_cf:50", "bridge:1:09;bridge_cf:40;bridge_elev:2",
-              "heavy_industrial:2", "fuel_tank:1;fuel_tank_elev:2;fuel_tank_cf:50;fuel_tank_magn:100", "water:2;ice:1",
+        // Car-park art on a deck, industrial top, ice or water was decoration, and the renderer draws no road on a liquid:
+        // none of them gets a road, and their rows stand back to back.
+        String[] supports = { "bridge:1:09;bridge_cf:40;bridge_elev:2", "heavy_industrial:2", "water:2;ice:1",
               "water:1", "hazardous_liquid:1", "magma:2" };
         Board board = Board.createEmptyBoard(2 * supports.length + 1, 3);
         for (int i = 0; i < supports.length; i++) {
@@ -447,7 +446,7 @@ class BoardLegacyImportTest {
             assertRows(hex.getDecorations().stream().filter(o -> o.kind().equals("decal")).toList(), false, supports[i]);
         }
         assertTrue(board.getHex(new Coords(1, 1)).getDecorations().stream().filter(o -> o.kind().equals("decal"))
-              .allMatch(o -> o.placement().receiver().terrain().equals("building")), "The roof carries the decals");
+              .allMatch(o -> o.placement().receiver().terrain().equals("bridge")), "The deck carries the decals");
     }
 
     @Test
