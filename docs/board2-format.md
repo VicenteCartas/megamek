@@ -101,7 +101,7 @@ select its modular kit. Building appearance supports:
 - Optional `footprint`: `angled` (default) or `square`.
 - Optional `profile`: `stepped` makes upper storeys step back above shorter connected neighbours. Omitted (or `straight`)
   keeps the ground footprint through the full height. The editor saves only `stepped`, separately for each hex.
-- Optional `kitVariant`: a named variant inside a generated kit, such as `parapet`.
+- Optional `kitVariant`: a named variant inside a generated kit, such as `armoured`.
 - Optional `roof`: `vaulted` or `flat`, for a hangar-class building whose kit variant has both roofs. Omitted, a
   hangar is vaulted. Other building classes ignore it.
 - Optional `rotation`: clockwise whole degrees, 0–359; 0 is omitted. Connected buildings ignore rotation.

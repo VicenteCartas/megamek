@@ -28,17 +28,18 @@ class GpuAuthoredNightLightsTest {
         for (var level : pieces) {
             var data = (RigidGlb.Data) level;
             // Model a kit piece with both a night light and an explicit per-surface override.
-            // The habitat's windows are generated from its atlas, rather than a piece in this source GLB.
             String surface = data.materials.getFirst().id;
             data.emissions.put(surface, RigidGlb.Emission.OFF);
             data.ownGlows.put(surface, new float[] { .1f, .2f, .3f });
         }
-        var generated = HabitatKit.lods(json.treeToValue(spec, HabitatKit.Spec.class), pieces, true, "review");
+        var generated = BayKit.lods(json.treeToValue(spec, BayKit.Spec.class), pieces, true, "review", 1,
+              new java.util.concurrent.ConcurrentHashMap<>());
         for (int lod = 0; lod < generated.size(); lod++) {
             var source = (RigidGlb.Data) pieces.get(lod);
             String surface = source.materials.getFirst().id;
             assertEquals(RigidGlb.Emission.OFF, generated.get(lod).emissions.get(surface));
-            assertEquals(RigidGlb.Emission.NIGHT, generated.get(lod).emissions.get("structures/lunar/habitat-wall"));
+            assertEquals(RigidGlb.Emission.NIGHT, generated.get(lod).emissions.get(source.materials.stream()
+                  .map(material -> material.id).filter(id -> id.endsWith("#night")).findFirst().orElseThrow()), "Its windows");
             var finish = generated.get(lod).surfaces.get(surface);
             assertArrayEquals(new float[] { .1f, .2f, .3f }, finish.glow(), "A piece's own colour reaches the kit's own finish");
         }

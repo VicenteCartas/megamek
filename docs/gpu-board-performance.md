@@ -1311,11 +1311,10 @@ on the same board (now 29 biodome and 21 glass-dome hexes), without the glass (8
 
 The October changes in detail: the near level's vertices stayed the same (digests of every share's near level and glass). Of its 463,729 triangles,
 310,181 were fasteners and trim plates. The first far level keeps the struts whole and the facades' relief as lines:
-those were its largest pops. The lunar habitat kit (`HabitatKit`) draws, a hex of four storeys and the roof, Angled lone /
-in a run / inside a block, 3,976 / 1,092 / 180 triangles near and 1,104 / 468 / 90 far (its far level before: 3,304 /
-648 / 180); Square 2,932 / 1,172 / 332 and 882 / 564 / 196. Its far round fittings are eight-sided (44 triangles, near
-68); far corners in half the segments made the night switch worse (a 123-pixel blob down a corner, its lit window
-bands shifting) and are not used.
+those were its largest pops. The lunar habitat kit, laid from
+bays since December, draws the hull of the Lunar Base's four-hex machinery hall (1213, 1313, 1214, 1314) in 15,832 / 3,498 / 2,274 triangles
+at its three levels of detail (its generated walls before: 4,928 / 2,044, the second level for any distance), the long
+shelter (five hexes) in 21,009 / 6,138 / 2,877 (8,237 / 3,454).
 
 The board's props (`ZzLodCensusSmokeTest`, 1080p), near zoom unchanged:
 

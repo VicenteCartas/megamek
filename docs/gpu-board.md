@@ -220,14 +220,17 @@ building in the editor's Footprint row and stored as the hex appearance `footpri
 the default and the classic exits art's (walls along the hex's directions; a lone hex and a hex with one link are
 whole-hex pieces), and Square, right-angled blocks. Their floors and roofs are textured from the board position (a
 slab's `repeat` in the kit's JSON, the model vertex stage), so turned and neighbouring pieces join without seams. The lunar
-habitat (`buildings/lunar_habitat/`, generated from its JSON spec and pieces GLB by `HabitatKit`) is drawn Square on
-most of the Lunar Base board, as the printed lunar maps draw it: rounded blocks of dark ribbed steel with window strips, a battered skirt, piers at the joints rising past the
-roof's edge, which rounds down into the walls, riveted roof plating with low vents and hatches (six layouts). Each storey above the ground picks lit or
-dimmed windows per hex and level. Drawn Angled, its plating runs along the building, mitred where arms meet (behind
-a 60-degree bend through `ConnectedKit`'s `-bend` corner pieces), and its fittings are round. Its kit says `hull`:
+habitat (`buildings/lunar_habitat/`, generated from its JSON spec and pieces GLB by `BayKit`) is drawn Square on
+most of the Lunar Base board, as the printed lunar maps draw it: pale armour plates over a dark frame
+with cut corners, a battered skirt and a raised border round the roof. Its variants: `habitat` (light walls with window bands, a closed roof),
+`armoured` and `machinery` (heavy plates with a narrow window slit under the armour
+at each storey's top, louvres and hatches; `machinery` with a roof sunk for the generators), `hall`, `hall-north` and `hall-south` (a wide
+hall, its roof's plates one way over all hexes, a sunk way between its two halves), `shelter` (one slab a storey with the same slits,
+kerb stones round a dark filled roof) and `hangar`.
+The board names the variant; the weight class picks none. Drawn Angled, its plating runs along the building, turning in valleys and hips where arms meet. Its kit says `hull`:
 its far level is its outer hull, as the standard kits' are, its near level alone enterable: no wall thickness and no
-body under the roof's deck (but under a parapet's, the roof's foot), the round fittings eight-sided (the pieces GLB's
-`lod1`), its corners and piers as near.
+body under the roof's deck. A flat roof's `way` lays its plates in one direction on the board whatever a hex's links; its `trench` sinks the part
+of each hex past a line.
 Multi-hex domes (`BoardMultiHexBuilding`) generate one design over a whole building: the glass dome and biodome looks
 (`buildings/multihex/<design>`). Each hex draws only its own share, so picking, clearance, chunking and a collapsed hex
 stay per hex, and neighbouring shares meet exactly on their hexsides. What the shares have in common (the members and

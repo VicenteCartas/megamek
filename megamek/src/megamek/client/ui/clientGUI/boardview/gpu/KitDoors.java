@@ -156,7 +156,7 @@ final class KitDoors {
         }
         if (!uphill) { return List.of(); }
         Frame frame = frame(feature);
-        if (frame == null || frame.storeys().isEmpty()) { return List.of(); }
+        if (frame == null) { return List.of(); }
 
         float scale = BoardGeometry.hexScale();
         float x = BoardGeometry.centerX(tile.coords()) + feature.x() * scale;

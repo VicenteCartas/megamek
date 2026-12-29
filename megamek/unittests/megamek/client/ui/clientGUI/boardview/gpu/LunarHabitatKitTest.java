@@ -21,7 +21,7 @@ class LunarHabitatKitTest {
     private static final float LEVEL = GpuBuilding.LEVEL_HEIGHT, EDGE = 36;
 
     /**
-     * Generated from its JSON spec (HabitatKit); loading checks the kit's contract: names, the four states of every
+     * Generated from its JSON spec (BayKit); loading checks the kit's contract: names, the four states of every
      * corner piece, one-level modules.
      */
     private static ConnectedKit.Kit kit(boolean square) {
@@ -40,11 +40,14 @@ class LunarHabitatKitTest {
         return result;
     }
 
-    /** Whether a facade (a vertical face wider than a base course's end) lies on the north hexside's line. */
+    /** Whether a facade's face at {@code at} belongs to a wall along {@code line}: its plates, or the joints behind them. */
+    private static boolean along(float at, float line) { return at > line - 2.5f && at < line + 1; }
+
+    /** Whether a facade (a vertical face wider than a base course's end) lies along the north hexside's line. */
     private static boolean northFacade(List<Vector3> triangles) {
         for (int i = 0; i < triangles.size(); i += 3) {
             Vector3 a = triangles.get(i), b = triangles.get(i + 1), c = triangles.get(i + 2);
-            if (Math.abs(a.y - EDGE) < .01f && Math.abs(b.y - EDGE) < .01f && Math.abs(c.y - EDGE) < .01f
+            if (along(a.y, EDGE) && Math.abs(b.y - a.y) < .01f && Math.abs(c.y - a.y) < .01f
                   && Math.max(a.z, Math.max(b.z, c.z)) - Math.min(a.z, Math.min(b.z, c.z)) > 1
                   && Math.max(a.x, Math.max(b.x, c.x)) - Math.min(a.x, Math.min(b.x, c.x)) > 4) { return true; }
         }
@@ -64,18 +67,21 @@ class LunarHabitatKitTest {
         assertFalse(GpuBuildingInterior.walls(placed(kit, new int[6], "base"), LEVEL / 2).isEmpty(),
               "Alone, its facades close round it");
         var through = placed(kit, new int[] { 2, 0, 0, 2, 0, 0 }, "base");
-        // Its facades stand on the two lines a hexside's ends run along, from hexside to hexside, and nowhere else.
+        // Its facades stand along the two lines a hexside's ends run along, from hexside to hexside, and nowhere else:
+        // the plates a little proud of them, their joints and louvres a little behind.
         float half = HexTile.cornerOffsetX(1, HexTile.MODEL_WIDTH);
+        int facades = 0;
         for (int i = 0; i < through.size(); i += 3) {
             Vector3 a = through.get(i), b = through.get(i + 1), c = through.get(i + 2);
             boolean upright = Math.max(a.z, Math.max(b.z, c.z)) - Math.min(a.z, Math.min(b.z, c.z)) > 8;
             boolean wide = Math.max(a.y, Math.max(b.y, c.y)) - Math.min(a.y, Math.min(b.y, c.y)) > 4
                   || Math.max(a.x, Math.max(b.x, c.x)) - Math.min(a.x, Math.min(b.x, c.x)) > 4;
             if (upright && wide && Math.abs(a.x - b.x) < .01f && Math.abs(a.x - c.x) < .01f) {
-                assertTrue(Math.abs(Math.abs(a.x) - half) < .05f || Math.abs(Math.abs(a.x) - (half - 2)) < .05f,
-                      "The exterior and its solid inner wall follow the band's side");
+                facades++;
+                assertTrue(along(Math.abs(a.x), half), "The exterior and its solid inner wall follow the band's side");
             }
         }
+        assertTrue(facades > 0, "Its sides are walls");
         assertFalse(northFacade(through), "Its north hexside stays open");
     }
 
@@ -95,18 +101,18 @@ class LunarHabitatKitTest {
     @Test
     void aGeneratedKitsVariantRidesOnItsAssetAndAnUnknownOneDrawsTheFirst() {
         String habitat = "buildings/lunar_habitat/lunar_habitat";
-        assertEquals(List.of("rounded", "parapet", "hangar"), TilesetScenery.kitVariants(habitat), "The spec's names, in its order");
-        String parapet = TilesetScenery.kitVariant(TilesetScenery.footprint(habitat,
-              megamek.common.board.HexAppearance.Footprint.SQUARE), "parapet");
-        assertEquals(habitat + "-square@parapet", parapet);
-        assertEquals(TilesetScenery.customBuildingFile(habitat), TilesetScenery.customBuildingFile(parapet), "One spec");
-        assertEquals(habitat, TilesetScenery.kitVariant(habitat, "rounded"), "The first is the kit's own asset");
+        assertEquals(List.of("habitat", "hall", "hall-north", "hall-south", "armoured", "machinery", "shelter", "hangar"), TilesetScenery.kitVariants(habitat), "The spec's names, in its order");
+        String armoured = TilesetScenery.kitVariant(TilesetScenery.footprint(habitat,
+              megamek.common.board.HexAppearance.Footprint.SQUARE), "armoured");
+        assertEquals(habitat + "-square@armoured", armoured);
+        assertEquals(TilesetScenery.customBuildingFile(habitat), TilesetScenery.customBuildingFile(armoured), "One spec");
+        assertEquals(habitat, TilesetScenery.kitVariant(habitat, "habitat"), "The first is the kit's own asset");
         assertEquals(habitat, TilesetScenery.kitVariant(habitat, "gone"), "As is a name the spec lacks");
         String dome = "buildings/multihex/dome";
-        assertEquals(dome, TilesetScenery.kitVariant(dome, "parapet"), "Only a generated kit has variants");
+        assertEquals(dome, TilesetScenery.kitVariant(dome, "armoured"), "Only a generated kit has variants");
         assertTrue(TilesetScenery.kitVariants(dome).isEmpty());
         int first = vertices(GpuBuilding.kit(habitat + "-square"));
-        assertNotEquals(first, vertices(GpuBuilding.kit(parapet)), "Its own look");
+        assertNotEquals(first, vertices(GpuBuilding.kit(armoured)), "Its own look");
         assertEquals(first, vertices(GpuBuilding.kit(habitat + "-square@gone")), "A name the spec lacks draws the first");
     }
 

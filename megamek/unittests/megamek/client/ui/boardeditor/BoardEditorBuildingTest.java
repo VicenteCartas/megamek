@@ -132,13 +132,13 @@ class BoardEditorBuildingTest {
         editor.finishStroke();
         deriveExits(editor, first);
         editor.command(new Command(Action.FOOTPRINT, "square"), null);
-        editor.command(new Command(Action.KIT_VARIANT, "parapet"), null);
+        editor.command(new Command(Action.KIT_VARIANT, "armoured"), null);
         editor.pointer(second, 0, 0, false);
         editor.finishStroke();
         for (Coords at : List.of(first, second)) {
             var appearance = editor.board().getHex(at).getAppearance();
             assertEquals(HexAppearance.Footprint.SQUARE, HexAppearance.footprint(appearance));
-            assertEquals("parapet", HexAppearance.kitVariant(appearance),
+            assertEquals("armoured", HexAppearance.kitVariant(appearance),
                   "A derived exit change must not count as repainting the existing neighbour");
         }
         editor.command(new Command(Action.UNDO), null);

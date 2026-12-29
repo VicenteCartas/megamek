@@ -36,9 +36,7 @@ import org.megamek.render.math.Vector3;
  * pieces that hold for a hex's connections, the single source of drawing (merged into one model by {@link #model} for
  * walls, placed from the kit's shared meshes by {@link GpuBuilding}), picking and ground-cover clearance. A symmetric
  * kit authors only the north (and north-east) pieces; the others are those turned. A whole-hex piece, tagged in all six
- * directions, stands alone for exactly those connections, in place of its module's other pieces. A linkless corner
- * piece may have a {@code -bend} variant, which stands in for it behind a 60-degree bend (the hex connects across just
- * the two hexsides opposite it): a roof whose plating mitres along the bend's two arms. Kits with {@code -cap} pieces
+ * directions, stands alone for exactly those connections, in place of its module's other pieces. Kits with {@code -cap} pieces
  * retain their ground footprint above shorter neighbours, closing the exposed hexsides with those walls and roof rims.
  * A roof's {@code -closed-N} variant includes the exposed links in bitmask N in its deck and edge calculation. A piece's
  * {@code -notch-N} variant turns its walls ending at the hex corners in bitmask N on into a notch's inside corner
@@ -50,7 +48,7 @@ final class ConnectedKit {
     static final List<String> DIRECTIONS = List.of("n", "ne", "se", "s", "sw", "nw");
     private static final String DIRECTION = "(?:ne|nw|se|sw|n|s)";
     private static final Pattern NODE = Pattern.compile(
-          ".*-(base|floor|top|single|roof)(0|[1-9][0-9]*)((?:-(?:link|end)-" + DIRECTION + ")*)(-bend|-cap|-closed-[1-9][0-9]*|-notch-[1-9][0-9]*)?");
+          ".*-(base|floor|top|single|roof)(0|[1-9][0-9]*)((?:-(?:link|end)-" + DIRECTION + ")*)(-cap|-closed-[1-9][0-9]*|-notch-[1-9][0-9]*)?");
 
     /** Whether a storey of {@code role} stands on the ground: a base, or a one-storey hex's single storey. */
     static boolean ground(String role) {
@@ -84,11 +82,11 @@ final class ConnectedKit {
 
     /**
      * One mesh node: its module role ({@code base0}, {@code floor1}, ...), the directions that must (not) connect, and
-     * whether it is a linkless corner's {@code -bend} variant or a {@code -cap} closing a link above a shorter neighbour.
+     * whether it is a {@code -cap} closing a link above a shorter neighbour.
      * {@code closed} names a twin's exposed links in the same direction mask as {@code links}; {@code notch}, the hex
      * corners where a twin's walls turn a notch's corner (corner c between directions c and c + 1).
      */
-    record Piece(String node, String role, int links, int ends, boolean bend, boolean cap, int closed, int notch) {
+    record Piece(String node, String role, int links, int ends, boolean cap, int closed, int notch) {
         boolean core() { return links == 0 && ends == 0; }
 
         boolean whole() { return (links | ends) == 63; }
@@ -96,14 +94,14 @@ final class ConnectedKit {
         boolean holds(int connected) { return (connected & links) == links && (connected & ends) == 0; }
 
         Piece turned(int steps) {
-            return new Piece(node, role, turn(links, steps), turn(ends, steps), bend, cap, turn(closed, steps), turn(notch, steps));
+            return new Piece(node, role, turn(links, steps), turn(ends, steps), cap, turn(closed, steps), turn(notch, steps));
         }
 
-        /** The same tags, as an identity shared by every module role; a bend shares its plain piece's. */
+        /** The same tags, as an identity shared by every module role. */
         long tags() { return (long) links << 6 | ends; }
 
         /** The tags and piece kind: what a kit holds once per role. */
-        long identity() { return tags() | (bend ? 1L << 12 : 0) | (cap ? 1L << 13 : 0) | (long) closed << 14 | (long) notch << 20; }
+        long identity() { return tags() | (cap ? 1L << 13 : 0) | (long) closed << 14 | (long) notch << 20; }
     }
 
     /**
@@ -134,7 +132,6 @@ final class ConnectedKit {
     static final class Parts {
         private final Map<String, ModelNode> nodes;
         private final Map<String, Map<Long, Piece>> byRole = new HashMap<>();
-        private final Map<String, Map<Long, Piece>> bends = new HashMap<>();
         private final Map<String, Map<Long, Piece>> closed = new HashMap<>();
         private final Map<String, Map<Long, Piece>> notched = new HashMap<>();
         private final Map<String, Map<Long, Integer>> notchable = new HashMap<>();
@@ -145,9 +142,8 @@ final class ConnectedKit {
             this.nodes = nodes;
             layouts = (int) nodes.keySet().stream().filter(id -> LAYOUT.matcher(id).matches()).count();
             for (var piece : pieces) {
-                var variants = piece.closed() != 0 ? closed : piece.notch() != 0 ? notched : piece.bend() ? bends : byRole;
-                variants.computeIfAbsent(piece.role(), ignored -> new HashMap<>())
-                      .put(piece.bend() ? piece.tags() : piece.identity(), piece);
+                var variants = piece.closed() != 0 ? closed : piece.notch() != 0 ? notched : byRole;
+                variants.computeIfAbsent(piece.role(), ignored -> new HashMap<>()).put(piece.identity(), piece);
                 if (piece.notch() != 0) {
                     notchable.computeIfAbsent(piece.role(), ignored -> new HashMap<>())
                           .merge(piece.identity() & ~(63L << 20), piece.notch(), (a, b) -> a | b);
@@ -181,17 +177,15 @@ final class ConnectedKit {
             }
             require(Integer.bitCount(links | ends) <= 2 || (links | ends) == 63,
                   "One or two tags, or all six for a whole hex: " + node.id);
-            boolean bend = "-bend".equals(match.group(4)), cap = "-cap".equals(match.group(4));
+            boolean cap = "-cap".equals(match.group(4));
             int closed = match.group(4) != null && match.group(4).startsWith("-closed-")
                   ? Integer.parseInt(match.group(4).substring(8)) : 0;
             int notch = match.group(4) != null && match.group(4).startsWith("-notch-")
                   ? Integer.parseInt(match.group(4).substring(7)) : 0;
             require(notch < 64, "A notch names hex corners: " + node.id);
-            require(!bend || match.group(1).equals("roof") && links == 0 && Integer.bitCount(ends) == 2,
-                  "A bend piece is a linkless corner's roof: " + node.id);
             require(!cap || Integer.bitCount(links) == 1 && ends == 0, "A cap closes one link: " + node.id);
             require(closed == 0 || (closed & ~links) == 0, "A closed piece closes only its own links: " + node.id);
-            var piece = new Piece(node.id, match.group(1) + match.group(2), links, ends, bend, cap, closed, notch);
+            var piece = new Piece(node.id, match.group(1) + match.group(2), links, ends, cap, closed, notch);
             require(seen.add(piece.role() + "/" + piece.identity()), "Duplicate building module: " + node.id);
             result.add(piece);
         }
@@ -242,12 +236,10 @@ final class ConnectedKit {
               || (piece.links() | piece.ends()) == 3);
         Set<Long> wholes = pieces.stream().filter(Piece::whole).map(Piece::tags).collect(Collectors.toSet());
         // What the checks ask of the other pieces, looked up rather than searched for: a kit holds a thousand pieces.
-        Set<String> tagged = new HashSet<>(), unbent = new HashSet<>(), plain = new HashSet<>(), caps = new HashSet<>(),
-              kinds = new HashSet<>();
+        Set<String> tagged = new HashSet<>(), plain = new HashSet<>(), caps = new HashSet<>(), kinds = new HashSet<>();
         for (var piece : pieces) {
             String key = piece.role() + "/" + piece.tags();
             tagged.add(key);
-            if (!piece.bend()) { unbent.add(key); }
             if (piece.closed() == 0 && piece.notch() == 0 && !piece.cap()) { plain.add(key); }
             if (piece.cap()) { caps.add(piece.role() + "/" + piece.links()); }
             kinds.add(piece.role() + "/" + piece.identity());
@@ -255,8 +247,6 @@ final class ConnectedKit {
         for (var piece : pieces) {
             require(!piece.whole() || roles.keySet().stream().allMatch(role -> tagged.contains(role + "/" + piece.tags())),
                   "Every module needs the kit's whole-hex pieces: " + piece.node());
-            require(!piece.bend() || unbent.contains(piece.role() + "/" + piece.tags()),
-                  "A bend piece stands in for its plain corner piece: " + piece.node());
             require(piece.closed() == 0 && piece.notch() == 0 || plain.contains(piece.role() + "/" + piece.tags()),
                   "A closed or notched piece stands in for its plain piece: " + piece.node());
             require(!piece.cap() || roles.keySet().stream().filter(role -> !ground(role))
@@ -748,9 +738,6 @@ final class ConnectedKit {
                     // A run's modules, then its own roof where it stops: below the top, or at the top.
                     String role = holds ? selected.get(level) : before ? selected.getLast() : null;
                     Piece piece = role == null ? null : byRole.get(role).get(tags);
-                    // Where it stops behind a 60-degree bend (connected across just the two hexsides opposite it).
-                    Piece bend = holds || role == null ? null : parts.bends.getOrDefault(role, Map.of()).get(tags);
-                    if (bend != null && connected[capped ? 0 : level - 1] == turn(turned.ends(), 3)) { piece = bend; }
                     // Its links exposed beside shorter neighbours: a roof's below it, a storey's at its own level; the
                     // twin closing them stands in where the kit holds one.
                     if (capped && piece != null && !piece.cap() && (holds || role.startsWith("roof"))) {
