@@ -15,6 +15,8 @@ import org.megamek.render.math.Vector3;
 /** Render-only wave sampling. The canonical shoreline, bed, flowing bulge and picking surface remain unchanged. */
 final class GpuWaterWaves {
     static final float MAX_LAVA_LIFT = 1.65f;
+    /** Distance between the points of a sloping river seen up close, in metres. */
+    static final float FINEST = 1.05f;
 
     private GpuWaterWaves() { }
 
@@ -82,7 +84,7 @@ final class GpuWaterWaves {
             }
         } else {
             addLattice(points, source, edges.keySet(), BoardRelief.metres(switch (lod) {
-                case FULL -> molten ? 1.65f : level ? 3 : 1.05f;
+                case FULL -> molten ? 1.65f : level ? 3 : FINEST;
                 case MEDIUM -> molten ? 3.3f : 6;
                 default -> level ? 12 : 6;
             }));

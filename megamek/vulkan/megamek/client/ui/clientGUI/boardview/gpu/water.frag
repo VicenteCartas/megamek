@@ -270,9 +270,10 @@ void main() {
     float agitation = pool && effects ? max(fall ? tint.w : tint.z, .48 * wake.g) : 0.0;
     float detail = effects ? rainRippleDetail(dx, dy, 4.0) : 0.0;
     // A coherent crosswind bends short crests over tens of metres. Keep the bending fixed in world
-    // space as the wind turns, and filter the actual footprint before any divergent branches.
+    // space as the wind turns, and filter the actual footprint before any divergent branches. Neighbouring noise
+    // values lie 13 m apart: a wider bend would fold the foam and ripples that travel through it.
     vec3 turbulence = textureLod(u_surfaceNoise, rainNoiseAt(p * .035), 0.0).rgb;
-    vec2 bend = (turbulence.gb - .5) * (.12 + .22 * running);
+    vec2 bend = (turbulence.gb - .5) * .12;
     vec2 bendDx = dFdx(bend), bendDy = dFdy(bend);
     LiquidFlow flow = liquidFlow(u_fallTime, FLOW_CYCLE, broad.g);
     vec2 wx = CROSSING * dx, wy = CROSSING * dy;

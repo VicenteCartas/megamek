@@ -251,6 +251,14 @@ sides, with a slow middle and accelerating flow toward each lip. The upper
 pool supplies the field out to the bowed crest. A single waterfall keeps its
 approach speed, while multiple falls share the available motion.
 
+A fast jet drags the slower water beside it along until both move together
+(`WaterField.mixCurrent`). Neighbouring wet samples exchange momentum while
+their speeds after bottom drag differ by more than .75 hex widths per second
+over one hex width. Ripples and foam ride the current for up to .66 seconds, so
+a sharper edge would tear or fold them. Two rapids that enter one pool therefore
+merge and spread. Banks, rocks and free falls exchange nothing. The step runs on
+the oncoming stream, before `GpuWaterObstacles` adds its narrow wakes.
+
 The terrain builder measures the local downhill direction from the drawn
 surface heights. It preserves lateral momentum and adds the missing downhill
 component on the shoulders of a chute. Banks and free falls break the height
@@ -345,8 +353,11 @@ that trail through constrictions. Each phase forms its own foam before the
 phases crossfade. Two finer samples from the same mipmapped texture, one per
 phase on flowing or agitated pixels, break up the foam and scatter the highlights.
 Even dense foam is torn into lace, because a whole patch reads as something floating on the river. In a rapid the bed
-heaps the water into rolls with dark tongues between them, and fixed eddies bend the threads of foam, which would
-otherwise line up the tiles of the detail map (`water-river.glsl`). Foam gathers along some reaches of a bank and
+heaps the water into rolls with dark tongues between them. The threads of foam follow the nearest of six fixed
+bearings, 30 degrees apart. Do not offset them by a fixed noise to hide repeating tiles: foam that travels through such
+a warp stretches and folds. The spray's tile is over three metres wide instead, since a tile of a metre or two shows as
+a grid from above. The common bend of ripples and foam (`water.frag`) moves them by .06 hex widths at most over 13 m for
+the same reason (`water-river.glsl`). Foam gathers along some reaches of a bank and
 leaves long quiet ones between them, except on a descent. More than about ten metres from the bank a rock's wake
 keeps all its foam (`VulkanSprayCheck`).
 The moving phases pick up fresh texture at zero weight as the cycle repeats.
@@ -506,7 +517,10 @@ A gap in a falling sheet can reveal a lower pool belonging to another
 terrain chunk. Vulkan blends the streams over the completed water surface
 within the same pass. This preserves the lower pool without another scene
 copy. Devices without independent color and ID blending use a screen-space
-coverage pattern. The closest impact is projected onto the wave vertices.
+coverage pattern. The closest impact is projected onto the wave vertices. A
+rapid's landing smaller than their closest spacing (`GpuWaterWaves.FINEST`) has
+neither boil nor spray (`WaterField.impacts`): the boil would be a few flat
+triangles, and spray alone hangs over calm water.
 Spray uses the existing depth attachment to fade into the receiving water
 and rock at the point of contact.
 

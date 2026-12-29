@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToIntFunction;
 
 import megamek.common.board.Coords;
 import org.junit.jupiter.api.Test;
@@ -167,6 +168,51 @@ class GpuWaterFlowTest {
               "Removing the surface drop leaves the level river's ordinary current");
     }
 
+    @Test
+    void twoRapidsEnteringOnePoolMixBeforeTheirCurrentsTearTheSurface() {
+        // 50x50 Waterfront, hex 1814: rapids from the south and south-east share a pool that drains north.
+        Map<Coords, Integer> water = new HashMap<>();
+        water.put(HIGH, 0);
+        for (int step = 1; step <= 7; step++) {
+            water.put(HIGH.translated(0, step), 0);
+            water.put(HIGH.translated(2, step), 1);
+            water.put(HIGH.translated(3, step), 1);
+        }
+        BoardScene scene = scene(water, 2, at -> water.get(at) == 0 ? 1 : 0);
+        Map<Coords, BoardSurface> surfaces = new HashMap<>();
+        for (int direction : new int[] { 0, 2, 3 }) {
+            Coords at = HIGH.translated(direction);
+            surfaces.put(at, new BoardSurface(scene, scene.tile(at)));
+        }
+        surfaces.put(HIGH, new BoardSurface(scene, scene.tile(HIGH)));
+        var field = WaterField.prepare(scene, WaterField.surfaceCurrents(scene, BoardFlow.calculate(scene)), surfaces);
+        // Ripples and foam ride the current for up to .66 s. Neighbours drifting several texels apart draw as streaks.
+        float reach = .66f, spacing = field.spacing() / BoardGeometry.width(), worst = 0, fastest = 0;
+        Vector3 center = BoardGeometry.center(HIGH, 0);
+        for (int y = 1; y < field.height() - 1; y++) {
+            for (int x = 1; x < field.width() - 1; x++) {
+                float px = (field.firstX() + x + .5f) * field.spacing(), py = (field.firstY() + y + .5f) * field.spacing();
+                // The bank holds the water at its foot still, so measure from 3 m out.
+                boolean open = Byte.toUnsignedInt(field.pixels()[(y * field.width() + x) * 4]) >= 160;
+                if (!open || Vector2.len(px - center.x, py - center.y) > .4f * BoardGeometry.width()) { continue; }
+                Vector2 here = surfaceCurrent(field, x, y);
+                fastest = Math.max(fastest, here.len());
+                worst = Math.max(worst, Math.max(here.dst(surfaceCurrent(field, x + 1, y)),
+                      here.dst(surfaceCurrent(field, x, y + 1))));
+            }
+        }
+        assertTrue(worst * reach < 1.2f * spacing, "Torn " + worst * reach / spacing + " texels apart");
+        assertTrue(fastest > .15f, "The rapids still drive the pool: " + fastest);
+    }
+
+    /** The current that waterSurfaceCurrent (water-current.glsl) leaves of a texel over its bed, in hex widths/s. */
+    private static Vector2 surfaceCurrent(WaterField field, int x, int y) {
+        int p = (y * field.width() + x) * 4;
+        float depth = Byte.toUnsignedInt(field.pixels()[p + 1]) / 255f * WaterField.DEPTH_RANGE;
+        return new Vector2(Byte.toUnsignedInt(field.pixels()[p + 2]) - 128, Byte.toUnsignedInt(field.pixels()[p + 3]) - 128)
+              .scl(BoardRelief.lerp(.2f, 1, BoardRelief.smooth((depth - .02f) / .43f)) / 127);
+    }
+
     private static Vector2 current(WaterField.Pools pools, int direction, float along) {
         Vector3 point = BoardGeometry.center(HIGH, 0).lerp(BoardGeometry.center(HIGH.translated(direction), 0), along);
         float[] sample = new float[4];
@@ -187,14 +233,17 @@ class GpuWaterFlowTest {
             Coords coords = HIGH.translated(step < 0 ? (direction + 3) % 6 : direction, Math.abs(step));
             water.put(coords, step <= 0 ? drop : 0);
         }
+        // Give the lower reach a different bed depth even when the surface is entirely level.
+        return scene(water, drop + 1, at -> depth + (water.get(at) == 0 && !at.equals(HIGH) ? 1 : 0));
+    }
+
+    private static BoardScene scene(Map<Coords, Integer> water, int land, ToIntFunction<Coords> depth) {
         List<BoardScene.Tile> tiles = new ArrayList<>();
         for (int x = 0; x < 7; x++) {
             for (int y = 0; y < 7; y++) {
                 Coords coords = new Coords(x, y);
                 boolean wet = water.containsKey(coords);
-                // Give the lower reach a different bed depth even when the surface is entirely level.
-                int bed = wet ? depth + (water.get(coords) == 0 && !coords.equals(HIGH) ? 1 : 0) : -1;
-                tiles.add(BoardScenes.newTile(coords, water.getOrDefault(coords, drop + 1), bed, false, 0,
+                tiles.add(BoardScenes.newTile(coords, water.getOrDefault(coords, land), wet ? depth.applyAsInt(coords) : -1, false, 0,
                       BoardScene.Surface.SAND, List.of(), List.of(),
                       wet ? BoardLiquid.WATER : BoardLiquid.NONE, null));
             }
