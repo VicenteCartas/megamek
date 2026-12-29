@@ -304,6 +304,11 @@ before the first drop. The inset fades at the opposite end of the bank.
 Two chutes sharing a bank each shape their own half. The river scours
 the bed just inside the waterline, leaving the shared outline fixed.
 
+A stream of depth 0 or 1 fills only the middle of its mouth with its channel. Shallows with 40 cm of water line its
+banks (`BoardSurface.basin`) and reach that depth about a metre from the waterline. Thinner water reads as dry gravel,
+which ends in a straight cut on the hex's edge, where the receiving pool deepens. Toward a corner in open water the
+channel keeps its depth, or a bar would stand between two arms of the same current.
+
 The rapid is cut into rock on both sides (`BoardRelief.rapidBank`). A high bank keeps its plateau up to
 the edge of the gorge, but for a worn notch at the lip. Beside low land the hillside turns round the
 corner and comes down next to the water as one slope: its contours run along the step below the upper

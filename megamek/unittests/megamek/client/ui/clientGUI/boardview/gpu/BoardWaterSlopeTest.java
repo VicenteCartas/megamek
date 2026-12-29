@@ -1013,6 +1013,34 @@ class BoardWaterSlopeTest {
     }
 
     @Test
+    void shallowsLineTheBanksOfAWideDescentAndLeaveNoBarBetweenItsArms() {
+        // Two trickles side by side run down into one deep pool, with land on their outer sides.
+        var low = new Coords(3, 3);
+        int n = BoardSurface.SHORE_SEGMENTS;
+        for (int direction = 0; direction < 6; direction++) {
+            Coords left = low.translated(direction), right = low.translated((direction + 1) % 6);
+            var scene = scene(Map.of(left, 1, right, 1, low, 0), Map.of(left, 0, right, 0, low, 2));
+            var pool = new BoardSurface(scene, scene.tile(low));
+            var bed = pool.waterGeometry().bedOutline();
+            for (Coords stream : List.of(left, right)) {
+                int edge = Math.floorMod(1 - (stream == left ? direction : direction + 1), 6);
+                float[] depth = new float[n + 1];
+                for (int i = 0; i <= n; i++) {
+                    int at = (edge * n + i) % (6 * n);
+                    depth[i] = (pool.outline.get(at).z - bed[at].z) / BoardRelief.metres(1);
+                }
+                boolean bankFirst = depth[0] == 0;
+                assertTrue(bankFirst != (depth[n] == 0), "One end is a bank and the other open water");
+                assertTrue(depth[bankFirst ? 1 : n - 1] > .25f, "The water covers the bed right beside its bank");
+                float channel = Math.min(depth[n / 2], depth[bankFirst ? n : 0]);
+                for (int i = n / 2; bankFirst ? i <= n : i >= 0; i += bankFirst ? 1 : -1) {
+                    assertTrue(depth[i] > .95f * channel, "No bar stands between the arms, direction " + direction);
+                }
+            }
+        }
+    }
+
+    @Test
     void slopeWhitewaterBuildsDuringTheDescentAndLeavesTheLevelApproachClear() {
         Coords high = new Coords(3, 3);
         for (int drop : new int[] { 1, 2 }) {
