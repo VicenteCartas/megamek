@@ -251,6 +251,14 @@ sides, with a slow middle and accelerating flow toward each lip. The upper
 pool supplies the field out to the bowed crest. A single waterfall keeps its
 approach speed, while multiple falls share the available motion.
 
+A fast jet drags the slower water beside it along until both move together
+(`WaterField.mixCurrent`). Neighbouring wet samples exchange momentum while
+their speeds after bottom drag differ by more than .75 hex widths per second
+over one hex width. Ripples and foam ride the current for up to .66 seconds, so
+a sharper edge would tear or fold them. Two rapids that enter one pool therefore
+merge and spread. Banks, rocks and free falls exchange nothing. The step runs on
+the oncoming stream, before `GpuWaterObstacles` adds its narrow wakes.
+
 The terrain builder measures the local downhill direction from the drawn
 surface heights. It preserves lateral momentum and adds the missing downhill
 component on the shoulders of a chute. Banks and free falls break the height
@@ -296,15 +304,24 @@ before the first drop. The inset fades at the opposite end of the bank.
 Two chutes sharing a bank each shape their own half. The river scours
 the bed just inside the waterline, leaving the shared outline fixed.
 
-In jointed rock the channel cuts into the dry plateau. `BoardRelief` leaves
-uneven shoulders and continues the local bedding through the sides of the
-cut. Near the water the crest and foot of each cliff column line up across
+A stream of depth 0 or 1 fills only the middle of its mouth with its channel. Shallows with 40 cm of water line its
+banks (`BoardSurface.basin`) and reach that depth about a metre from the waterline. Thinner water reads as dry gravel,
+which ends in a straight cut on the hex's edge, where the receiving pool deepens. Toward a corner in open water the
+channel keeps its depth, or a bar would stand between two arms of the same current.
+
+The rapid is cut into rock on both sides (`BoardRelief.rapidBank`). A high bank keeps its plateau up to
+the edge of the gorge, but for a worn notch at the lip. Beside low land the hillside turns round the
+corner and comes down next to the water as one slope: its contours run along the step below the upper
+pool, bend round the corner and cross the channel. The beds stand out as broken ledges only near the
+current (`rapidRock`), on both the pool's bank and the dry hex (`rapidTint`), and sink into loose ground
+within about nine metres. Near the water the crest and foot of each cliff column line up across
 the slope. The face can project out over a softer bed without crossing the
 next column. Close up, extra interior rows resolve the ledges and short
 diagonals keep the faces aligned with their shading normals. Corner rows,
 the shore and the mouth keep their shared samples when adjacent chunks draw
-at different detail levels. Fallen blocks sit on the lower shelves of the
-cliff and along the pool. The central two fifths of the hex width remain
+at different detail levels. A few slabs broken off the beds lie half in the
+water with their fragments between them, and the ground above stays clear, because loose stones on it
+mean Rough terrain. The central two fifths of the hex width remain
 available for the stream.
 
 The cut uses the neighbouring cliff's projected bedding. The area of each
@@ -341,8 +358,11 @@ that trail through constrictions. Each phase forms its own foam before the
 phases crossfade. Two finer samples from the same mipmapped texture, one per
 phase on flowing or agitated pixels, break up the foam and scatter the highlights.
 Even dense foam is torn into lace, because a whole patch reads as something floating on the river. In a rapid the bed
-heaps the water into rolls with dark tongues between them, and fixed eddies bend the threads of foam, which would
-otherwise line up the tiles of the detail map (`water-river.glsl`). Foam gathers along some reaches of a bank and
+heaps the water into rolls with dark tongues between them. The threads of foam follow the nearest of six fixed
+bearings, 30 degrees apart. Do not offset them by a fixed noise to hide repeating tiles: foam that travels through such
+a warp stretches and folds. The spray's tile is over three metres wide instead, since a tile of a metre or two shows as
+a grid from above. The common bend of ripples and foam (`water.frag`) moves them by .06 hex widths at most over 13 m for
+the same reason (`water-river.glsl`). Foam gathers along some reaches of a bank and
 leaves long quiet ones between them, except on a descent. More than about ten metres from the bank a rock's wake
 keeps all its foam (`VulkanSprayCheck`).
 The moving phases pick up fresh texture at zero weight as the cycle repeats.
@@ -502,7 +522,10 @@ A gap in a falling sheet can reveal a lower pool belonging to another
 terrain chunk. Vulkan blends the streams over the completed water surface
 within the same pass. This preserves the lower pool without another scene
 copy. Devices without independent color and ID blending use a screen-space
-coverage pattern. The closest impact is projected onto the wave vertices.
+coverage pattern. The closest impact is projected onto the wave vertices. A
+rapid's landing smaller than their closest spacing (`GpuWaterWaves.FINEST`) has
+neither boil nor spray (`WaterField.impacts`): the boil would be a few flat
+triangles, and spray alone hangs over calm water.
 Spray uses the existing depth attachment to fade into the receiving water
 and rock at the point of contact.
 

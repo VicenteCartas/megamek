@@ -48,6 +48,8 @@ final class BoardRoadBank {
     /** Keep a grid diagonal level beyond the sidewalk, then ease back into the natural bank over six grid cells. */
     static final float PAD_RIM = 1.5f * GRID;
     private static final float PAD_BLEND = 6 * GRID;
+    /** How upright, by its normal's rise, a face may stand for the field to light it; a cliff is lit by its own faces. */
+    private static final float STEEP = .25f;
     /** How far from a poured or wet hex natural ground fades into its bank, in tile pixels. */
     private static final float FADE = 12;
     /** How far, in hexes, a grade's reserved ground and bank can reach. */
@@ -469,14 +471,14 @@ final class BoardRoadBank {
             Vector3 from = entry.getKey(), to = entry.getValue();
             if (from == to) { continue; }
             var shade = relief.shade(from);
-            boolean ground = shade != null && shade.normal().z > .95f;
+            boolean slope = shade != null && shade.normal().z > STEEP;
             // A poured face and the board's cut keep their own normal (BoardRelief#framed, a shade with a texture
             // frame): the normal averaged over the faces meeting at the point would take the road's above it.
             boolean framed = shade != null && !Float.isNaN(shade.projection());
             Vector3 shading = null;
             if (!framed) {
-                if (ground && !nearPad(from.x, from.y, PAD_BLEND * scale)) {
-                    shading = normal(from, scratch);
+                if (slope && !nearPad(from.x, from.y, PAD_BLEND * scale)) {
+                    shading = normal(from, shade.normal(), scratch);
                 } else {
                     if (normals == null) { normals = BoardSurface.vertexNormals(result); }
                     shading = normals.get(to);
@@ -576,11 +578,14 @@ final class BoardRoadBank {
 
     private static float dst2(Vector3 p, float x, float y) { return (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y); }
 
-    /** The field's normal at a ground point: the gradient of the height it moves level ground to. */
-    private Vector3 normal(Vector3 p, HeightScratch scratch) {
-        float e = .5f * scale;
-        float dx = height(p.x + e, p.y, p.z, scratch) - height(p.x - e, p.y, p.z, scratch);
-        float dy = height(p.x, p.y + e, p.z, scratch) - height(p.x, p.y - e, p.z, scratch);
+    /**
+     * The normal of the ground the field moves a slope to, from the slope's own at that point: the faces there are cut
+     * into slivers, whose average would break the light and the turf up along their edges.
+     */
+    private Vector3 normal(Vector3 p, Vector3 slope, HeightScratch scratch) {
+        float e = 1.5f * scale, x = -slope.x / slope.z * e, y = -slope.y / slope.z * e;
+        float dx = height(p.x + e, p.y, p.z + x, scratch) - height(p.x - e, p.y, p.z - x, scratch);
+        float dy = height(p.x, p.y + e, p.z + y, scratch) - height(p.x, p.y - e, p.z - y, scratch);
         return new Vector3(-dx / (2 * e), -dy / (2 * e), 1).nor();
     }
 

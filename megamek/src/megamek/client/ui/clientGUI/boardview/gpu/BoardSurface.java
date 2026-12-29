@@ -2457,20 +2457,22 @@ final class BoardSurface {
                             ? (full + depth(other)) / 2 : full;
                 int next = (edge + 1) % 6;
                 Vector3 a = waterline[edge * SHORE_SEGMENTS], b = waterline[next * SHORE_SEGMENTS];
+                float shallows = Float.POSITIVE_INFINITY;
                 if (gradedWater && waterSlope(form, other) && form.elevation() != other.elevation()) {
                     // The same section from either bank. A deep receiving pool cannot widen the incoming stream.
                     var upper = form.elevation() > other.elevation() ? form : other;
                     float width = streamWidth(upper);
                     if (width < BoardGeometry.width() * .5f) {
-                        float core = streamCore(edge, width, waterline[i]);
-                        float film = BoardRelief.metres(upper.waterDepth() == 0 ? .08f : .4f);
-                        float thread = upper.waterDepth() == 0 ? Math.min(middle, BoardRelief.metres(2.6f)) : middle;
-                        middle = BoardRelief.lerp(Math.min(middle, film), thread, core);
+                        if (upper.waterDepth() == 0) { middle = Math.min(middle, BoardRelief.metres(2.6f)); }
+                        // Shallows line the banks, deep enough to be seen as water: a thinner film reads as dry ground,
+                        // cut off along the hex's edge. Toward a corner in open water they would stand as a bar between
+                        // two arms of the same current.
+                        if (ends[i % SHORE_SEGMENTS < SHORE_SEGMENTS / 2 ? edge : next] == 0) {
+                            shallows = BoardRelief.lerp(BoardRelief.metres(.4f), middle, streamCore(edge, width, waterline[i]));
+                        }
                     }
                 }
-                // Taper the channel before joining its ends. An open junction keeps its shared depth
-                // instead of rising to a thin film in one segment and pushing sandbars above the water.
-                rim[i] = mouthDepth(waterline[i], a, ends[edge], b, ends[next], middle);
+                rim[i] = Math.min(shallows, mouthDepth(waterline[i], a, ends[edge], b, ends[next], middle));
                 if (spills[edge] && !form.frozen() && !form.liquid().molten()) {
                     // The crest is also the top of the cliff. Raise the bed itself on either
                     // side of the channel, keeping shared corners and the low central sill.

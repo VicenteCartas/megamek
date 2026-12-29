@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import megamek.common.board.Coords;
 import org.junit.jupiter.api.Test;
@@ -168,7 +169,10 @@ class BoardWaterSlopeTest {
     private static void assertSharedBank(BoardSurface high, BoardSurface low, int edge, int k) {
         Vector3 end = high.outline.get(k * BoardSurface.SHORE_SEGMENTS);
         Vector3 rim = high.relief.seam(edge, k, 0);
-        rim.z = (high.tile.elevation() + low.tile.elevation()) * .5f * BoardGeometry.level();
+        // The mouth meets the dry ground halfway down, or higher where a rapid is cut into a high bank.
+        rim.z = high.faces.stream().flatMap(face -> Stream.of(face.a(), face.b(), face.c()))
+              .filter(p -> Math.hypot(p.x - rim.x, p.y - rim.y) < .001f).findFirst().orElseThrow().z;
+        assertTrue(rim.z > (high.tile.elevation() + low.tile.elevation()) * .5f * BoardGeometry.level() - .005f);
         for (float t : new float[] { 0, .25f, .5f, .75f, 1 }) {
             Vector3 p = new Vector3(end).lerp(rim, t);
             for (var surface : List.of(high, low)) {
@@ -1003,6 +1007,34 @@ class BoardWaterSlopeTest {
                     } else if (depth == 2) {
                         assertTrue(margin > channel * .25f, "A deep source can fill the mouth");
                     }
+                }
+            }
+        }
+    }
+
+    @Test
+    void shallowsLineTheBanksOfAWideDescentAndLeaveNoBarBetweenItsArms() {
+        // Two trickles side by side run down into one deep pool, with land on their outer sides.
+        var low = new Coords(3, 3);
+        int n = BoardSurface.SHORE_SEGMENTS;
+        for (int direction = 0; direction < 6; direction++) {
+            Coords left = low.translated(direction), right = low.translated((direction + 1) % 6);
+            var scene = scene(Map.of(left, 1, right, 1, low, 0), Map.of(left, 0, right, 0, low, 2));
+            var pool = new BoardSurface(scene, scene.tile(low));
+            var bed = pool.waterGeometry().bedOutline();
+            for (Coords stream : List.of(left, right)) {
+                int edge = Math.floorMod(1 - (stream == left ? direction : direction + 1), 6);
+                float[] depth = new float[n + 1];
+                for (int i = 0; i <= n; i++) {
+                    int at = (edge * n + i) % (6 * n);
+                    depth[i] = (pool.outline.get(at).z - bed[at].z) / BoardRelief.metres(1);
+                }
+                boolean bankFirst = depth[0] == 0;
+                assertTrue(bankFirst != (depth[n] == 0), "One end is a bank and the other open water");
+                assertTrue(depth[bankFirst ? 1 : n - 1] > .25f, "The water covers the bed right beside its bank");
+                float channel = Math.min(depth[n / 2], depth[bankFirst ? n : 0]);
+                for (int i = n / 2; bankFirst ? i <= n : i >= 0; i += bankFirst ? 1 : -1) {
+                    assertTrue(depth[i] > .95f * channel, "No bar stands between the arms, direction " + direction);
                 }
             }
         }

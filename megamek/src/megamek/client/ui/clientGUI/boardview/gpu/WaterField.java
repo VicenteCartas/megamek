@@ -39,6 +39,10 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
     /** A river's surface disturbance fades through connected still water over this many hexes. */
     private static final int RIPPLE_REACH = 4;
     private static final int LAVA_RADIUS = 6;
+    /** The surface texture rides the current for up to .66 s either way (FLOW_CYCLE in liquid-flow.glsl). A current
+     * that changes faster than this over one hex width, in 1/s, would tear it into streaks or fold it. */
+    private static final float MAX_SHEAR = .75f;
+    private static final int MIXING_PASSES = 12;
 
     static float defaultSpacing() { return BoardGeometry.height() / 16; }
 
@@ -102,7 +106,10 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
                 if (pool.equals(tile.coords()) && !tile.frozen() && !tile.liquid().molten()) {
                     for (var outlet : feeder.outlets) {
                         if (!outlet.fall && outlet.to.equals(pool)) {
-                            hits.add(outlet.jump(source, field.get(pool).surface));
+                            var jump = outlet.jump(source, field.get(pool).surface);
+                            // A smaller boil falls between the points of the surface: a few flat triangles, with
+                            // spray hanging over calm water. Such a rapid brings its own foam.
+                            if (jump.radius >= BoardRelief.metres(GpuWaterWaves.FINEST)) { hits.add(jump); }
                         }
                     }
                 }
@@ -359,8 +366,12 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
                 pixels[(row * width + column) * 4 + 1] = WaterDetail.unorm8(blurred / 16 / DEPTH_RANGE);
             }
         }
-        if (obstacles != null) { obstacles.route(pixels); }
         var field = new WaterField(width, height, spacing, firstX, firstY, pixels, pools);
+        if (obstacles != null) {
+            // Mix the oncoming stream only. The narrow wakes and jets the obstacles add must survive.
+            field.mixCurrent(owners);
+            obstacles.route(pixels);
+        }
         field.guideCurrent(molten, owners, levels);
         if (molten) { diffuseLavaCurrent(pixels, width, height); }
         return field;
@@ -444,9 +455,70 @@ record WaterField(int width, int height, float spacing, int firstX, int firstY, 
 
     /** Dry banks and waterfalls separate different surfaces in the same field. */
     private static float rise(Pool[] owners, float[] levels, int i, int j) {
-        if (levels[i] == levels[j] || owners[j] == null || owners[i] != owners[j]
-              && !BoardSurface.waterSlope(owners[i].surface.tile, owners[j].surface.tile)) { return 0; }
-        return levels[j] - levels[i];
+        return levels[i] == levels[j] || !connected(owners[i], owners[j]) ? 0 : levels[j] - levels[i];
+    }
+
+    private static boolean connected(Pool a, Pool b) {
+        return b != null && (a == b || BoardSurface.waterSlope(a.surface.tile, b.surface.tile));
+    }
+
+    /** The share of the current that a shallow bed leaves the surface, as waterSurfaceCurrent (water-current.glsl). */
+    private static float drag(byte depth) {
+        return BoardRelief.lerp(.2f, 1, BoardRelief.smooth((Byte.toUnsignedInt(depth) / 255f * DEPTH_RANGE - .02f) / .43f));
+    }
+
+    /**
+     * Turbulence between a fast jet and the slower water beside it hands on momentum until both move together. Without
+     * it a jet kept its width and speed straight across the receiving pool, two of them ran through each other, and a
+     * thin film crawled down a slope into water already racing away from its foot. Compare the speeds that remain after
+     * bottom drag, which are those the texture rides. Rocks, banks and free falls still part the water.
+     */
+    private void mixCurrent(Pool[] owners) {
+        int size = width * height, span = width + 2;
+        float limit = MAX_SHEAR * 127 * spacing / BoardGeometry.width();
+        float[] u = new float[size], v = new float[size], du = new float[size], dv = new float[size];
+        for (int i = 0; i < size; i++) {
+            float drag = drag(pixels[4 * i + 1]);
+            u[i] = (Byte.toUnsignedInt(pixels[4 * i + 2]) - 128) * drag;
+            v[i] = (Byte.toUnsignedInt(pixels[4 * i + 3]) - 128) * drag;
+        }
+        boolean mixed = false;
+        for (int pass = 0; pass < MIXING_PASSES; pass++) {
+            boolean sheared = false;
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    int i = y * width + x;
+                    var owner = owners[(y + 1) * span + x + 1];
+                    if (owner == null || pixels[4 * i] >= 0) { continue; }
+                    for (int side = 0; side < 2; side++) {
+                        if (side == 0 ? x == width - 1 : y == height - 1) { continue; }
+                        int j = side == 0 ? i + 1 : i + width;
+                        float dx = u[j] - u[i], dy = v[j] - v[i], change = dx * dx + dy * dy;
+                        if (change <= limit * limit || pixels[4 * j] >= 0
+                              || !connected(owner, owners[(y + 1) * span + x + 1 + (side == 0 ? 1 : span)])) { continue; }
+                        // A quarter of the excess to each of up to four neighbours keeps the exchange stable.
+                        float share = .25f * (1 - limit / (float) Math.sqrt(change));
+                        du[i] += share * dx; dv[i] += share * dy;
+                        du[j] -= share * dx; dv[j] -= share * dy;
+                        sheared = true;
+                    }
+                }
+            }
+            if (!sheared) { break; }
+            mixed = true;
+            for (int i = 0; i < size; i++) {
+                u[i] += du[i]; v[i] += dv[i];
+                du[i] = dv[i] = 0;
+            }
+        }
+        if (!mixed) { return; }
+        Vector2 velocity = new Vector2();
+        for (int i = 0; i < size; i++) {
+            float drag = drag(pixels[4 * i + 1]);
+            velocity.set(u[i] / drag, v[i] / drag).limit(127);
+            pixels[4 * i + 2] = (byte) (128 + Math.round(velocity.x));
+            pixels[4 * i + 3] = (byte) (128 + Math.round(velocity.y));
+        }
     }
 
     /** Spread shear over several metres so neighbouring crust travels together around a bend.

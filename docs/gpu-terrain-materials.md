@@ -396,19 +396,14 @@ take four fifths of it (`ROCK_TINT`): bare rock is a little less stained than th
 crops, reeds, trees, roads, paving and buildings keep their own colours. The Classic artwork is not tinted.
 
 Slopes and cliffs never look alike, because the difference matters in play. A step of three levels or more, or one with
-the cliff-top flag, is a cliff. A lower one is a slope of loose ground from rim to foot. A slope of one level stays
-whole. One of two levels has the rock of its theme's cliffs buried in it (`BoardRelief.ledged`), also where it runs down
-to depth 0 water: `ledgeRelief` takes the
-higher of the loose ground and the rock, so the foot of a ledge lies in the ground and its ends sink away. The metres by
-which the rock stands out are also its share in the material (`ledge`), so shape and rock always end together. The smooth
-outline of a ledge bounds its rock and the blocks and joints only break it up, so no scraps lie beside it. Turf
-buries it deeper than sand, snow or moon dust. The Realistic outline forms its own rock instead. No extra columns are added
-for them. The taller a cliff, up to three levels, the farther its face leans back below the rim (`upperRetreat`,
+the cliff-top flag, is a cliff. A lower one is a slope of loose ground from rim to foot, and no rock breaks
+through it: on grass, only patches of bare earth do. Rock ledges in slopes of two levels were tried and removed, as
+testers disliked them. The Realistic outline still forms its own rock there. The taller a cliff, up to three levels, the farther its face leans back below the rim (`upperRetreat`,
 `BoardRelief`), so its rock also shows from straight above. An upright face would be a thin line there, fainter than a
 grassy step. Beside water and paving, and between a road above and one below, it stays upright (`Corner.open`): their
 outlines are fixed, and a narrow top has no room for it.
 
-Sand, snow and moon dust lie over that rock in its own hollows first (`sandedStone`, `terrain-cliff.glsl`). The heights of
+Sand, snow and moon dust lie over a cliff's rock in its own hollows first (`sandedStone`, `terrain-cliff.glsl`). The heights of
 the scans lie differently high, so each is centred on its mean, which the last mip holds (`rockRelief`,
 `board-fields.glsl`). The backs of low ledges carry a dusting of snow rather than a closed cover, which would read as
 holes in the rock. On a snowy cliff the smoothed face decides what stays bare (`preparePalette`, `mesh.frag`), so snow

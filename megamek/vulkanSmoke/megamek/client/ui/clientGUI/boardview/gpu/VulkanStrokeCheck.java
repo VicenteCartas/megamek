@@ -26,8 +26,8 @@ final class VulkanStrokeCheck {
     private static final Coords A = new Coords(6, 5), B = new Coords(6, 8), C = new Coords(10, 8), D = new Coords(10, 5);
     private static final Coords HOUSE = new Coords(8, 8);
     private final GpuMapSource source;
-    private long deadline;
-    private int step, timed = -1, waiting;
+    private final VulkanStepLimit limit = new VulkanStepLimit();
+    private int step, waiting;
     private VulkanEditorStroke stroke;
     private VulkanScene.Picking original;
     private String building;
@@ -88,12 +88,7 @@ final class VulkanStrokeCheck {
         if (frame.scene().tiles() != scene.tiles() || view.board().scene().tiles() != scene.tiles()) {
             throw new AssertionError("Presented input, picking and terrain disagree");
         }
-        // Each step has its own time: with empty pipeline caches the whole drag takes far longer than one stall.
-        if (timed != step) {
-            timed = step;
-            deadline = System.nanoTime() + 30_000_000_000L;
-        }
-        if (System.nanoTime() > deadline) { throw new AssertionError("Stalled at drag step " + step); }
+        if (limit.stalled(step)) { throw new AssertionError("Stalled at drag step " + step); }
         switch (step) {
             case 0 -> {
                 var picking = view.board().picking();

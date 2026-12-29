@@ -80,22 +80,23 @@ RiverDetail riverDetail(vec2 position, vec2 current, LiquidFlow flow, float runn
         // the face in world metres. Blend fixed bearings at bends so the current
         // can turn without rotating an entire texture about the board origin.
         if (descent > 0.0) {
-            const vec2 axes[3] = vec2[3](vec2(0, 1), vec2(.8660254, .5), vec2(.8660254, -.5));
+            const vec2 axes[6] = vec2[6](vec2(0, 1), vec2(.5, .8660254), vec2(.8660254, .5), vec2(1, 0),
+                  vec2(.8660254, -.5), vec2(.5, -.8660254));
             vec2 downstream = normalize(normalize(current) + .83 * direction.xy);
             vec4 jetA = vec4(0.0), jetB = vec4(0.0);
             vec4 sprayA = vec4(0.0), sprayB = vec4(0.0);
             float sum = 0.0;
-            // Fixed eddies over the bed bend the threads. Straight ones would line up the detail map's tiles.
-            vec2 eddy = .05 * riverSample(bedUV * 2.1 + .17, bedDx * 2.1, bedDy * 2.1).rg;
-            for (int i = 0; i < 3; ++i) {
+            // At most two neighbouring bearings carry a thread, so they never cross into a weave.
+            for (int i = 0; i < 6; ++i) {
                 float alignment = dot(downstream, axes[i]);
-                float w = smoothstep(.63, .99, abs(alignment));
+                float w = smoothstep(.94, .985, abs(alignment));
                 if (w > 0.0) {
                     vec2 along = axes[i] * sign(alignment);
                     mat3x2 drop = mat3x2(vec2(1, 0), vec2(0, 1), -.67 * along);
-                    vec2 a = drop * runA + eddy, ax = drop * runAx, ay = drop * runAy;
-                    vec2 b = drop * runB + eddy, bx = drop * runBx, by = drop * runBy;
-                    const vec2 ropes = vec2(2.68, 6.35), spray = vec2(7.6, 19.4);
+                    vec2 a = drop * runA, ax = drop * runAx, ay = drop * runAy;
+                    vec2 b = drop * runB, bx = drop * runBx, by = drop * runBy;
+                    // A finer spray would repeat its tile every metre or two and show it as a grid.
+                    const vec2 ropes = vec2(2.68, 6.35), spray = vec2(3.9, 9.7);
                     jetA += w * foamThread(along, ropes, a, ax, ay);
                     jetB += w * foamThread(along, ropes, b, bx, by);
                     sprayA += w * foamThread(along, spray, a, ax, ay);
