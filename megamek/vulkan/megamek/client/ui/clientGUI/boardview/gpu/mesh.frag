@@ -470,7 +470,7 @@ vec4 mixedGround(vec2 projected, int axis, mat2 grad, out vec4 color, out vec3 o
 #ifdef SOIL_PASS
         if (wall && cliff.rock[i] > 0.0) {
             pigment = cliffPigment(uv, grad * entry.y, joints[i]);
-        } else if (hasDesert && axis == 2 && slots[i] == desertSlot) { pigment = desertSample.pigment; }
+        } else if (hasDesert && slots[i] == desertSlot) { pigment = desertSample.pigment; }
         else if (axis == 2 && wall && cliff.loose[i] > 0.0) {
             GroundPatch blocks = groundPatch(uv);
             pigment = patchBlocks(albedoMap, blocks, grad * entry.y);
@@ -479,13 +479,8 @@ vec4 mixedGround(vec2 projected, int axis, mat2 grad, out vec4 color, out vec3 o
 #endif
         { pigment = textureGrad(u_groundAlbedo, uv, grad[0] * entry.y, grad[1] * entry.y); }
 #ifdef SOIL_PASS
-        // Dry earth on a steep facet keeps the tone of the dusty, crusted ground around it. Its bare grain is paler.
-        if (hasDesert && axis != 2 && slots[i] == desertSlot) { pigment = mix(pigment, desertSample.pigment, desertTone); }
-#endif
-#ifdef SOIL_PASS
-        // Rain runs off the bared earth of a turf bank: it dries out paler than the damp soil under the sward.
         if (wall && cliff.thins[i / 2] > 0.0 && slots[i] == int(u_mantleSlot)) {
-            pigment.rgb = lifted(pigment.rgb, mix(2.8, 1.0, smoothstep(.5, 1.0, cliffExposure())));
+            pigment.rgb *= mix(openedEarth(bankProfile.z), vec3(1.0), smoothstep(.5, 1.0, cliffExposure()));
         }
 #endif
 #ifdef SOIL_PASS
@@ -565,7 +560,7 @@ vec4 mixedGround(vec2 projected, int axis, mat2 grad, out vec4 color, out vec3 o
 #ifdef SOIL_PASS
         if (wall && cliff.rock[i] > 0.0) {
             finish = cliffFinish(uv, grad * entry.y, joints[i], normal);
-        } else if (hasDesert && axis == 2 && slots[i] == desertSlot) { finish = desertFinish(normal); }
+        } else if (hasDesert && slots[i] == desertSlot) { finish = desertFinish(normal); }
         else if (axis == 2) {
             GroundPatch at = coverPatch(uv);
             if (wall && cliff.loose[i] > 0.0) { patchBlocks(albedoMap, at, grad * entry.y); }
@@ -832,16 +827,17 @@ void bankDeposits(vec3 p, vec3 fields, float desert, float earth, int apron, vec
             // cliff-rim distance, so use the slope to fade out the rim accent on both sides.
             // Loose ground blown against the foot of a slope covers the cap there, and thins out over the first metres.
             float wornShelf = .92 * wind * (1.0 - (mineral ? .83 * foot : exp(-above / (.6 + 1.2 * variation))))
-                  * (mineral ? smoothstep(.79, .97, up) : smoothstep(.90, .985, up));
+                  * (mineral ? smoothstep(.79, .97, up) : bankProfile.y > 0.0 ? smoothstep(.46, .74, up) : smoothstep(.90, .985, up));
             float shoulder = 0.0;
             if (mineral && !basalt) {
-                shoulder = (1.0 - smoothstep(.05, 1.15 + 3.65 * variation, below)) * smoothstep(.35, .86, up)
+                shoulder = cliffExposure() * (1.0 - smoothstep(.05, 1.15 + 3.65 * variation, below)) * smoothstep(.35, .86, up)
                       * (.08 + .90 * smoothstep(.235, .71, fields.x * .4 + pockets * .6 + broken));
-            } else if (!mineral) {
-                // Loose ground covers the hardpan toward a rim, in tongues of different length: it never ends on that line.
+            } else if (!mineral && texCoord.x < 0.0) {
+                // The hardpan runs on over the rim and breaks up down the slope, in tongues of different length: it never
+                // ends on that line.
                 vec2 q = p.xy + p.z * vec2(.43, .27);
                 float torn = .6 * biomeNoise(q / 7.3 + vec2(-19, 53)) + .4 * biomeNoise(q / 2.7 + vec2(31, -7));
-                wornShelf *= smoothstep(0.0, 1.0, below - 1.0 + smoothstep(.28, .72, torn));
+                wornShelf *= 1.0 - smoothstep(.5, 1.0, below / mix(.8, 9.0, smoothstep(.28, .72, torn))) * (1.0 - smoothstep(.80, .97, up));
             }
             float basin = 1.0 - smoothstep(-u_levelHeight, 0.0, world.z);
             exposure = desert * mix(wornShelf, 1.0, shoulder) * (1.0 - .38 * basin);
@@ -1084,7 +1080,7 @@ void cutBank(vec3 n, vec3 face, vec3 wx, vec3 wy, float side, int family,
     cliffStone(p);
     vec4 entry = u_terrain[int(slot)];
     float scale = entry.y / u_metre;
-    vec3 weights = cliffPlanes(n, face, 1.0);
+    vec3 weights = cliffPlanes(n, face, 1.0, 0.0);
     vec4 stone = vec4(0.0);
     vec3 orm = vec3(0.0), mapped = vec3(0.0);
     for (int axis = 0; axis < 3; axis++) {
@@ -1189,19 +1185,12 @@ vec4 projectedGround(vec3 n, vec3 face, vec3 wx, vec3 wy, out vec4 color, out ve
         rolled = lean * min(bankProfile.x, 3.0) * u_metre;
         rolledGrad = -outerProduct(lean, vec2(wx.z, wy.z)) * step(bankProfile.x, 3.0);
     }
-    if (hasDesert && (topOnly || n.z > .1)) {
+    if (hasDesert) {
         int slot = int(u_desertSlot);
-        vec4 ground = u_terrain[slot];
-        if (surface.w >= 0.0 ? surface.w == ground.x
+        if (surface.w >= 0.0 ? surface.w == u_terrain[slot].x
               : dot(paletteCoverage, vec4(equal(paletteSlots, ivec4(slot)))) > 0.0
               || (extra && cliff.extraDesert)) {
             desertSlot = slot;
-            desertTone = .7 * smoothstep(.1, .3, n.z);
-            vec2 basis = vec2(1, -1) / u_metre;
-            // From above, the grains on a steep facet are smears: only their mean tone counts there.
-            float smear = max(1.0, .8 * (1.0 - smoothstep(.35, .62, n.z)) / pixelMetres);
-            sampleDesert(ground, groundFields, (world.xy + rolled) * basis,
-                  mat2((wx.xy + rolledGrad[0]) * basis, (wy.xy + rolledGrad[1]) * basis) * smear);
         }
     }
 #endif
@@ -1210,6 +1199,12 @@ vec4 projectedGround(vec3 n, vec3 face, vec3 wx, vec3 wy, out vec4 color, out ve
     if (surface.w >= 0.0 && (topOnly || (up >= .87 && !stone))) {
         vec2 uvScale = vec2(scale, -scale);
         vec2 xy;
+#ifdef SOIL_PASS
+        if (hasDesert && desertSlot >= 0) {
+            vec2 basis = vec2(1, -1) / u_metre;
+            sampleDesert(u_terrain[desertSlot], groundFields, world.xy * basis, mat2(wx.xy * basis, wy.xy * basis));
+        }
+#endif
         orm = groundLayer(world.xy * uvScale, mat2(wx.xy * uvScale, wy.xy * uvScale), color, xy, desertSlot, true);
         normal = u_normalMaps > .5 ? normalize(groundNormal(n, xy, 2)) : n;
         return vec4(0.0);
@@ -1226,7 +1221,7 @@ vec4 projectedGround(vec3 n, vec3 face, vec3 wx, vec3 wy, out vec4 color, out ve
 #ifdef SOIL_PASS
     if (!topOnly && bankProfile.y > 0.0 && texCoord.x < 0.0) {
         // Bias the projection away from the edge of a fold without turning its cover into turf.
-        weights = cliffPlanes(n, face, cliffExposure());
+        weights = cliffPlanes(n, face, cliffExposure(), surface.w < 0.0 ? smoothstep(.75, 1.0, slope.bare) : 0.0);
     }
 #endif
     if (stone) {
@@ -1248,7 +1243,7 @@ vec4 projectedGround(vec3 n, vec3 face, vec3 wx, vec3 wy, out vec4 color, out ve
         // actual plane of the facet as well so it cannot stretch down the side of a chip.
 #ifdef SOIL_PASS
         planes = frame * normalize(mix(face, n, .82));
-        weights = cliffPlanes(planes, frame * face, 1.0);
+        weights = cliffPlanes(planes, frame * face, 1.0, 0.0);
 #else
         planes = frame * normalize(mix(face, n, .36));
         weights = max(abs(planes) - .26, 0.0);
@@ -1314,6 +1309,11 @@ vec4 projectedGround(vec3 n, vec3 face, vec3 wx, vec3 wy, out vec4 color, out ve
             p += rolled * fromAbove;
             grad += mat2(rolledGrad[0] * fromAbove, rolledGrad[1] * fromAbove);
         }
+        if (hasDesert && desertSlot >= 0) {
+            // The same crusted earth from every side: a slope is no smoother than the ground above it.
+            float metres = 1.0 / (u_metre * scale);
+            sampleDesert(u_terrain[desertSlot], groundFields, p * metres, grad * metres);
+        }
 #endif
         vec2 shift = groundShift(axis);
         vec4 pigment;
@@ -1325,7 +1325,7 @@ vec4 projectedGround(vec3 n, vec3 face, vec3 wx, vec3 wy, out vec4 color, out ve
             turf += amount * mixedGround(p, axis, grad, pigment, finish, xy, layerRain, amount, solid, desertSlot);
             rain += amount * layerRain;
         } else {
-            finish = groundLayer(p + shift, grad, pigment, xy, axis == 2 ? desertSlot : -1, axis == 2);
+            finish = groundLayer(p + shift, grad, pigment, xy, desertSlot, axis == 2);
         }
         color += amount * pigment;
         orm += amount * finish;
@@ -1891,7 +1891,8 @@ void main() {
         }
     }
     if (natural && desert > 0.0 && bankProfile.y > 0.0) {
-        float abrasion = (1.0 - smoothstep(.15, 2.2, bankProfile.x)) * smoothstep(.45, .95, slopeNormal.z);
+        // Wind bleaches the lip of a cliff. On a slope that strip would frame the ground above it.
+        float abrasion = cliffExposure() * (1.0 - smoothstep(.15, 2.2, bankProfile.x)) * smoothstep(.45, .95, slopeNormal.z);
         vec3 rock = mix(SANDSTONE_WALL, vec3(1.14, 1.15, 1.13), abrasion);
         base.rgb *= mix(vec3(1.0), authoredPigmentGain(rock), desert * (1.0 - smoothstep(.76, .98, slopeNormal.z)));
     }
@@ -2155,6 +2156,10 @@ void main() {
     if (natural && bankProfile.y > 0.0 && texCoord.y >= 0.0 && tint.r >= 0.0) {
         float grass = dot(coverShares, vec4(equal(families, ivec4(0))));
         base.rgb *= bankTone(base.rgb, grass, meadow, orm.g);
+        if (texCoord.x < 0.0) {
+            base.rgb = mix(base.rgb, base.rgb * slopeTurf(world / u_metre, slopeNormal.z), remainingTurf);
+            if (u_normalMaps > .5) { N = normalize(N + grass * (1.0 - cliffExposure()) * slope.tilt); }
+        }
     }
 #endif
 #ifdef THIN_LIGHTING

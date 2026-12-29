@@ -154,6 +154,37 @@ class BoardCliffTest {
         });
     }
 
+    /** Rain cuts a slope back under its rim and lays the earth at its foot. An evenly rolled one looked like pudding. */
+    @ParameterizedTest
+    @ValueSource(ints = { 1, 2 })
+    void openSlopesAreSteepUnderTheirRimAndRunOutAtTheirFoot(int levels) {
+        BoardScenes.withTransitions(true, () -> {
+            BoardScene scene = island(CENTER, levels, 0);
+            BoardSurface surface = new BoardSurface(scene, scene.tile(CENTER));
+            var center = BoardGeometry.center(CENTER, 0);
+            float top = levels * BoardGeometry.level();
+            double[] sum = new double[3];
+            int[] count = new int[3];
+            for (var face : surface.walls(scene, BoardGeometry.floor(scene))) {
+                var corners = List.of(face.a(), face.b(), face.c());
+                var light = new Vector3();
+                for (var p : corners) {
+                    light.add(surface.relief.shade(p).normal());
+                    float height = p.z / top;
+                    int row = height < .01f ? 0 : height > .99f ? 2 : 1;
+                    if (row == 1 && Math.abs(height - .5f) > .2f) { continue; }
+                    sum[row] += Math.hypot(p.x - center.x, p.y - center.y);
+                    count[row]++;
+                }
+                var normal = face.b().cpy().sub(face.a()).crs(face.c().cpy().sub(face.a()));
+                assertTrue(normal.dot(light) > 0, "A gully folds over at " + face);
+            }
+            double foot = sum[0] / count[0], middle = sum[1] / count[1], rim = sum[2] / count[2];
+            assertTrue(foot > middle && middle > rim, "It falls outwards all the way");
+            assertTrue(middle < (foot + rim) / 2 - BoardRelief.metres(.5f * levels), foot + " " + middle + " " + rim);
+        });
+    }
+
     @ParameterizedTest
     @ValueSource(ints = { 1, 2 })
     void onlyMarkedDirectionsUseCliffsAndKeepTheirActualHeights(int levels) {
