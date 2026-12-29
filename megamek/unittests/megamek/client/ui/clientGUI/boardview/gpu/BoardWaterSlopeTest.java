@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -1051,10 +1052,8 @@ class BoardWaterSlopeTest {
                 }
                 boolean bankFirst = depth[0] == 0;
                 assertTrue(bankFirst != (depth[n] == 0), "One end is a bank and the other open water");
-                int bank = edge * n + (bankFirst ? 0 : n), beside = bank + (bankFirst ? 1 : -1);
-                float gap = pool.outline.get(bank % (6 * n)).dst(pool.outline.get(beside)) / BoardRelief.metres(1);
-                assertTrue(depth[bankFirst ? 1 : n - 1] > .35f && gap < .5f,
-                      "The water covers the bed right beside its bank, as in the deep pool past the hex's edge");
+                int bank = edge * n + (bankFirst ? 0 : n);
+                assertTrue(depth[bankFirst ? 1 : n - 1] > .35f, "The water covers the bed close to its bank");
                 var end = pool.outline.get(bank % (6 * n));
                 var tangent = pool.streamNormals(pool.waterFaces, 0).get(end);
                 assertTrue(tangent.z < .95f && tangent.epsilonEquals(upper.streamNormals(upper.waterFaces, 0).get(end), .001f),
@@ -1068,27 +1067,31 @@ class BoardWaterSlopeTest {
     }
 
     @Test
-    void beachBesideADescentSwingsOutFromTheMouthInsteadOfMeetingItInANotch() {
+    void bedShelvesOffTheBankAlikeOnBothSidesOfADescentsMouth() {
         Coords high = new Coords(3, 3);
         int n = BoardSurface.SHORE_SEGMENTS;
         float metre = BoardRelief.metres(1);
         for (int direction = 0; direction < 6; direction++) {
             Coords low = high.translated(direction);
             var scene = scene(Map.of(high, 1, low, 0), Map.of(high, 0, low, 2));
-            var stream = new BoardSurface(scene, scene.tile(high));
-            var bed = stream.faces.stream().filter(face -> face.finish() == BoardSurface.Finish.BED).toList();
-            int mouth = Math.floorMod(1 - direction, 6);
-            var centre = BoardGeometry.center(high, 0);
-            for (int side = 0; side < 2; side++) {
-                Vector3 end = stream.outline.get((mouth + side) % 6 * n), far = stream.outline.get((mouth + 1 - side) % 6 * n);
-                var along = new Vector3(far.x - end.x, far.y - end.y, 0).nor();
-                var in = BoardGeometry.center(high, 0).sub(BoardGeometry.center(low, 0)).nor();
-                float slant = (centre.x - end.x) * along.x + (centre.y - end.y) * along.y;
-                slant /= (centre.x - end.x) * in.x + (centre.y - end.y) * in.y;
-                // Between the bank and the straight line from the mouth's end to the centre, a metre upstream.
-                var p = new Vector3(end).mulAdd(in, metre).mulAdd(along, .8f * slant * metre);
-                float depth = stream.waterHeight(p.x, p.y) - BoardSurface.sampleHeight(bed, p.x, p.y, Float.NaN);
-                assertTrue(depth > .21f * metre, "Water up to the bank beside the mouth, direction " + direction + ": " + depth / metre);
+            for (Coords coords : List.of(high, low)) {
+                var water = new BoardSurface(scene, scene.tile(coords));
+                var bed = water.faces.stream().filter(face -> face.finish() == BoardSurface.Finish.BED).toList();
+                int mouth = Math.floorMod((coords == high ? 1 : 4) - direction, 6);
+                var centre = BoardGeometry.center(coords, 0);
+                for (int beside : new int[] { mouth * n - 1, (mouth + 1) * n + 1 }) {
+                    // The first point of the bank past the mouth's end.
+                    var shore = water.outline.get(Math.floorMod(beside, 6 * n));
+                    var in = new Vector3(centre.x - shore.x, centre.y - shore.y, 0).nor();
+                    float[] depth = new float[2];
+                    for (int k = 0; k < 2; k++) {
+                        var p = new Vector3(shore).mulAdd(in, (k == 0 ? .4f : 1.6f) * metre);
+                        depth[k] = (water.waterHeight(p.x, p.y) - BoardSurface.sampleHeight(bed, p.x, p.y, Float.NaN)) / metre;
+                    }
+                    String at = (coords == high ? "stream" : "pool") + ", direction " + direction + ": " + Arrays.toString(depth);
+                    assertTrue(depth[0] > 0 && depth[0] < .3f, "The water thins out over the bed towards its bank, " + at);
+                    assertTrue(depth[1] > .25f, "No beach crosses the current beside the mouth, " + at);
+                }
             }
         }
     }

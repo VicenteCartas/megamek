@@ -326,10 +326,7 @@ void main() {
     } else {
         // Only a fall can be seen from behind. A steep sliver of a pool would turn dark, lit from below.
         if (fall && dot(N, face) < 0.0) N = -N;
-        // Water running downhill keeps its body up to a bank it meets with some depth. Only a film fades over the ground,
-        // or the edge would jump sideways where a shallow stream enters a deep pool.
-        float body = max(max(wetBank, wall), smoothstep(.025, .28, tilt) * smoothstep(.035, .06, sight));
-        float edge = pool ? max(body, smoothstep(0.0, .02, shore)) : 1.0;
+        float edge = pool ? max(max(wetBank, wall), smoothstep(0.0, .02, shore)) : 1.0;
         float foam = 0.0;
         float rough = .16;
         float froth = 1.0;
@@ -490,7 +487,7 @@ void main() {
                     slope = slope * (1.0 - .61 * shoal) - roll;
                     large = large * (1.0 - .61 * shoal) - roll;
                     float retreat = shoal * (.45 - wave.sheet) * .016;
-                    edge = max(body, smoothstep(retreat, .02 + retreat, shore));
+                    edge = max(max(wetBank, wall), smoothstep(retreat, .02 + retreat, shore));
                 }
             }
             // Add both signed slopes before shading. Where crests cross they can
