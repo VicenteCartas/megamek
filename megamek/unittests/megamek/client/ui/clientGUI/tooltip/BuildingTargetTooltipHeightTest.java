@@ -63,7 +63,8 @@ class BuildingTargetTooltipHeightTest {
         BuildingTarget target = mock(BuildingTarget.class);
         when(target.getPosition()).thenReturn(POSITION);
         when(board.getHex(POSITION)).thenReturn(hex);
-        when(board.getBuildingAt(POSITION)).thenReturn(structure);
+        when(target.structure(board)).thenReturn(structure);
+        when(structure.getBldgClass()).thenReturn(hex.containsTerrain(Terrains.BRIDGE) ? IBuilding.BRIDGE : IBuilding.STANDARD);
         when(structure.getCurrentCF(POSITION)).thenReturn(80);
         when(structure.getArmor(POSITION)).thenReturn(0);
         return HexTooltip.getOneLineSummary(target, board);

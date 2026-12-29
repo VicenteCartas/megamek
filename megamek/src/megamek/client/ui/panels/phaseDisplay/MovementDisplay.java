@@ -5210,7 +5210,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         setBraceEnabled(!movePath.contains(MoveStepType.BRACE) &&
                         movePath.isValidPositionForBrace(movePath.getFinalCoords(), finalBoardId(),
-                                                         movePath.getFinalFacing()));
+                                                         movePath.getFinalElevation(), movePath.getFinalFacing()));
     }
 
     private void updateClimbButton() {

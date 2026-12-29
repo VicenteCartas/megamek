@@ -188,9 +188,7 @@ public record AirGroundAttack(Kind kind, int boardId, List<Coords> hexes, int ta
         if (strafe) {
             targets.add(new HexTarget(cell, boardId, Targetable.TYPE_HEX_CLEAR));
         }
-        if (game.hasBuildingAt(cell, boardId)) {
-            targets.add(new BuildingTarget(cell, game.getBoard(boardId), false));
-        }
+        targets.addAll(BuildingTarget.allAt(cell, game.getBoard(boardId), Targetable.TYPE_BUILDING));
         for (Entity unit : game.getEntitiesVector(cell, boardId)) {
             if (!unit.isAirborne() && !unit.isDestroyed() && unit.getTransportId() == Entity.NONE
                   && !(strafe && unit instanceof Infantry && Compute.isInBuilding(game, unit))) {

@@ -75,9 +75,14 @@ public interface IBuilding extends Serializable {
     int FENCE = 7;
     int BRIDGE = 8;
 
-    static int currentId(Board board, Coords coords) {
+    /**
+     * The id of the board structure whose first hex is {@code coords}. A deck and the building under it can both start
+     * there, so a deck's id has the sign bit set.
+     */
+    static int currentId(Board board, Coords coords, boolean deck) {
         if (board != null && coords != null) {
-            return board.getBoardId() * 1_000_000 + coords.getX() * 1000 + coords.getY();
+            int id = board.getBoardId() * 1_000_000 + coords.getX() * 1000 + coords.getY();
+            return deck ? id | Integer.MIN_VALUE : id;
         }
         return UNKNOWN;
     }

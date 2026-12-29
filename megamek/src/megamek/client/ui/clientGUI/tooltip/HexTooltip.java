@@ -158,13 +158,13 @@ public final class HexTooltip {
             String sBridge;
             // In at least the BoardEditor and lobby map preview, buildings have no entry in the
             // buildings list of the board, so get the info from the hex
-            if ((game == null) || (game.getBoard(boardId).getBuildingAt(mcoords) == null)) {
+            if ((game == null) || (game.getBoard(boardId).getBridgeAt(mcoords) == null)) {
                 sBridge = Messages.getString("BoardView1.Tooltip.Bridge",
                       mhex.terrainLevel(Terrains.BRIDGE_ELEV),
                       Terrains.getEditorName(Terrains.BRIDGE),
                       mhex.terrainLevel(Terrains.BRIDGE_CF));
             } else {
-                IBuilding bldg = game.getBoard(boardId).getBuildingAt(mcoords);
+                IBuilding bldg = game.getBoard(boardId).getBridgeAt(mcoords);
                 sBridge = Messages.getString("BoardView1.Tooltip.Bridge",
                       mhex.terrainLevel(Terrains.BRIDGE_ELEV),
                       bldg.toString(),
@@ -319,12 +319,12 @@ public final class HexTooltip {
             return "Error - Could not create building tooltip";
         }
         Coords mcoords = target.getPosition();
-        IBuilding bldg = board.getBuildingAt(mcoords);
+        IBuilding bldg = target.structure(board);
         Hex mhex = board.getHex(mcoords);
         String fontSizeAttr = String.format("class=%s", GUIP.getUnitToolTipFontSizeMod());
 
         String sBuilding = Messages.getString("BoardView1.Tooltip.Building",
-              structureHeight(mhex), bldg.toString(), bldg.getCurrentCF(mcoords),
+              structureHeight(mhex, bldg), bldg.toString(), bldg.getCurrentCF(mcoords),
               bldg.getArmor(mcoords), bldg.getBasement(mcoords).toString());
 
         if (bldg.getBasementCollapsed(mcoords)) {
@@ -343,12 +343,12 @@ public final class HexTooltip {
     }
 
     /**
-     * Returns the height of the structure in the given hex. Bridges and fuel tanks keep their height in their own
+     * Returns the height of the given structure of the hex. Bridges and fuel tanks keep their height in their own
      * terrain (BRIDGE_ELEV, FUEL_TANK_ELEV) rather than BLDG_ELEV; reading BLDG_ELEV for them returns
      * Terrain.LEVEL_NONE (Integer.MIN_VALUE), which showed as a height of -2,147,483,648.
      */
-    private static int structureHeight(Hex hex) {
-        if (hex.containsTerrain(Terrains.BRIDGE)) {
+    private static int structureHeight(Hex hex, IBuilding structure) {
+        if (structure.getBldgClass() == IBuilding.BRIDGE) {
             return hex.terrainLevel(Terrains.BRIDGE_ELEV);
         } else if (hex.containsTerrain(Terrains.FUEL_TANK)) {
             return hex.terrainLevel(Terrains.FUEL_TANK_ELEV);
@@ -359,10 +359,10 @@ public final class HexTooltip {
     public static String getOneLineSummary(BuildingTarget target, Board board) {
         String result = "";
         Coords mcoords = target.getPosition();
-        IBuilding bldg = board.getBuildingAt(mcoords);
+        IBuilding bldg = target.structure(board);
         Hex mhex = board.getHex(mcoords);
         result += Messages.getString("BoardView1.Tooltip.BuildingLine",
-              structureHeight(mhex),
+              structureHeight(mhex, bldg),
               bldg.getCurrentCF(mcoords),
               bldg.getArmor(mcoords));
 

@@ -563,7 +563,7 @@ public class BoardEdgePathFinder {
         Coords dest = movePath.getFinalCoords();
         Board board = movePath.getGame().getBoard(movePath.getFinalBoardId());
         Hex destHex = board.getHex(dest);
-        IBuilding destinationBuilding = board.getBuildingAt(dest);
+        IBuilding destinationBuilding = board.getStructureUnder(dest, movePath.getFinalElevation());
 
         return isLegalMove(movePath, destHex, destinationBuilding);
     }
@@ -629,8 +629,8 @@ public class BoardEdgePathFinder {
 
         mli.destinationImpassable = destHex.containsTerrain(Terrains.IMPASSABLE);
 
-        boolean destinationHasBuilding = destHex.containsTerrain(Terrains.BLDG_CF)
-              || destHex.containsTerrain(Terrains.FUEL_TANK_CF);
+        boolean destinationHasBuilding = !destinationIsBridge && (destHex.containsTerrain(Terrains.BLDG_CF)
+              || destHex.containsTerrain(Terrains.FUEL_TANK_CF));
 
         // if we're going to step onto a bridge that will collapse, let's not consider
         // going there
@@ -730,7 +730,7 @@ public class BoardEdgePathFinder {
 
         if (entity.hasETypeFlag(Entity.ETYPE_MEK) &&
               (hex.containsTerrain(Terrains.BLDG_CF) || hex.containsTerrain(Terrains.FUEL_TANK_CF))) {
-            hexElevation = hex.ceiling();
+            hexElevation = hex.hasBridge() ? hex.getLevel() + hex.landing(0) : hex.ceiling();
         } else if (entity.isNaval() && hex.containsTerrain(Terrains.BRIDGE)) {
             hexElevation = hex.getLevel();
         } else if (!entity.isSurfaceNaval() && !isHovercraft && !isAmphibious &&

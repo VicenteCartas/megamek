@@ -90,11 +90,13 @@ public class BuildingTerrain implements IBuilding {
         }
 
         BuildingType type = BuildingType.getType(startHex.terrainLevel(structureType));
-        int bldgClass = startHex.terrainLevel(Terrains.BLDG_CLASS);
-        int id = IBuilding.currentId(board, coords);
+        boolean deck = structureType == Terrains.BRIDGE;
+        int bldgClass = deck ? IBuilding.STANDARD : startHex.terrainLevel(Terrains.BLDG_CLASS);
+        int id = IBuilding.currentId(board, coords, deck);
 
-        // Create Building with relative coordinates
-        building = new Building(type, bldgClass, id, structureType);
+        // Create Building with relative coordinates. The mark of a deck's id is not part of the number in its name.
+        building = deck ? new Building(type, bldgClass, id, "Bridge #" + (id & Integer.MAX_VALUE))
+              : new Building(type, bldgClass, id, structureType);
 
         // Set building height from BLDG_ELEV
         int buildingHeight = structureType == Terrains.BRIDGE ? 1
@@ -140,14 +142,18 @@ public class BuildingTerrain implements IBuilding {
             cf = hex.terrainLevel(Terrains.FUEL_TANK_CF);
         }
 
-        int armor = hex.containsTerrain(Terrains.BLDG_ARMOR) ? hex.terrainLevel(Terrains.BLDG_ARMOR) : 0;
+        // Armor and basement are the building's in this hex, not those of a deck above it.
+        boolean deck = structureType == Terrains.BRIDGE;
+        int armor = !deck && hex.containsTerrain(Terrains.BLDG_ARMOR) ? hex.terrainLevel(Terrains.BLDG_ARMOR) : 0;
         BuildingInteriors.normalizeBasement(hex);
-        BasementType basement = BasementType.getType(hex.terrainLevel(Terrains.BLDG_BASEMENT_TYPE));
-        boolean collapsed = hex.terrainLevel(Terrains.BLDG_BASE_COLLAPSED) == 1;
+        BasementType basement = deck ? BasementType.NONE : BasementType.getType(hex.terrainLevel(Terrains.BLDG_BASEMENT_TYPE));
+        boolean collapsed = !deck && hex.terrainLevel(Terrains.BLDG_BASE_COLLAPSED) == 1;
 
         // Add hex to building with CubeCoords
         building.addHex(relativeCoords, cf, armor, basement, collapsed);
-        if (structureType == Terrains.BRIDGE) {
+        if (structureType == Terrains.BUILDING) {
+            building.setHeight(Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV)), relativeCoords);
+        } else if (structureType == Terrains.BRIDGE) {
             bridgeDecks.put(relativeCoords, hex.terrainLevel(Terrains.BRIDGE_ELEV));
         }
 

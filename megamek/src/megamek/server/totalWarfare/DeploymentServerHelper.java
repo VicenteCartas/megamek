@@ -171,7 +171,7 @@ public class DeploymentServerHelper {
             IBuilding bld = gameManager.getGame()
                                        .getBoard(boardId)
                                        .getBuildingAt(entity.getPosition());
-            if ((bld != null) && (bld.getBuildingType() == BuildingType.WALL)) {
+            if ((bld != null) && (bld.getBuildingType() == BuildingType.WALL) && !hex.isOnDeck(entity.getElevation())) {
                 entity.setElevation(hex.terrainLevel(Terrains.BLDG_ELEV));
             }
 
@@ -181,7 +181,7 @@ public class DeploymentServerHelper {
         // of basement it has
         IBuilding bldg = gameManager.getGame()
                                     .getBoard(boardId)
-                                    .getBuildingAt(entity.getPosition());
+                                    .getStructureUnder(entity.getPosition(), entity.getElevation());
         if ((bldg != null)) {
             if (bldg.rollBasement(entity.getPosition(),
                                   gameManager.getGame().getBoard(boardId),

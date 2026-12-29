@@ -72,8 +72,7 @@ public final class AirborneDismountRules {
         if (hex == null) {
             return true;
         }
-        return (elevation > hex.terrainLevel(Terrains.BLDG_ELEV))
-              && (elevation > hex.terrainLevel(Terrains.BRIDGE_ELEV));
+        return (elevation > hex.terrainLevel(Terrains.BLDG_ELEV)) && !hex.isOnDeck(elevation);
     }
 
     /**
@@ -109,7 +108,7 @@ public final class AirborneDismountRules {
 
     /**
      * Returns the elevation a unit dismounting from an airborne VTOL or WiGE is placed at. Infantry with VTOL MP stay
-     * at the carrier's elevation; everything else is placed on the roof in a building hex, or on the ground (TW p.225,
+     * at the carrier's elevation; everything else is placed on the bridge or roof beneath it, or on the ground (TW p.225,
      * errata v12.0).
      *
      * @param passenger        the dismounting unit
@@ -122,9 +121,6 @@ public final class AirborneDismountRules {
         if (passenger.getMovementMode() == EntityMovementMode.VTOL) {
             return carrierElevation;
         }
-        if ((hex != null) && hex.containsTerrain(Terrains.BLDG_ELEV)) {
-            return hex.terrainLevel(Terrains.BLDG_ELEV);
-        }
-        return 0;
+        return hex == null ? 0 : hex.landing(carrierElevation);
     }
 }

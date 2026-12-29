@@ -281,8 +281,7 @@ public class BoardClusterTracker {
 
                 int myElevation;
 
-                if (useBridgeTop && board.getHex(c).containsTerrain(Terrains.BRIDGE) &&
-                      canUseBridge && (entity.getWeight() <= board.getBuildingAt(c).getCurrentCF(c))) {
+                if (useBridgeTop && canUseBridge && carriesBridge(board, c, entity)) {
                     myElevation = board.getHex(c).ceiling();
                 } else {
                     myElevation = BoardEdgePathFinder.calculateUnitElevationInHex(board.getHex(c), entity, isHovercraft,
@@ -299,9 +298,7 @@ public class BoardClusterTracker {
                     if (clusters.containsKey(neighbor)) {
                         int neighborElevation;
 
-                        if (useBridgeTop && board.getHex(neighbor).containsTerrain(Terrains.BRIDGE) &&
-                              canUseBridge
-                              && (entity.getWeight() <= board.getBuildingAt(neighbor).getCurrentCF(neighbor))) {
+                        if (useBridgeTop && canUseBridge && carriesBridge(board, neighbor, entity)) {
                             neighborElevation = board.getHex(neighbor).ceiling();
                         } else {
                             neighborElevation = BoardEdgePathFinder.calculateUnitElevationInHex(board.getHex(neighbor),
@@ -393,6 +390,12 @@ public class BoardClusterTracker {
                   (relevantMovementType != MovementType.None) &&
                   (relevantMovementType != MovementType.Water);
         }
+    }
+
+    /** Whether the hex has a bridge that bears the unit. */
+    private static boolean carriesBridge(Board board, Coords coords, Entity entity) {
+        Hex hex = board.getHex(coords);
+        return hex.hasBridge() && (entity.getWeight() <= board.getBridgeAt(coords).getCurrentCF(coords));
     }
 
     /**

@@ -334,7 +334,8 @@ class AirborneVehicleCrashHandler extends AbstractTWRuleHandler {
      */
     Vector<Report> resolveSideslipCrashAftermath(Tank tank, Coords crashPos, int fallElevation, int direction) {
         Vector<Report> reports = new Vector<>();
-        Entity fallenOn = getGame().getAFFATarget(crashPos, tank);
+        Entity fallenOn = getGame().getAFFATarget(crashPos, tank,
+              getGame().getHex(crashPos, tank.getBoardId()).isOnDeck(tank.getElevation()));
         if ((fallenOn != null) && (fallElevation > 0) && !tank.isDoomed()) {
             Report report = new Report(2054);
             report.subject = tank.getId();
@@ -399,9 +400,7 @@ class AirborneVehicleCrashHandler extends AbstractTWRuleHandler {
             pilotingRoll.addModifier(-1, "Wind Walker SPA");
         }
 
-        int elevation = Math.max(hex.terrainLevel(Terrains.BLDG_ELEV), hex.terrainLevel(Terrains.BRIDGE_ELEV));
-        elevation = Math.max(elevation, 0);
-        elevation = Math.min(elevation, tank.getElevation());
+        int elevation = Math.min(hex.landing(tank.getElevation()), tank.getElevation());
         boolean canRollToLand;
         if (tank.getMovementMode().isWiGE()) {
             canRollToLand = canWiGERollToLand(hex);
@@ -487,7 +486,7 @@ class AirborneVehicleCrashHandler extends AbstractTWRuleHandler {
         if (landingElevation <= 0) {
             return reports;
         }
-        IBuilding building = getGame().getBoard(tank).getBuildingAt(tank.getPosition());
+        IBuilding building = getGame().getBoard(tank).getStructureUnder(tank.getPosition(), landingElevation);
         if (building != null) {
             gameManager.checkForCollapse(building, tank.getPosition(), false, reports);
         }
@@ -583,18 +582,10 @@ class AirborneVehicleCrashHandler extends AbstractTWRuleHandler {
             report.newlines = 0;
             report.addDesc(tank);
             reports.addElement(report);
-            int newElevation = 0;
             Hex fallHex = getGame().getBoard().getHex(crashPos);
 
             // May land on roof of building or bridge
-            if (fallHex.containsTerrain(Terrains.BLDG_ELEV)) {
-                newElevation = fallHex.terrainLevel(Terrains.BLDG_ELEV);
-            } else if (fallHex.containsTerrain(Terrains.BRIDGE_ELEV)) {
-                newElevation = fallHex.terrainLevel(Terrains.BRIDGE_ELEV);
-                if (newElevation > crashElevation) {
-                    newElevation = 0; // vtol was under bridge already
-                }
-            }
+            int newElevation = fallHex.landing(crashElevation);
 
             int fall = crashElevation - newElevation;
             if (fall == 0) {

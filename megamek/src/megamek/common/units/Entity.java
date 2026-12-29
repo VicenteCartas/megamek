@@ -2906,6 +2906,7 @@ public abstract class Entity extends TurnOrdered
         if (isAero() && isAirborne()) {
             return retVal;
         }
+        boolean onDeck = (current != null) && current.isOnDeck(assumedElevation);
 
         if (!climb && game != null && current != null && current.getCoords() != null && next.getCoords() != null) {
             IBuilding currentInterior = BuildingElevation.at(game, current.getCoords(), boardId, assumedElevation);
@@ -2988,12 +2989,12 @@ public abstract class Entity extends TurnOrdered
                 int prevWaterLevel = 0;
                 if (current.containsTerrain(Terrains.WATER)) {
                     prevWaterLevel = current.terrainLevel(Terrains.WATER);
-                    if (!(current.containsTerrain(Terrains.ICE)) || (assumedElevation < 0)) {
-                        // count water, only if the entity isn't on ice surface
+                    if (!onDeck && (!(current.containsTerrain(Terrains.ICE)) || (assumedElevation < 0))) {
+                        // count water, only if the entity isn't on ice surface or on a deck over it
                         retVal += prevWaterLevel;
                     }
                 }
-                if (next.containsTerrain(Terrains.WATER)) {
+                if (next.containsTerrain(Terrains.WATER) && !(onDeck && next.containsTerrain(Terrains.BUILDING))) {
                     int waterLevel = next.terrainLevel(Terrains.WATER);
                     if (next.containsTerrain(Terrains.ICE)) {
                         // a Mek can only climb out onto ice in depth 2 or shallower water
@@ -3012,19 +3013,16 @@ public abstract class Entity extends TurnOrdered
                 int buildingCurrent = Math.max(-current.depth(true), current.terrainLevel(Terrains.BLDG_ELEV));
                 int buildingNext = Math.max(-next.depth(true), next.terrainLevel(Terrains.BLDG_ELEV));
                 if (((assumedElevation == buildingCurrent) && (climb || isJumpingNow) && (this instanceof Mek)) ||
-                    (retVal > buildingNext)) {
+                    (retVal + (onDeck ? current.getLevel() - next.getLevel() : 0) > buildingNext)) {
                     retVal = buildingNext;
                 } else if ((buildingNext + next.getLevel()) > (buildingCurrent + current.getLevel())) {
                     BasementType nextBasement = BasementType.getType(next.terrainLevel(Terrains.BLDG_BASEMENT_TYPE));
                     int collapsedBasement = next.terrainLevel(Terrains.BLDG_BASE_COLLAPSED);
                     if (climb || isJumpingNow) {
-                        if ((buildingNext + next.getLevel()) > this.getMaxElevationChange() &&
-                            next.containsTerrain(Terrains.BUILDING) &&
-                            climb) {
-                            retVal = next.getLevel();
-                        } else {
-                            retVal = buildingNext + next.getLevel();
-                        }
+                        int rise = (buildingNext + next.getLevel()) - (assumedElevation + current.getLevel());
+                        // a roof out of reach leaves the building's ground floor
+                        retVal = (rise > getMaxElevationChange()) && next.containsTerrain(Terrains.BUILDING) && climb
+                              ? 0 : buildingNext;
                         // If the basement is collapsed, there is no level 0
                     } else if ((assumedElevation == 0) && !nextBasement.isUnknownOrNone() && (collapsedBasement > 0)) {
                         retVal -= nextBasement.getDepth();
@@ -3035,7 +3033,7 @@ public abstract class Entity extends TurnOrdered
                 } else if (elevation == -(current.depth(true))) {
                     BasementType currentBasement = BasementType.getType(current.terrainLevel(Terrains.BLDG_BASEMENT_TYPE));
                     if (climb || isJumpingNow) {
-                        retVal = buildingNext + next.getLevel();
+                        retVal = buildingNext;
                     } else if (!currentBasement.isUnknownOrNone() &&
                                (assumedElevation == -currentBasement.getDepth())) {
                         retVal = -BasementType.getType(next.terrainLevel(Terrains.BLDG_BASEMENT_TYPE)).getDepth();
@@ -3046,9 +3044,19 @@ public abstract class Entity extends TurnOrdered
                 }
             }
 
+            // Who has no place on the floor straight ahead enters at ground level (TW p. 167, Core p. 132), but not from a
+            // roof (Core p. 134).
+            if (next.containsTerrain(Terrains.BUILDING) && (retVal <= next.terrainLevel(Terrains.BLDG_ELEV))
+                  && (onDeck || (assumedElevation <= 0) || !current.containsTerrain(Terrains.BUILDING))
+                  && !isElevationValid(retVal, next)) {
+                retVal = 0;
+            }
+
+            // A building without a deck of its own is entered as above, also from under or off a deck.
             if ((getMovementMode() != EntityMovementMode.NAVAL) &&
                 (getMovementMode() != EntityMovementMode.HYDROFOIL) &&
-                (next.containsTerrain(Terrains.BRIDGE) || current.containsTerrain(Terrains.BRIDGE))) {
+                (next.containsTerrain(Terrains.BRIDGE) ||
+                 (current.containsTerrain(Terrains.BRIDGE) && !next.containsTerrain(Terrains.BUILDING)))) {
                 int bridgeElev;
                 if (next.containsTerrain(Terrains.BRIDGE)) {
                     bridgeElev = next.terrainLevel(Terrains.BRIDGE_ELEV);
@@ -3064,14 +3072,16 @@ public abstract class Entity extends TurnOrdered
                 boolean climbingOntoTallBridge = climb
                                                  && (this instanceof Mek)
                                                  && next.containsTerrain(Terrains.BRIDGE)
+                                                 && !next.containsTerrain(Terrains.BUILDING)
                                                  && ((next.getLevel() + bridgeElev) > (current.getLevel() + assumedElevation))
                                                  && gameOptions().booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_CLIMBING)
                                                  && ClimbingHelper.canClimb(this);
                 if ((elevDiff <= getMaxElevationChange()) || climbingOntoTallBridge) {
                     // bridge is reachable, or a climbing Mek can scale up to it (TO:AR p.20)
-                    if (climb || !isElevationValid(retVal, next)) {
+                    if (climb || !isElevationValid(retVal, next)
+                          || (onDeck && next.hasBridge() && ((next.getLevel() + retVal) < (current.getLevel() + assumedElevation)))) {
                         // use bridge if you can't use the base terrain or if
-                        // you prefer to by climb mode
+                        // you prefer to by climb mode, and stay on it from one hex to the next rather than step down
                         retVal = bridgeElev;
                     }
                 }
@@ -3150,6 +3160,9 @@ public abstract class Entity extends TurnOrdered
             case INF_JUMP:
             case INF_LEG:
             case INF_MOTORIZED:
+                if (hex.isOnDeck(assumedElevation)) {
+                    return false; // There are no floors beneath a deck, only air.
+                }
                 minAlt -= enterableBasementDepth(hex);
                 break;
             case WIGE:
@@ -3213,7 +3226,7 @@ public abstract class Entity extends TurnOrdered
                 break;
             case BIPED:
             case QUAD:
-                if (this instanceof ProtoMek) {
+                if ((this instanceof ProtoMek) && !hex.isOnDeck(assumedElevation)) {
                     minAlt -= enterableBasementDepth(hex);
                 } else {
                     return false;
@@ -3258,7 +3271,7 @@ public abstract class Entity extends TurnOrdered
                 // "- 1" to correct that height() reports one less than the rules (TW p.99) say
                 if (hex.containsTerrain(Terrains.BRIDGE_ELEV) &&
                     assumedElevation < hex.terrainLevel(Terrains.BRIDGE_ELEV)) {
-                    maxAlt = hex.terrainLevel(Terrains.BRIDGE_ELEV) - height() - 1;
+                    maxAlt = hex.getLevel() + hex.terrainLevel(Terrains.BRIDGE_ELEV) - height() - 1;
                 }
                 break;
             case AERODYNE:
@@ -3335,11 +3348,8 @@ public abstract class Entity extends TurnOrdered
                 // As always, height() reports one less than the rules (TW p.99) say
                 // Units may move under a bridge if their top is
                 // lower than or equal to the bridge height (TW p.62)
-                boolean allowed = (assumedElevation <= 50) && (assumedElevation >= 0);
-                if (hex.containsTerrain(Terrains.BRIDGE_ELEV)) {
-                    allowed &= (assumedElevation >= hex.terrainLevel(Terrains.BRIDGE_ELEV)) ||
-                               (assumedElevation + height() + 1 <= hex.terrainLevel(Terrains.BRIDGE_ELEV));
-                }
+                boolean allowed = (assumedElevation <= 50) && (assumedElevation >= 0)
+                      && hex.clearsDeck(assumedElevation, height());
                 if (hex.containsTerrain(Terrains.FOLIAGE_ELEV)) {
                     allowed &= (assumedElevation > hex.terrainLevel(Terrains.FOLIAGE_ELEV) - hex.depth());
                 }
@@ -3385,22 +3395,15 @@ public abstract class Entity extends TurnOrdered
                 !EnvironmentalSealingRules.canOperateFullySubmerged(this)) {
                 return false;
             }
+            // TO:AR 115: "a unit may enter a bridge hex and be considered underneath
+            // the bridge, provided the level of the underlying hex plus the height
+            // of the unit is equal to or less than the level of the bridge". The same holds on a roof or a floor under a
+            // deck. A height 0 bridge on dry ground is essentially a road, one over water has the water beneath it.
+            if (!hex.clearsDeck(assumedElevation, height())) {
+                return false;
+            }
             // can move on the ground unless its underwater
             if (assumedAlt == hex.floor()) {
-                // Check bridge clearance - can only be at floor if entity fits under bridge
-                // TO:AR 115: "a unit may enter a bridge hex and be considered underneath
-                // the bridge, provided the level of the underlying hex plus the height
-                // of the unit is equal to or less than the level of the bridge"
-                if (hex.containsTerrain(Terrains.BRIDGE)) {
-                    int bridgeElev = hex.terrainLevel(Terrains.BRIDGE_ELEV);
-                    // Entity fits under if: elevation + height + 1 <= bridge elevation
-                    // (matches VTOL check logic at lines 2599-2602)
-                    // don't check this for units that are not actually below the bridge, including units on a height
-                    // 0 bridge on dry ground (essentially, the bridge being a road)
-                    // but: don't forget that a height 0 bridge can be over water where this is relevant
-                    return assumedElevation >= bridgeElev
-                           || assumedElevation + height() + 1 <= bridgeElev;  // Can't fit under bridge, floor is invalid
-                }
                 return true;
             }
 
@@ -3416,9 +3419,10 @@ public abstract class Entity extends TurnOrdered
                     return true;
                 }
                 // Meks, ProtoMeks and infantry can occupy any floor in the
-                // building
+                // building, up to its roof. Between the roof and a deck above it is only air.
                 if ((this instanceof Mek) || (this instanceof ProtoMek) || (this instanceof Infantry)) {
-                    return (assumedAlt >= (hex.getLevel() - hex.depth(true))) && (assumedAlt <= hex.ceiling());
+                    return (assumedAlt >= (hex.getLevel() - hex.depth(true)))
+                          && (assumedElevation <= hex.terrainLevel(Terrains.BLDG_ELEV));
                 }
             }
         }
@@ -14448,8 +14452,7 @@ public abstract class Entity extends TurnOrdered
                 (getPosition() != null) &&
                 (game.getBoard().getHex(getPosition()) != null) &&
                 ((game.getBoard().getHex(getPosition()).terrainLevel(Terrains.BLDG_ELEV) >= getElevation()) ||
-                 (game.getBoard().getHex(getPosition()).terrainLevel(Terrains.BRIDGE_ELEV) >=
-                  getElevation()))) {
+                 game.getBoard().getHex(getPosition()).isOnDeck(getElevation()))) {
                 return false;
             }
             return getElevation() > 0;

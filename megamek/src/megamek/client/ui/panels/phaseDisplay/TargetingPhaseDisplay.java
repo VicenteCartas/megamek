@@ -83,7 +83,6 @@ import megamek.common.turns.TriggerBPodTurn;
 import megamek.common.units.BuildingTarget;
 import megamek.common.units.Dropship;
 import megamek.common.units.Entity;
-import megamek.common.units.IBuilding;
 import megamek.common.units.Mek;
 import megamek.common.units.ReconCameraRules;
 import megamek.common.units.Tank;
@@ -1312,12 +1311,7 @@ public class TargetingPhaseDisplay extends AttackPhaseDisplay implements WeaponD
         }
 
         // Is there a building in the hex?
-        IBuilding bldg = game.getBoard()
-              .getBuildingAt(location.coords());
-        if (bldg != null) {
-            targets.add(new BuildingTarget(location.coords(), game
-                  .getBoard(), Targetable.TYPE_BLDG_TAG));
-        }
+        targets.addAll(BuildingTarget.allAt(location.coords(), game.getBoard(), Targetable.TYPE_BLDG_TAG));
 
         targets.add(new HexTarget(location.coords(), location.boardId(), Targetable.TYPE_HEX_TAG));
 

@@ -112,8 +112,7 @@ class BridgeSelfWeightPathTest extends GameBoardTestCase {
         when(fireControlState.getAdditionalTargets()).thenReturn(new ArrayList<>());
         when(princess.getFireControlState()).thenReturn(fireControlState);
         when(princess.wantsToFallBack(any())).thenReturn(true);
-        when(princess.getMassOfAllInBuilding(any(Game.class), any(Coords.class), anyInt())).thenCallRealMethod();
-        when(princess.getMassOfAllInBuilding(any(Game.class), any(Coords.class), anyInt(), any()))
+        when(princess.getMassOfAllInBuilding(any(Game.class), any(Coords.class), anyInt(), anyInt(), any()))
               .thenCallRealMethod();
         BasicPathRanker ranker = spy(new BasicPathRanker(princess));
         doReturn(1.0).when(ranker).getMovePathSuccessProbability(any(MovePath.class));

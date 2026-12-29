@@ -254,16 +254,21 @@ public class Building implements Serializable {
     }
 
     public Building(BuildingType type, int bldgClass, int id, int structureType) {
+        this(type, bldgClass, id, name(type, id, structureType));
+    }
+
+    Building(BuildingType type, int bldgClass, int id, String name) {
         this.type = type;
         this.bldgClass = bldgClass;
         this.id = id;
+        this.name = name;
+    }
 
-
-        // Set the building's name.
+    private static String name(BuildingType type, int id, int structureType) {
         StringBuilder sb = new StringBuilder();
         if (structureType == Terrains.FUEL_TANK) {
             sb.append("Fuel Tank #");
-        } else if (getBuildingType() == BuildingType.WALL) {
+        } else if (type == BuildingType.WALL) {
             sb.append("Wall #");
         } else if (structureType == Terrains.BUILDING) {
             sb.append("Building #");
@@ -272,8 +277,7 @@ public class Building implements Serializable {
         } else {
             sb.append("Structure #");
         }
-        sb.append(id);
-        name = sb.toString();
+        return sb.append(id).toString();
     }
 
 

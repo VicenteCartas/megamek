@@ -118,29 +118,25 @@ public final class ClimbingHelper {
             return 0;
         }
         int entityAlt = entityHex.getLevel() + entity.getElevation();
-        int levelDiff = entityAlt - getDropLandingLevel(targetHex);
+        int levelDiff = entityAlt - getDropLandingLevel(targetHex, entityAlt);
         return Math.max(0, levelDiff);
     }
 
     /**
      * Returns the absolute level a unit lands on when it drops into the given hex. The drop's destination is the
-     * highest surface in the hex: the building roof if present, the bridge surface if present, otherwise the hex floor
-     * (water bottom for water hexes, basement floor for basements, hex level for dry). Measuring only to
+     * highest surface in the hex that is not above the unit: the bridge deck if present, the building roof if present,
+     * otherwise the hex floor (water bottom for water hexes, basement floor for basements, hex level for dry). Measuring only to
      * {@code hex.getLevel()} would make stepping off a bridge into adjacent water:2 look like a 2-level drop instead of
      * the real 4 levels down to the water floor.
      *
-     * @param hex the hex being dropped into
+     * @param hex  the hex being dropped into
+     * @param from the absolute level the unit drops from
      *
      * @return the absolute level of the landing surface
      */
-    private static int getDropLandingLevel(Hex hex) {
-        if (hex.containsTerrain(Terrains.BUILDING)) {
-            return hex.getLevel() + hex.terrainLevel(Terrains.BLDG_ELEV);
-        }
-        if (hex.containsTerrain(Terrains.BRIDGE)) {
-            return hex.getLevel() + hex.terrainLevel(Terrains.BRIDGE_ELEV);
-        }
-        return hex.floor();
+    private static int getDropLandingLevel(Hex hex, int from) {
+        int landing = hex.landing(from - hex.getLevel());
+        return landing > 0 ? hex.getLevel() + landing : hex.floor();
     }
 
     /**
@@ -173,7 +169,7 @@ public final class ClimbingHelper {
         }
         int fromAltitude = fromHex.getLevel() + fromElevation;
         int levelsUp = getClimbDestinationLevel(toHex) - fromAltitude;
-        int levelsDown = fromAltitude - getDropLandingLevel(toHex);
+        int levelsDown = fromAltitude - getDropLandingLevel(toHex, fromAltitude);
         return (levelsUp > entity.getMaxElevationChange())
               || (levelsDown > entity.getMaxElevationDown(fromElevation));
     }

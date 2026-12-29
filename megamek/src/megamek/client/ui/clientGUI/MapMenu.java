@@ -443,8 +443,7 @@ public class MapMenu extends JPopupMenu {
         return switch (t) {
             case Entity ignored -> "E|" + t.getId();
             case WallTarget wall -> "W|" + wall.getTargetType() + "|" + wall.getId();
-            case BuildingTarget ignored ->
-                  "B|" + t.getPosition().getX() + "|" + t.getPosition().getY() + "|" + t.getTargetType();
+            case BuildingTarget building -> "B|" + building.getTargetType() + "|" + building.getId();
             case MinefieldTarget ignored -> "M|" + t.getPosition().getX() + "|" + t.getPosition().getY();
             default -> "H|" + t.getPosition().getX() + "|" + t.getPosition().getY() + "|" + t.getTargetType();
         };
@@ -1598,9 +1597,9 @@ public class MapMenu extends JPopupMenu {
 
         // Targeting buildings or bridges
         if ((h.containsTerrain(Terrains.BUILDING) || h.containsTerrain(Terrains.BRIDGE))) {
-            menu.add(targetMenuItem(new BuildingTarget(coords, board, false)));
+            BuildingTarget.allAt(coords, board, Targetable.TYPE_BUILDING).forEach(t -> menu.add(targetMenuItem(t)));
             if (canStartFires) {
-                menu.add(targetMenuItem(new BuildingTarget(coords, board, true)));
+                BuildingTarget.allAt(coords, board, Targetable.TYPE_BLDG_IGNITE).forEach(t -> menu.add(targetMenuItem(t)));
             }
         }
 
@@ -1688,7 +1687,7 @@ public class MapMenu extends JPopupMenu {
             if (h.containsTerrain(Terrains.FUEL_TANK)
                   || h.containsTerrain(Terrains.BUILDING)
                   || h.containsTerrain(Terrains.BRIDGE)) {
-                menu.add(targetMenuItem(new BuildingTarget(coords, board, Targetable.TYPE_BLDG_TAG)));
+                BuildingTarget.allAt(coords, board, Targetable.TYPE_BLDG_TAG).forEach(t -> menu.add(targetMenuItem(t)));
             }
         }
         return menu;
@@ -1714,11 +1713,11 @@ public class MapMenu extends JPopupMenu {
             return wall == null ? null : wall.viewFrom(myEntity.getPosition());
         }
 
-        Coords targetCoords = new Coords(Integer.parseInt(target.nextToken()), Integer.parseInt(target.nextToken()));
-
         if (type.equals("B")) {
-            return new BuildingTarget(targetCoords, board, Integer.parseInt(target.nextToken()));
+            return game.getTarget(Integer.parseInt(target.nextToken()), Integer.parseInt(target.nextToken()));
         }
+
+        Coords targetCoords = new Coords(Integer.parseInt(target.nextToken()), Integer.parseInt(target.nextToken()));
 
         if (type.equals("M")) {
             return new MinefieldTarget(targetCoords);

@@ -639,7 +639,10 @@ public class MoveStep implements Serializable {
 
         if (getType() == MoveStepType.DFA) {
             Hex hex = game.getBoard(boardId).getHex(getPosition());
-            setElevation(Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV)));
+            Targetable target = getTarget(game);
+            // A target on a bridge deck is as high as the deck, not as what is beneath it.
+            setElevation((target != null) && hex.isOnDeck(target.getElevation()) ? target.getElevation()
+                  : Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV)));
             // If we're DFA-ing, we want to be 1 above the level of the target. However, if that puts us in the
             // ground, we're instead 1 above the level of the hex right before the target.
             Hex hex2 = game.getBoard(boardId).getHex(prev.getPosition());
@@ -715,6 +718,11 @@ public class MoveStep implements Serializable {
                 int bridgeElev = hex.terrainLevel(Terrains.BRIDGE_ELEV);
                 // A jumping WiGE vehicle comes down one elevation above the bridge deck (TO:AUE p.162)
                 int onBridgeElevation = isWiGEVehicle(entity) ? bridgeElev + 1 : bridgeElev;
+                // The deck is over the building, not inside it: only a unit under the roof cannot jump up to it
+                if (isInsideTheSameBuilding
+                      && entity.getElevation() >= game.getHexOf(entity).terrainLevel(Terrains.BLDG_ELEV)) {
+                    maxElevation = getAvailableJumpMP(entity) + entity.getElevation() + game.getHexOf(entity).getLevel() - hex.getLevel();
+                }
                 if (climbMode() && (maxElevation >= bridgeElev)) {
                     // Climb mode ON - go onto bridge if reachable
                     setElevation(Math.max(getElevation(), onBridgeElevation));
@@ -1766,8 +1774,7 @@ public class MoveStep implements Serializable {
      */
     private static boolean isOnBridgeDeck(@Nullable Hex hex,
                                           int assumedElevation) {
-        return (hex != null) && hex.containsTerrain(Terrains.BRIDGE)
-               && (assumedElevation == hex.terrainLevel(Terrains.BRIDGE_ELEV));
+        return (hex != null) && hex.isOnDeck(assumedElevation);
     }
 
     /**
@@ -3113,7 +3120,8 @@ public class MoveStep implements Serializable {
         if ((entity instanceof Mek mek) &&
             mek.isSuperHeavy() &&
             climbMode &&
-            game.getBoard(boardId).getHex(curPos).containsTerrain(Terrains.BUILDING)) {
+            game.getBoard(boardId).getHex(curPos).containsTerrain(Terrains.BUILDING) &&
+            !isOnBridgeDeck(game.getBoard(boardId).getHex(curPos), getElevation())) {
             movementType = EntityMovementType.MOVE_ILLEGAL;
         }
 
@@ -4629,7 +4637,7 @@ public class MoveStep implements Serializable {
                 (type == MoveStepType.LATERAL_RIGHT_BACKWARDS) ||
                 (type == MoveStepType.TURN_LEFT) ||
                 (type == MoveStepType.TURN_RIGHT)) {
-                if (getClearance() == 0) {// can't move on the ground.
+                if ((getClearance() == 0) || isOnBridgeDeck(srcHex, srcEl)) {// can't move on the ground.
                     return false;
                 }
             }

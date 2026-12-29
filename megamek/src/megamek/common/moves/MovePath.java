@@ -900,14 +900,16 @@ public class MovePath implements Cloneable,
     }
 
     public boolean isValidPositionForBrace(MoveStep step) {
-        return isValidPositionForBrace(step.getPosition(), step.getBoardId(), step.getFacing());
+        return isValidPositionForBrace(step.getPosition(), step.getBoardId(), step.getElevation(), step.getFacing());
     }
 
     /**
-     * Given a set of coordinates and a facing, is the entity taking this path in a valid position to execute a brace?
+     * Given a set of coordinates, an elevation and a facing, is the entity taking this path in a valid position to
+     * execute a brace?
      */
     public boolean isValidPositionForBrace(Coords coords,
                                            int boardId,
+                                           int elevation,
                                            int facing) {
         // situation: can't brace off of jumps; can't brace if you're not a mek with
         // arms/protomek
@@ -932,17 +934,18 @@ public class MovePath implements Cloneable,
             Hex nextHex = board.getHex(nextPosition);
             Hex currentHex = board.getHex(coords);
 
-            int curHexLevel = currentHex.containsAnyTerrainOf(Terrains.BLDG_ELEV, Terrains.BRIDGE_ELEV) ?
-                              currentHex.ceiling() :
-                              currentHex.floor();
-            int nextHexLevel = nextHex.containsAnyTerrainOf(Terrains.BLDG_ELEV, Terrains.BRIDGE_ELEV) ?
-                               nextHex.ceiling() :
-                               nextHex.floor();
-
-            return nextHexLevel == curHexLevel + 1;
+            int curHexLevel = surfaceLevel(currentHex, currentHex.getLevel() + elevation);
+            return surfaceLevel(nextHex, curHexLevel + 1) == curHexLevel + 1;
         }
 
         return true;
+    }
+
+    /** The level a unit coming down from the level stands on: a deck it is over, else the roof or the bare ground. */
+    private static int surfaceLevel(Hex hex, int level) {
+        int elevation = level - hex.getLevel();
+        return hex.isOverDeck(elevation) || hex.containsTerrain(Terrains.BLDG_ELEV) ? hex.getLevel() + hex.landing(elevation)
+              : hex.floor();
     }
 
     public ListIterator<MoveStep> getSteps() {
@@ -1509,8 +1512,9 @@ public class MovePath implements Cloneable,
                     return candidate;
                 }
             }
-            if (dest.equals(getFinalCoords()) || isJumping()) {
-                break; // Changing the approach cannot help an in-place floor change or a jump.
+            Hex hex = getGame().getHex(dest, getFinalBoardId());
+            if (dest.equals(getFinalCoords()) || isJumping() && ((hex == null) || !hex.hasBridge())) {
+                break; // Changing the approach cannot help an in-place floor change, nor a jump except under a deck.
             }
         }
         return null;
@@ -1856,22 +1860,6 @@ public class MovePath implements Cloneable,
         return isJumping() &&
                contains(MoveStepType.JUMP_MEK_MECHANICAL_BOOSTER) &&
                (getJumpMaxElevationChange() > getEntity().getMechanicalJumpBoosterMP());
-    }
-
-    /**
-     * Returns the highest elevation along a jump path.
-     *
-     */
-    public Coords getJumpPathHighestPoint() {
-        Coords highestCoords = null;
-        int highestElevation = 0;
-        for (MoveStep step : steps) {
-            if (getGame().getBoard(step.getBoardId()).getHex(step.getPosition()).getLevel() > highestElevation) {
-                highestElevation = step.getElevation();
-                highestCoords = step.getPosition();
-            }
-        }
-        return highestCoords;
     }
 
     /**
