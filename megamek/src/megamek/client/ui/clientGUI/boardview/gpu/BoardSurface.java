@@ -262,6 +262,8 @@ final class BoardSurface {
     static final float PLATEAU = .75f;
     /** Contours of a bed with bars: about two metres apart, for swells of twelve (#meander). */
     private static final int SHOAL_RINGS = 6;
+    /** Metres over which a stream's beach swings out from a mouth it runs down through. */
+    private static final float BEND = 2f;
     /**
      * Water depth over a fall's lip, in hex-scale units: the bed rises to a ledge the water pours over, so the wall
      * beneath the fall closes up to just under the sheet. No pool is shallower, so both sides of a corner agree.
@@ -2560,8 +2562,16 @@ final class BoardSurface {
             }
             return;
         }
+        // Where a stream runs down out of this hex, one more ring close to the bank carries the bend of its beach.
+        boolean[] brinks = new boolean[6];
+        boolean brink = false;
+        for (int edge = 0; shallow && edge < 6; edge++) {
+            brinks[edge] = shore[edge] == 0 && narrowStream(neighbor(scene, edge)) != null;
+            brink |= brinks[edge];
+        }
+        int close = brink ? 1 : 0;
         // The optical-depth field samples this bed across chunk boundaries, independently of their render LoDs.
-        int rings = steppedWater() ? 10 : shallow ? SHOAL_RINGS : 2;
+        int rings = (steppedWater() ? 10 : shallow ? SHOAL_RINGS : 2) + close;
         // Preserve exposed bars and the varying water-height attribute beneath descending streams.
         boolean simplify = !shallow && !gradedWater && !form.frozen() && !form.liquid().molten() && lod != TerrainLod.FULL;
         Vector3[][] bedRings = new Vector3[rings + 1][];
@@ -2569,7 +2579,7 @@ final class BoardSurface {
         bedRings[0] = ring;
         bandEnds[0] = faces.size();
         for (int k = 1; k <= rings; k++) {
-            float x = k / (float) rings, scale = 1 - PLATEAU * x;
+            float x = k == close ? .025f : (k - close) / (float) (rings - close), scale = 1 - PLATEAU * x;
             // Falling from the rim with some slope, steepest halfway, and easing into the plateau.
             float descent = .25f * x + .75f * x * x * (3 - 2 * x);
             Vector3[] inner = new Vector3[count];
@@ -2585,6 +2595,7 @@ final class BoardSurface {
                     // Bars run on across a bank or a shallow mouth instead of dipping at the hex edge. Deeper mouths
                     // and the centre plateau keep their bed depth; neither acquires a step or a raised unit anchor.
                     bed = shallowBed(bed, px, py, (1 - channel[i]) * BoardRelief.lerp(4 * x * (1 - x), 1 - x * x, bank[i]));
+                    if (brink) { bed = BoardRelief.lerp(bed, Math.max(bed, BoardRelief.metres(.4f)), brink(brinks, ends, px, py)); }
                 }
                 float level = gradedWater ? waterGrade(px, py, outer[i], x) : surface;
                 inner[i] = new Vector3(px, py, level - bed);
@@ -2596,13 +2607,35 @@ final class BoardSurface {
             ring = inner;
             bedRings[k] = ring;
             bandEnds[k] = faces.size();
-            if (k == 1) { interiorFrom = faces.size(); }
+            if (k == 1 + close) { interiorFrom = faces.size(); }
         }
         for (int i = 0; i < count; i++) {
             triangle(anchor, ring[i], ring[(i + 1) % count], Finish.BED, i / SHORE_SEGMENTS);
         }
         interiorTo = faces.size();
         if (simplify) { simplifyBed(bedRings, bandEnds, anchor); }
+    }
+
+    /**
+     * How far a shallow stream keeps its water at its banks where it runs on down through a mouth, 0 to 1. The beach
+     * beside it starts from nothing there and swings out in one bend to the line from the mouth's end to the centre. At
+     * full width from the start it would meet the straight bank of the pool below in a notch on the hex's edge.
+     */
+    private float brink(boolean[] mouths, float[] ends, float x, float y) {
+        float m = BoardRelief.metres(1), wet = 0;
+        for (int side = 0; side < 12; side++) {
+            int edge = side / 2, corner = (edge + side % 2) % 6, opposite = (edge + 1 - side % 2) % 6;
+            if (!mouths[edge] || ends[corner] != 0) { continue; }
+            Vector3 end = waterline[corner * SHORE_SEGMENTS], far = waterline[opposite * SHORE_SEGMENTS];
+            Vector3 in = edgeInward(edge), along = new Vector3(far.x - end.x, far.y - end.y, 0).nor();
+            float upstream = (x - end.x) * in.x + (y - end.y) * in.y, across = (x - end.x) * along.x + (y - end.y) * along.y;
+            float slant = ((center.x - end.x) * along.x + (center.y - end.y) * along.y)
+                  / ((center.x - end.x) * in.x + (center.y - end.y) * in.y);
+            float beach = slant * upstream * (1 - (float) Math.exp(-upstream / (BEND * m)));
+            wet = Math.max(wet, Math.clamp(1 + (across - beach) / (.2f * m), 0, 1)
+                  * (1 - BoardRelief.smooth((upstream - 5 * m) / (4 * m))));
+        }
+        return wet;
     }
 
     /**
@@ -3340,7 +3373,7 @@ final class BoardSurface {
      * depth in one step: the water's edge then meets the hex's edge at the same place from the deep pool below.
      */
     private static Vector3 streamMouthPoint(Vector3 a, Vector3 b, int segment) {
-        float in = BoardRelief.metres(.2f) / a.dst(b);
+        float in = BoardRelief.metres(.1f) / a.dst(b);
         return mouthPoint(new Vector3(a).lerp(b, in), new Vector3(b).lerp(a, in), segment - 1, SHORE_SEGMENTS - 2);
     }
 

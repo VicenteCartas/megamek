@@ -1068,6 +1068,32 @@ class BoardWaterSlopeTest {
     }
 
     @Test
+    void beachBesideADescentSwingsOutFromTheMouthInsteadOfMeetingItInANotch() {
+        Coords high = new Coords(3, 3);
+        int n = BoardSurface.SHORE_SEGMENTS;
+        float metre = BoardRelief.metres(1);
+        for (int direction = 0; direction < 6; direction++) {
+            Coords low = high.translated(direction);
+            var scene = scene(Map.of(high, 1, low, 0), Map.of(high, 0, low, 2));
+            var stream = new BoardSurface(scene, scene.tile(high));
+            var bed = stream.faces.stream().filter(face -> face.finish() == BoardSurface.Finish.BED).toList();
+            int mouth = Math.floorMod(1 - direction, 6);
+            var centre = BoardGeometry.center(high, 0);
+            for (int side = 0; side < 2; side++) {
+                Vector3 end = stream.outline.get((mouth + side) % 6 * n), far = stream.outline.get((mouth + 1 - side) % 6 * n);
+                var along = new Vector3(far.x - end.x, far.y - end.y, 0).nor();
+                var in = BoardGeometry.center(high, 0).sub(BoardGeometry.center(low, 0)).nor();
+                float slant = (centre.x - end.x) * along.x + (centre.y - end.y) * along.y;
+                slant /= (centre.x - end.x) * in.x + (centre.y - end.y) * in.y;
+                // Between the bank and the straight line from the mouth's end to the centre, a metre upstream.
+                var p = new Vector3(end).mulAdd(in, metre).mulAdd(along, .8f * slant * metre);
+                float depth = stream.waterHeight(p.x, p.y) - BoardSurface.sampleHeight(bed, p.x, p.y, Float.NaN);
+                assertTrue(depth > .21f * metre, "Water up to the bank beside the mouth, direction " + direction + ": " + depth / metre);
+            }
+        }
+    }
+
+    @Test
     void groundBesideADescentKeepsItsHeightOverTheStreamAndDriesFartherOut() {
         Coords high = new Coords(3, 3);
         int n = BoardSurface.SHORE_SEGMENTS;

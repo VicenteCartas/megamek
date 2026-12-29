@@ -305,11 +305,13 @@ Two chutes sharing a bank each shape their own half. The river scours
 the bed just inside the waterline, leaving the shared outline fixed.
 
 A stream of depth 0 or 1 fills only the middle of its mouth with its channel. Shallows with 40 cm of water line its
-banks (`BoardSurface.basin`) and reach that depth 20 cm from the waterline: the mouth's outermost points stand that close
+banks (`BoardSurface.basin`) and reach that depth 10 cm from the waterline: the mouth's outermost points stand that close
 to its ends (`streamMouthPoint`), and `body` in `water.frag` keeps water of that depth from fading toward the bank on a
 grade. The water's edge so crosses the hex's edge without a step, where the receiving pool deepens at once. Rapids with
 rock ledges keep evenly spaced points and reach it about a metre out: their rings run from these points to the centre,
-and two so close would crease the ledges. Toward a corner in open water the channel keeps its depth, or a bar
+and two so close would crease the ledges. In a stream of depth 0 the beach beside the mouth begins at nothing and swings
+out over the next metres (`brink`, on one more ring of the bed close to the bank). At full width from the start it met
+the straight bank of the pool in a notch. Toward a corner in open water the channel keeps its depth, or a bar
 would stand between two arms of the same current.
 The water's normals follow the same grade up to the end of a mouth beside a bank. They stand upright only at a corner
 that three pools share, and round the level middle of a pool (`BoardSurface.streamNormals`). There the tilt of a coarse
