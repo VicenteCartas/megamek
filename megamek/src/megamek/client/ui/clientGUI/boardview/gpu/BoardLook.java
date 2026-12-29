@@ -18,7 +18,7 @@ enum BoardLook {
           new Night(.94f, .5f, new float[] { .66f, .9f, 1.3f }, 1.3f, 1.6f), .45f);
 
     /** What the board shows until the player chooses. */
-    static final BoardLook DEFAULT = CINEMATIC;
+    static final BoardLook DEFAULT = NEUTRAL;
 
     /**
      * The sunlight. {@code extinction}: optical depth per air mass of red, green and blue, Rayleigh scattering plus light

@@ -36,15 +36,19 @@ final class VulkanFungalGroundCheck {
                   view.board().setGrass(false, 1);
                   try (var buffer = new VulkanBuffer(view.gpu(), view.target().readbackBytes(),
                         VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
-                      for (int hour : new int[] { 13, 0 }) {
-                          view.board().atmosphere(new BoardAtmosphere.Settings(hour, 0, 0, 2, 0, 0));
-                          var pixels = VulkanBoardPreview.render(view.board(), view.target(), view.commands(), buffer, 0);
-                          verifyLayers(scene, pixels, hour);
+                      for (var look : BoardLook.values()) {
+                          view.board().look(look);
+                          for (int hour : new int[] { 13, 0 }) {
+                              view.board().atmosphere(new BoardAtmosphere.Settings(hour, 0, 0, 2, 0, 0));
+                              var pixels = VulkanBoardPreview.render(view.board(), view.target(), view.commands(),
+                                    buffer, 0);
+                              verifyLayers(scene, pixels, hour);
+                          }
                       }
                   }
                   return false;
               });
-        System.out.println("Verified fungal basins, level ground and raised crust by day and night");
+        System.out.println("Verified fungal basins, level ground and raised crust by day and night in both looks");
     }
 
     private static void verifyLayers(BoardScene scene, ByteBuffer pixels, int hour) {

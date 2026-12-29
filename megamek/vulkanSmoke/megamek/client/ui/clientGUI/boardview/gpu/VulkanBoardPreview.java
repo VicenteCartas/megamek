@@ -334,35 +334,39 @@ public final class VulkanBoardPreview {
         camera.look(BoardGeometry.center(new Coords(7, 7), 0), 6 * BoardGeometry.width() / WIDTH);
         int count = WIDTH * HEIGHT;
         ByteBuffer geometry = null;
-        float previousCool = 0;
-        for (float hour : new float[] { 13, 18, 18.5f, 19, 0, 5, 5.5f, 6, 13 }) {
-            var sky = new BoardAtmosphere.Settings(hour, 0, 0, 2, 0, 0);
-            board.atmosphere(sky);
-            var pixels = render(board, view.target(), view.commands(), readback, 0);
-            var hits = pixels.slice(4 * count, 8 * count);
-            if (geometry == null) { geometry = ByteBuffer.allocate(hits.remaining()).put(hits).flip(); }
-            else if (!geometry.equals(hits)) { throw new AssertionError("Time changed board geometry"); }
-            int dim = 0, cool = 0, lit = 0, shift = 0;
-            for (int i = 0; i < 4 * count; i += 4) {
-                int r = pixels.get(i) & 255, g = pixels.get(i + 1) & 255, b = pixels.get(i + 2) & 255;
-                if (r > 215 && g > 200 && b + 25 < r) { lit++; }
-                if (g < 30 || g > 95 || Math.abs(r - g) > 15) { continue; }
-                dim++;
-                shift += b - r;
-                if (b > r + 3) { cool++; }
-            }
-            System.out.printf("Hour %.1f, rod share %.3f, %d/%d cool midtones and %d warm lights%n",
-                  hour, BoardAtmosphere.lighting(sky).nightVision(true), cool, dim, lit);
-            save(pixels, path.resolve("industrial-%02d%02d.png".formatted((int) hour, Math.round(hour * 60) % 60)));
-            if (dim == 0) { throw new AssertionError("No midtones in the night vision fixture"); }
-            float coolness = (float) shift / dim;
-            if ((hour == 18.5f || hour == 19) && coolness <= previousCool
-                  || (hour == 5.5f || hour == 6) && coolness >= previousCool) {
-                throw new AssertionError("Night vision reversed or stalled at " + hour);
-            }
-            previousCool = coolness;
-            if (hour == 0 && (cool < dim / 3 || lit < 20)) {
-                throw new AssertionError("Expected cool night terrain and warm building lights");
+        for (var look : BoardLook.values()) {
+            board.look(look);
+            float previousCool = 0;
+            for (float hour : new float[] { 13, 18, 18.5f, 19, 0, 5, 5.5f, 6, 13 }) {
+                var sky = new BoardAtmosphere.Settings(hour, 0, 0, 2, 0, 0);
+                board.atmosphere(sky);
+                var pixels = render(board, view.target(), view.commands(), readback, 0);
+                var hits = pixels.slice(4 * count, 8 * count);
+                if (geometry == null) { geometry = ByteBuffer.allocate(hits.remaining()).put(hits).flip(); }
+                else if (!geometry.equals(hits)) { throw new AssertionError("Time changed board geometry"); }
+                int dim = 0, cool = 0, lit = 0, shift = 0;
+                for (int i = 0; i < 4 * count; i += 4) {
+                    int r = pixels.get(i) & 255, g = pixels.get(i + 1) & 255, b = pixels.get(i + 2) & 255;
+                    if (r > 215 && g > 200 && b + 25 < r) { lit++; }
+                    if (g < 30 || g > 95 || Math.abs(r - g) > 15) { continue; }
+                    dim++;
+                    shift += b - r;
+                    if (b > r + 3) { cool++; }
+                }
+                System.out.printf("%s, hour %.1f, rod share %.3f, %d/%d cool midtones and %d warm lights%n",
+                      look, hour, BoardAtmosphere.lighting(sky).nightVision(true), cool, dim, lit);
+                save(pixels, path.resolve("industrial-%s-%02d%02d.png".formatted(look, (int) hour,
+                      Math.round(hour * 60) % 60)));
+                if (dim == 0) { throw new AssertionError("No midtones in the night vision fixture"); }
+                float coolness = (float) shift / dim;
+                if ((hour == 18.5f || hour == 19) && coolness <= previousCool
+                      || (hour == 5.5f || hour == 6) && coolness >= previousCool) {
+                    throw new AssertionError("Night vision reversed or stalled at " + hour);
+                }
+                previousCool = coolness;
+                if (hour == 0 && (cool < dim / 3 || lit < 20)) {
+                    throw new AssertionError("Expected cool night terrain and warm building lights");
+                }
             }
         }
     }

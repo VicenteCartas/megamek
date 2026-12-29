@@ -123,9 +123,9 @@ VACUUM and disables incompatible weather controls; pressure is locked while grav
 ## The look: Neutral and Cinematic
 
 Tuning → Display → **Look** switches between them at once, without rebuilding the board, and the choice is saved
-(`GUIPreferences.BOARD_LOOK`). It is a matter of taste: it belongs to no quality preset and changes none. Until the
-player chooses, `BoardLook.DEFAULT` applies. The two rows of numbers in `BoardLook` are the only difference; both looks
-run the same code and the same shaders.
+(`GUIPreferences.BOARD_LOOK`). It is a matter of taste: it belongs to no quality preset and changes none. The board
+shows Neutral until the player chooses (`BoardLook.DEFAULT`). The two rows of numbers in `BoardLook` are the only
+difference; both looks run the same code and the same shaders.
 
 | | Neutral | Cinematic |
 | --- | --- | --- |

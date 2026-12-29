@@ -37,6 +37,7 @@ final class VulkanGroundStoreCheck {
               null, view -> {
                   try (var buffer = new VulkanBuffer(view.gpu(), view.target().readbackBytes(),
                         VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
+                      view.board().look(BoardLook.NEUTRAL);
                       draw(view, buffer, 1);
                       if (!view.board().cover().storing()) { throw new AssertionError("The ground was not stored"); }
                       boolean changed = shown[0] != null;
@@ -48,7 +49,7 @@ final class VulkanGroundStoreCheck {
                                 BoardRelief.metres(12), BoardRelief.metres(crater)));
                           shown[0] = compare(view, buffer, camera, shown[0], "crater of " + crater + " m");
                           if (crater == 9) {
-                              view.board().look(BoardLook.NEUTRAL);
+                              view.board().look(BoardLook.CINEMATIC);
                               shown[0] = compare(view, buffer, camera, shown[0], "change of the look");
                           }
                       }
