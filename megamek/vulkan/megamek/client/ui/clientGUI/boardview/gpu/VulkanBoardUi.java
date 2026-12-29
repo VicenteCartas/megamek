@@ -364,7 +364,7 @@ final class VulkanBoardUi implements AutoCloseable {
         }
     }
 
-    void hover(VulkanBoardRenderer board, GpuBoardClicks.Pick pick) {
+    void hover(VulkanBoardRenderer board, GpuBoardClicks.Pick pick) throws IOException {
         var scene = board.scene();
         var at = pick.coords();
         boolean wasBrush = footprint != null;
@@ -381,6 +381,7 @@ final class VulkanBoardUi implements AutoCloseable {
         hovered = at;
         top = height;
         projection = board.projection();
+        prepareOutline();
         outline.clear();
         GpuHexHover.outline(scene, at, top, outline::line);
     }
