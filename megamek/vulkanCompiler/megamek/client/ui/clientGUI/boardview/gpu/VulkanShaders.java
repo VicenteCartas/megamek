@@ -131,9 +131,9 @@ public final class VulkanShaders {
                   + read("mesh.vert").replace("INSTANCE_PLACE", placement());
         }
         boolean impostor = file.equals("impostor.frag");
-        boolean store = file.equals("soil-store.frag");
+        boolean store = file.endsWith("store.frag");
         boolean soil = store || file.equals("soil.frag") || file.equals("soil-crust.frag");
-        boolean crust = file.endsWith("crust.frag");
+        boolean crust = file.contains("crust");
         boolean iceCoat = file.equals("ice-coat.frag");
         String source = iceCoat ? read("ice.frag")
               : file.equals("spray.frag") ? read("water-spray.frag").replace("#version 450", "")
@@ -512,7 +512,7 @@ public final class VulkanShaders {
                   "water.vert", "water.frag", "magma.vert", "magma.frag", "eid.vert", "eid.frag",
                   "unit.vert", "unit.frag", "casualty.vert", "casualty.frag", "map.vert", "map.frag", "cover.frag",
                   "soil.vert", "soil.frag", "soil-store.frag",
-                  "crust.frag", "soil-crust.frag", "glass.frag", "reeds.vert", "reeds.frag",
+                  "crust.frag", "soil-crust.frag", "soil-crust-store.frag", "glass.frag", "reeds.vert", "reeds.frag",
                   "spray.vert", "spray.frag", "road.frag", "fade.vert", "fade.frag" }) {
                 int stage = name.endsWith(".vert") ? shaderc_vertex_shader : shaderc_fragment_shader;
                 compiler.compile(name, stage, mesh(name, false));

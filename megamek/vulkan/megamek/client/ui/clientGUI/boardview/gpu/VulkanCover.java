@@ -39,6 +39,7 @@ final class VulkanCover implements AutoCloseable {
     private int special, mode;
     private CompletableFuture<Boolean> specialized;
     private boolean rounds;
+    private final boolean crust;
     private VulkanReeds reeds;
     private VulkanBuffer templates;
     private int indexBytes;
@@ -52,7 +53,7 @@ final class VulkanCover implements AutoCloseable {
         var roots = revision.reeds();
         structureDraws = revision.trees().firstDraw() - revision.afterRoad();
         paintDraws = revision.paintDraws();
-        boolean crust = revision.hasCrust();
+        crust = revision.hasCrust();
         boolean profile = plan.needsProfile() || plan.has(GroundCoverPlan.Kind.GRASS);
         int[] ranges = revision.plainGround();
         boolean level = profile && !crust && ranges.length == 2 && ranges[0] == 0 && ranges[1] == revision.firstRoad();
@@ -69,8 +70,10 @@ final class VulkanCover implements AutoCloseable {
             if (profile) {
                 var vertex = shader("soil.vert");
                 var fragment = shader(crust ? "soil-crust.frag" : "soil.frag");
-                var top = crust && plainGround.length > 0 ? shader("soil.frag") : fragment;
-                var storing = shader("soil-store.frag");
+                var storing = shader(crust ? "soil-crust-store.frag" : "soil-store.frag");
+                boolean apart = crust && plainGround.length > 0;
+                var top = apart ? shader("soil.frag") : fragment;
+                var storingTop = apart ? shader("soil-store.frag") : storing;
                 boolean shore = plan.riverbed() || revision.water() != null || revision.ice() != null;
                 int detail = (plan.needsSoil() ? 1 : 0) | (plan.has(GroundCoverPlan.Kind.TUSSOCK) ? 2 : 0)
                       | (shore ? 4 : 0);
@@ -81,10 +84,10 @@ final class VulkanCover implements AutoCloseable {
                 // Do not capture the revision or its upload buffers in the background job.
                 IntConsumer install = index -> {
                     soil[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, vertex,
-                          index == 2 && !crust ? storing : fragment, detail, level ? 1 : 0, arid, index & 1, metals, altitude, projected);
+                          index == 2 ? storing : fragment, detail, level ? 1 : 0, arid, index & 1, metals, altitude, projected);
                     if (plainGround.length > 0) {
                         plain[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, vertex,
-                              index == 2 ? storing : top, detail, 1, arid, index & 1, metals, altitude);
+                              index == 2 ? storingTop : top, detail, 1, arid, index & 1, metals, altitude);
                     }
                 };
                 // Weather and tuning may change on any frame. Make the general pipelines available
@@ -255,6 +258,9 @@ final class VulkanCover implements AutoCloseable {
 
     /** Whether it has pipelines for the store. Without a ground profile there are none, and no words for its place. */
     boolean storable() { return special == 2; }
+
+    /** Whether the store also keeps how the ground glows. */
+    boolean hasCrust() { return crust; }
 
     /** Whether the ground rounds its material to the words of the store. */
     boolean rounds() { return rounds; }

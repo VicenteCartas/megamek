@@ -598,8 +598,8 @@ be used, because another program drew on the card meanwhile: there the spread of
 
 At 3840x2160 and High the ground takes up to 15 of 22 ms, nearly all of it for its material: layers, blends, relief, wear. Under a parallel view
 that rests or pans none of that changes, only the light does. `VulkanGroundStore` keeps the result at each pixel (normal, pigment, roughness,
-occlusion, relief shade, turf, cover shares: 12 bytes, 95 MiB at 3840x2160) and `mesh.frag` only lights it in the next frames. A pan wraps around
-the edges of the store and computes just what came into view. **Medium, the default preset, gains nothing from this, and neither does Low:** the
+occlusion, relief shade, turf, cover shares: 12 bytes, 95 MiB at 3840x2160; with lava crust on the board also its glow: 16 bytes, 127 MiB) and
+`mesh.frag` only lights it in the next frames. A pan wraps around the edges of the store and computes just what came into view. **Medium, the default preset, gains nothing from this, and neither does Low:** the
 store needs the depth High draws first for the ambient occlusion. Both allocate nothing.
 
 Graphics time per frame, High, median, in ms:
@@ -613,17 +613,21 @@ Graphics time per frame, High, median, in ms:
 | | Coastal A Bay close | 21.2 | 18.3 | +0.8 |
 | | Coastal A Bay whole | 23.6 | 14.0 | +0.6 |
 | | 48x48 city, middle distance | 14.3 | 13.5 | +0.2 |
+| | Lava Flow whole | 22.2 | 8.8 | +0.6 |
+| | Lava Flow close | 20.2 | 9.9 | |
+| | Aftermath with five fires, night | 68.3 | 42.4 | -0.7 (-0.8 to +2.2) |
 | Iris Xe, 1920x1080 | Grassland 3 close | 94.9 | 30.0 | +1.4 (-1.1 to +3.2) |
 | | Grassland 3 whole | 78.9 | 28.8 | +1.4 (+0.5 to +2.5) |
 | | Coastal A Bay whole | 126.3 | 68.9 | +0.0 to +5.5 |
+| | Lava Flow whole | 70.1 | 26.0 | +0.8 (-2.5 to +6.1) |
 
 - **Whether it still holds** is decided by `VulkanMaterials.groundStore` alone. The store starts anew when one of these changes: the view's
   direction or scale, the direction of the sun, normal maps, rock relief, ground layers, filtering, wave or blade detail, daylight, tints, wetness,
   snow and the other cover values, the grid's shade, the settings and uploads of the ground damage, the target's size, a jump of half a picture, a
   pan beyond three. It does not see how deep the view stands: a parallel camera belongs outside the board, as `BoardCamera` places it.
   A new board has a new store. A new input of the ground's material belongs in that list. A value that moves by itself sets `moving` in the
-  shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails when a changed hex, a new crater or
-  the scorch behind a blast's front is missed, and when a picture changes as it is read back.
+  shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails, on plain ground and on lava, when a changed
+  hex, a new crater or the scorch behind a blast's front is missed, and when a picture changes as it is read back.
 - **The camera** (`BoardProjectionCamera.hold`): a view that turns or zooms is drawn exactly where it is, and so is the shake of an impact. From there
   a pan moves it by whole pixels of the scene, otherwise no pixel would find its own material again. Picture, picks and labels use that one matrix,
   and the camera's own position stays exact, so nothing drifts. With the render resolution at 100 % the board stays exactly under the mouse, at 50 %
@@ -637,6 +641,13 @@ Graphics time per frame, High, median, in ms:
   frame. It now exchanges one word and reads the others only when that one says so.
 - **Two surfaces in one plane** (the tops of quay extensions cross) share a pixel, and the one drawn last shows. Such a pixel is found as it is
   written and computed in every frame.
+- **Lava crust** (2026-12-29) is kept like other ground, with its glow and its share of the pixel in a fourth word. Only a board with crust has it
+  (`VulkanCover.hasCrust`). Nothing in the crust moves by itself. The light of the liquid melt beside it pulses, and like every light it is computed
+  in each frame. Ground beside crust writes a zero there, because the two share the pixels of their edge.
+- **Roughness takes 126 steps**, so that one begins at 3/4, where local lights stop glinting (`lavaLighting`). With 127 steps up to 0.12 % of the
+  pixels of a lava board at night changed by more than 4/255, single ones by 112. Now none does at rest.
+- **A pan** changes the picture without the store too: on the lava board 0.08 % of the pixels by more than 4/255, at the same threshold and on the
+  edges of cracks. The kept pixels stay as they were.
 - **No gain:** rain and wet ground, perspective, the board editor, prints, field crops, walls a waterfall sprays. Shores gain less, because the
   reach of the waves is computed every frame, and so do cities, where little ground shows.
 - **Pipelines:** one more per board, two where lava crust and plain ground meet. They build in the background while the ordinary ones draw: with an

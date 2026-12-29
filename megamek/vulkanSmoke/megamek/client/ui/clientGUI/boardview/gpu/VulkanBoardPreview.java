@@ -1099,6 +1099,8 @@ public final class VulkanBoardPreview {
 
     private static void capture(VulkanBoardRenderer board, VulkanTarget target, VulkanCommands commands,
           VulkanBuffer readback, BoardScene scene, BoardCamera camera, Path path) throws IOException {
+        // The frame before the ground's store takes over may round a few pixels to the other side.
+        render(board, target, commands, readback, 0);
         var pixels = render(board, target, commands, readback, 0);
         int count = WIDTH * HEIGHT;
         var ids = new BitSet(scene.tiles().size() + 1);
