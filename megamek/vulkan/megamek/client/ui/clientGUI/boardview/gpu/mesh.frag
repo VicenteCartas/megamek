@@ -1569,7 +1569,8 @@ void main() {
     // Near vertical rock the footprint in XY degenerates. Keep water height rounding
     // from turning one face into a speckled patch of alternating dry and soaked pixels.
     float waterArea = max(abs(waterPlane.z), .28 * length(cross(wx, wy)));
-    float rush = smoothstep(.20, .78, length(waterPlane.xy) / max(1.e-9, waterArea));
+    float waterGrade = length(waterPlane.xy) / max(1.e-9, waterArea);
+    float rush = smoothstep(.20, .78, waterGrade);
 #endif
     vec3 face = visibleFace(wx, wy, V);
     vec3 slopeNormal = normalize(direction);
@@ -2107,7 +2108,10 @@ void main() {
             float wet = 1.0 - smoothstep(-.105, .225, line);
             float bar = mix(bank.x, bank.x * bank.x * bank.x, turfEdge * cut) * (1.0 - cut * (.81 - .59 * wet));
             float channel = mix(sediment, bar, smoothstep(-.21, .03, bankProfile.x));
-            sediment = mix(channel, shallow, clamp(2.0 * (bankProfile.y + 1.0), 0.0, 1.0));
+            // Quiet shallows keep their turf. A current running downhill wears its banks bare as a deeper stream
+            // does, or the turf would start in a straight line where a depth-zero hex meets the pool below.
+            float quiet = 1.0 - smoothstep(.08, .30, waterGrade);
+            sediment = mix(channel, shallow, quiet * clamp(2.0 * (bankProfile.y + 1.0), 0.0, 1.0));
         }
         float wash = sediment * smoothstep(.32, GRAVEL_UP, bedUp) * (1.0 - basalt);
         // Rapids scour the face clean. Loose stones gather on the flatter shelves.
