@@ -53,11 +53,12 @@ final class VulkanHexLabels {
     void editor(VulkanUi.Layer layer, GlyphAtlas atlas, BoardCamera camera, BoardScene scene, int width, int height,
           float scale, List<BoardScene.Tile> selected, GpuEditorPreview.Data preview) {
         for (var tile : selected) {
-            if (tile.cover().height() <= 0) { continue; }
-            float roof = tile.elevation() + tile.cover().height();
+            int levels = Math.max(tile.cover().height(), tile.cover().surface());
+            if (levels <= 0) { continue; }
+            float roof = tile.elevation() + levels;
             var point = camera.camera.project(BoardGeometry.center(tile.coords(), roof + .25f), 0, 0, width, height);
             if (point.z < 0 || point.z > 1) { continue; }
-            var text = Messages.getString("BoardEditor.derivedHeightLabel", tile.cover().height());
+            var text = Messages.getString("BoardEditor.derivedHeightLabel", levels);
             readout(layer, atlas, text, point.x, height - point.y, scale, 0xFFFFD700, 0xFF000000);
         }
         if (preview == null || preview.label().isEmpty() || scene.tile(preview.at()) == null) { return; }

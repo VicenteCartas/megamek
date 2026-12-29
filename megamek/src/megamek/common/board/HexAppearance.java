@@ -97,6 +97,11 @@ public record HexAppearance(String variant, String asset, String material, Doubl
      */
     public static final HexAppearance IMPLICIT_BRIDGE = new HexAppearance("bridge/implicit", null, null, null);
     public static final HexAppearance IMPLICIT_PILLARS = new HexAppearance("bridge/implicit-pillars", null, null, null);
+    /**
+     * A deck that is a walkable surface of the hex's authored building ({@link BuildingVolumes#decks}): its model draws
+     * it, and the rules know it from a bridge by this look ({@link megamek.common.Hex#hasSurfaceDeck}).
+     */
+    public static final HexAppearance SURFACE_DECK = new HexAppearance("bridge/surface", null, null, null);
 
     /**
      * How a pavement hex's walls and banks follow the fitted concrete outline (owner {@code "pavement"}). Cosmetic, like
@@ -579,14 +584,17 @@ public record HexAppearance(String variant, String asset, String material, Doubl
 
     /**
      * The hex's stored bridge type: TRUE for built ({@link #BUILT_BRIDGE}, {@link #PILLARS}, {@link #TRUSS},
-     * {@link #TRUSS_PILLARS}, a {@link #military} or an implicit bridge), FALSE for {@link #NATURAL_BRIDGE}, null when none
-     * is stored (the 3D board's legacy decode decides).
+     * {@link #TRUSS_PILLARS}, a {@link #military} or an implicit bridge), FALSE for {@link #NATURAL_BRIDGE} and for
+     * {@link #SURFACE_DECK}, null when none is stored (the 3D board's legacy decode decides).
      */
     public static Boolean bridgeBuilt(Map<String, HexAppearance> appearance) {
         return pillars(appearance) || truss(appearance) || military(appearance) || implicit(appearance)
               || is(appearance, BUILT_BRIDGE) ? Boolean.TRUE
-              : is(appearance, NATURAL_BRIDGE) ? Boolean.FALSE : null;
+              : is(appearance, NATURAL_BRIDGE) || surfaceDeck(appearance) ? Boolean.FALSE : null;
     }
+
+    /** Whether a hex's appearance stores a walkable surface of its authored building ({@link #SURFACE_DECK}). */
+    public static boolean surfaceDeck(Map<String, HexAppearance> appearance) { return is(appearance, SURFACE_DECK); }
 
     public HexAppearance {
         if (uid != null && (uid.isBlank() || asset == null)) { throw new IllegalArgumentException("An asset UID needs an asset path"); }

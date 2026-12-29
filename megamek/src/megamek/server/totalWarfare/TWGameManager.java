@@ -239,12 +239,14 @@ public class TWGameManager extends AbstractGameManager {
         Set<Coords> named = Set.copyOf(BuildingCollapseHandler.fallingWithTheRest(building, standing));
         standing.remove(coords);
         Board board = game.getBoard(building.getBoardId());
-        Stream.concat(Stream.of(coords), BuildingCollapseHandler.fallingWithTheRest(building, standing).stream())
-              .filter(hex -> !named.contains(hex))
+        List<IBuilding> surfaces = named.isEmpty() ? BuildingCollapseHandler.surfacesLosingTheirBuilding(board, building) : List.of();
+        Stream.concat(Stream.concat(Stream.of(coords), BuildingCollapseHandler.fallingWithTheRest(building, standing).stream())
+                    .filter(hex -> !named.contains(hex)), surfaces.stream().flatMap(surface -> surface.getCoordsList().stream()))
+              .distinct()
               .filter(hex -> {
                   List<IBuilding> both = board.getStructuresAt(hex);
                   return both.size() < 2 || both.stream().allMatch(structure -> structure.equals(building)
-                        || structure.getCurrentCF(hex, 0) <= 0);
+                        || surfaces.contains(structure) || structure.getCurrentCF(hex, 0) <= 0);
               })
               .forEach(hex -> capture.collapse(BoardLocation.of(hex, building.getBoardId())));
     }
@@ -5435,9 +5437,10 @@ public class TWGameManager extends AbstractGameManager {
                 // Is there a bridge to "catch" the unit?
                 if (nextHex.containsTerrain(Terrains.BRIDGE)) {
                     // unit will land on the bridge, if at a higher level, and the bridge exits towards the current hex,
-                    // otherwise the bridge has no effect
+                    // otherwise the bridge has no effect; a building's surface has no closed sides
                     int deckAltitude = nextHex.getLevel() + nextHex.terrainLevel(Terrains.BRIDGE_ELEV);
-                    if ((curAltitude >= deckAltitude) && nextHex.containsTerrainExit(Terrains.BRIDGE, (direction + 3) % 6)) {
+                    if ((curAltitude >= deckAltitude) && (nextHex.hasSurfaceDeck()
+                          || nextHex.containsTerrainExit(Terrains.BRIDGE, (direction + 3) % 6))) {
                         nextAltitude = Math.max(nextAltitude, deckAltitude);
                     }
                 }
@@ -10043,7 +10046,7 @@ public class TWGameManager extends AbstractGameManager {
     /**
      * Whether a unit that falls or is pushed into a hex comes onto its bridge deck: when it is over the deck of its own hex,
      * where a step from the hex it comes from leads there, or when the deck, or the way beneath it, is further down than a
-     * step.
+     * step. A building's surface catches whatever comes from over it.
      *
      * @param srcHex       the hex the unit comes from, {@code destHex} itself for a fall in place
      * @param srcElevation the elevation it comes from, measured in {@code srcHex}
@@ -10051,7 +10054,7 @@ public class TWGameManager extends AbstractGameManager {
     private static boolean comesOntoDeck(Entity entity, Hex srcHex, int srcElevation, Hex destHex) {
         int altitude = srcHex.getLevel() + srcElevation;
         boolean over = destHex.isOverDeck(altitude - destHex.getLevel());
-        if (srcHex == destHex) {
+        if ((srcHex == destHex) || (over && destHex.hasSurfaceDeck())) {
             return over;
         }
         int step = entity.calcElevation(srcHex, destHex, srcElevation, entity.climbMode());

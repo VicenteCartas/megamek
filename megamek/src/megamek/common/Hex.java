@@ -836,10 +836,10 @@ public class Hex implements Serializable {
     }
 
     /**
-     * @return True if there is pavement, a paved road or a bridge in the hex.
+     * @return True if there is pavement, a paved road or a bridge in the hex. A building's walkable surface is no bridge here.
      */
     public boolean hasPavement() {
-        if (containsAnyTerrainOf(Terrains.PAVEMENT, Terrains.BRIDGE)) {
+        if (containsTerrain(Terrains.PAVEMENT) || hasBridgeSpan()) {
             return true;
         } else {
             return hasPavedRoad();
@@ -859,10 +859,10 @@ public class Hex implements Serializable {
     }
 
     /**
-     * @return True if there is pavement, a road or a bridge in the hex.
+     * @return True if there is pavement, a road or a bridge in the hex. A building's walkable surface is none of them.
      */
     public boolean hasPavementOrRoad() {
-        return containsAnyTerrainOf(Terrains.PAVEMENT, Terrains.ROAD, Terrains.BRIDGE);
+        return containsAnyTerrainOf(Terrains.PAVEMENT, Terrains.ROAD) || hasBridgeSpan();
     }
 
     /**
@@ -894,6 +894,11 @@ public class Hex implements Serializable {
         return containsTerrain(Terrains.BRIDGE);
     }
 
+    /** Whether the hex has a bridge that leads from hex to hex, not merely a building's walkable surface. */
+    public boolean hasBridgeSpan() {
+        return hasBridge() && !hasSurfaceDeck();
+    }
+
     /** Whether something at the elevation stands on the hex's bridge deck, not on or in a building that reaches as high. */
     public boolean isOnDeck(int elevation) {
         return hasBridge() && (elevation == terrainLevel(Terrains.BRIDGE_ELEV)) && (elevation > terrainLevel(Terrains.BLDG_ELEV));
@@ -920,6 +925,19 @@ public class Hex implements Serializable {
     public boolean clearsDeck(int elevation, int height) {
         return !hasBridge() || (elevation >= terrainLevel(Terrains.BRIDGE_ELEV))
               || (elevation + height + 1 <= terrainLevel(Terrains.BRIDGE_ELEV));
+    }
+
+    /**
+     * Whether the hex's deck is a walkable surface of its authored building ({@link HexAppearance#SURFACE_DECK}), such as
+     * the bowl of a large antenna. It follows the rules of an unpaved bridge, is no road and stands on its own building.
+     */
+    public boolean hasSurfaceDeck() {
+        return hasBridge() && HexAppearance.surfaceDeck(getAppearance());
+    }
+
+    /** Whether the walkable surface over the hex goes on over the neighbour in that direction. Together they are closed. */
+    public boolean joinsSurface(Hex neighbour, int direction) {
+        return hasSurfaceDeck() && neighbour.hasSurfaceDeck() && containsTerrainExit(Terrains.BRIDGE, direction);
     }
 
     /**
@@ -1248,10 +1266,11 @@ public class Hex implements Serializable {
 
     /**
      * Whether the hex's bridge deck is CLEAR: a natural bridge ({@link HexAppearance#NATURAL_BRIDGE}) carrying no road,
-     * no rail and no mud. A built deck never is; an untyped bridge is built, as the 3D board draws it.
+     * no rail and no mud. A built deck never is, nor a building's surface; an untyped bridge is built, as the 3D board
+     * draws it.
      */
     public boolean isClearDeck() {
-        return hasBridge() && HexAppearance.bridgeBuilt(getAppearance()) == Boolean.FALSE
+        return hasBridge() && HexAppearance.bridgeBuilt(getAppearance()) == Boolean.FALSE && !hasSurfaceDeck()
               && !containsAnyTerrainOf(Terrains.BRIDGE_ROAD, Terrains.BRIDGE_MUD) && !RailRoute.deckRail(this);
     }
 

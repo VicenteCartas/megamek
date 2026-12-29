@@ -379,7 +379,8 @@ final class VulkanProps {
                             base = Math.max(base, BoardBridge.deckZ(tile));
                         }
                     }
-                    base = Math.max(base, support(supports.get(at), null, cx, cy));
+                    // Rubble and plants beneath a building's walkable surface stay on the ground.
+                    if (tile.cover().surface() <= 0) { base = Math.max(base, support(supports.get(at), null, cx, cy)); }
                     pose = BoardFeatures.authoredTransform(cx + feature.x() * BoardGeometry.hexScale(),
                           cy + feature.y() * BoardGeometry.hexScale(), base, BoardGroundCut.fitted(scene, tile, feature));
                 }

@@ -602,7 +602,7 @@ public class PathEnumerator {
         boolean needsAdjust = false;
         for (Coords coords : path.getCoordsSet()) {
             Hex hex = getGame().getBoard(path.getFinalBoardId()).getHex(coords);
-            if ((hex != null) && hex.hasBridge()) {
+            if ((hex != null) && hex.hasBridgeSpan()) {
                 if (getGame().getBoard(path.getFinalBoardId())
                              .getBridgeAt(coords)
                              .getCurrentCF(coords) >= path.getEntity()

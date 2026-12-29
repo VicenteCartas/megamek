@@ -29,7 +29,7 @@ class BoardPlaneConnectionsTest {
                 BoardTactical tactical = range(Set.of(high, low), weapon, Color.CYAN);
                 List<BoardTacticalGeometry.Triangle> connections = connections(scene, tactical.fills());
                 assertFalse(connections.isEmpty(), "Connect the actual painter at direction " + direction + ", weapon=" + weapon);
-                var step = BoardTacticalGeometry.planeStep(scene, high, Math.floorMod(1 - direction, 6));
+                var step = BoardTacticalGeometry.planeStep(scene, high, 0, Math.floorMod(1 - direction, 6), 0);
                 Vector3 edge = new Vector3(step.b()).sub(step.a());
                 boolean firstEnd = false, secondEnd = false;
                 for (var triangle : connections) {
@@ -77,6 +77,34 @@ class BoardPlaneConnectionsTest {
             assertTrue(connections(raised, deployment.snapshot().fills()).isEmpty(),
                   "Deployment already draws its own joined perimeter curtains");
         } finally { deployment.dispose(); }
+    }
+
+    /** A building's walkable surface joins across its own steps, and nothing hangs from it to the reach on the ground beside it. */
+    @Test
+    void planesOnASurfaceJoinEachOtherAndNotTheGround() {
+        Coords low = new Coords(2, 2), high = low.translated(0), ground = low.translated(3);
+        BoardScene scene = scene(low, 0);
+        var graphics = new BoardTacticalGraphics();
+        try {
+            BoardTacticalMarks.envelope(graphics, new TacticalMark.Envelope(low, 0b110110, Color.CYAN, 5));
+            BoardTacticalMarks.envelope(graphics, new TacticalMark.Envelope(high, 0b110110, Color.CYAN, 7));
+            BoardTacticalMarks.envelope(graphics, new TacticalMark.Envelope(ground, 0b110110, Color.CYAN));
+            var fills = graphics.snapshot().fills();
+            for (var fill : fills) {
+                List<BoardTacticalGeometry.Triangle> plane = new ArrayList<>();
+                assertTrue(BoardTacticalGeometry.floating(scene, fill, plane::add));
+                Coords at = BoardTacticalGeometry.anchorCoords(scene, fill.planeAnchor());
+                float z = (at.equals(low) ? 5 : at.equals(high) ? 7 : 0) * BoardGeometry.level();
+                assertTrue(plane.stream().allMatch(triangle -> Math.abs(triangle.a().z - z) < 1.01f), "At the height the move ends");
+            }
+            var walls = connections(scene, fills);
+            assertFalse(walls.isEmpty());
+            for (var wall : walls) {
+                for (Vector3 point : List.of(wall.a(), wall.b(), wall.c())) {
+                    assertTrue(point.z > 4.9f * BoardGeometry.level(), "From one step of the surface to the next only");
+                }
+            }
+        } finally { graphics.dispose(); }
     }
 
     static List<BoardTacticalGeometry.Triangle> connections(BoardScene scene, List<BoardTactical.Fill> fills) {

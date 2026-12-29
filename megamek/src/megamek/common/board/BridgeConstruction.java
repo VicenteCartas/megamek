@@ -195,7 +195,7 @@ public final class BridgeConstruction {
      *       rivers/canyons). Flat ground anchors nothing, so a flat site is never valid.
      */
     private static boolean anchorsBridge(Hex bank, Hex targetHex) {
-        if (bank.containsTerrain(Terrains.BRIDGE)) {
+        if (bank.hasBridgeSpan()) {
             return true;
         }
         return isOverWater(targetHex) ? !isOverWater(bank) : (bankSurfaceLevel(bank) > targetHex.getLevel());
@@ -457,7 +457,7 @@ public final class BridgeConstruction {
      *       span of the broken bridge that the repaired section should reconnect to).
      */
     private static boolean isSurvivingSpanToward(Hex neighbor, int direction) {
-        if (!neighbor.containsTerrain(Terrains.BRIDGE)) {
+        if (!neighbor.hasBridgeSpan()) {
             return false;
         }
         int backDirection = (direction + 3) % 6;
@@ -526,7 +526,7 @@ public final class BridgeConstruction {
      *       bridge, the hex level otherwise (for water, its surface).
      */
     private static int bankSurfaceLevel(Hex bank) {
-        if (bank.containsTerrain(Terrains.BRIDGE)) {
+        if (bank.hasBridgeSpan()) {
             return bank.getLevel() + bank.terrainLevel(Terrains.BRIDGE_ELEV);
         }
         return bank.getLevel();

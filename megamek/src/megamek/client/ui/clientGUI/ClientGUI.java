@@ -4161,14 +4161,16 @@ public class ClientGUI extends AbstractClientGUI
      * @param entity    The entity for which the movement envelope is
      * @param mvEnvData The movement envelope data
      * @param gear      The move gear, MovementDisplay.GEAR_LAND or GEAR_JUMP
+     * @param surfaces  The height of the building's walkable surface over each hex where the move ends on it
      */
-    public void showMovementEnvelope(Entity entity, Map<Coords, Integer> mvEnvData, int gear) {
+    public void showMovementEnvelope(Entity entity, Map<Coords, Integer> mvEnvData, int gear,
+          Map<Coords, Integer> surfaces) {
         movementEnvelopeHandler.setMovementEnvelope(mvEnvData,
               entity.getBoardId(),
               entity.getWalkMP(),
               entity.getRunMP(),
               entity.getAnyTypeMaxJumpMP(),
-              gear);
+              gear, surfaces);
     }
 
     /**

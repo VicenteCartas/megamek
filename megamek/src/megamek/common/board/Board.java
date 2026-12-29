@@ -169,6 +169,7 @@ public class Board implements Serializable {
      * Building data structures.
      */
     private final Vector<IBuilding> buildings = new Vector<>();
+    private boolean walkableSurfaces;
     private transient Hashtable<Coords, IBuilding> bldgByCoords = new Hashtable<>();
 
     protected transient Vector<BoardListener> boardListeners = new Vector<>();
@@ -477,26 +478,32 @@ public class Board implements Serializable {
     }
 
     /**
-     * Closes building connections beyond the finished game or preview map. Call only after all sheets and rotations
-     * have been assembled, before publishing the board. Source sheets and editor documents retain their authored exits.
+     * Closes the connections of buildings and their walkable surfaces beyond the finished game or preview map, and joins
+     * the parts of one building that came with several sheets ({@link BuildingVolumes#joinParts}). Call only after all
+     * sheets and rotations have been assembled, before publishing the board. Source sheets and editor documents retain
+     * their authored exits.
      * No building is rebuilt: removing off-board exits changes neither its membership nor its current damage.
      */
     public void closeOffBoardBuildingExits() {
+        BuildingVolumes.joinParts(this);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 Hex hex = getHex(x, y);
-                Terrain building = hex == null ? null : hex.getTerrain(Terrains.BUILDING);
-                if (building == null || (building.getExits() & ~63) != 0) {
-                    // Legacy values above the six directional bits select artwork, not connections.
-                    continue;
-                }
-                int exits = building.getExits();
-                for (int direction = 0; direction < 6; direction++) {
-                    if (!contains(Coords.xInDir(x, y, direction), Coords.yInDir(x, y, direction))) {
-                        exits &= ~(1 << direction);
+                if (hex == null) { continue; }
+                for (Terrain structure : new Terrain[] { hex.getTerrain(Terrains.BUILDING),
+                                                         hex.hasSurfaceDeck() ? hex.getTerrain(Terrains.BRIDGE) : null }) {
+                    if (structure == null || (structure.getExits() & ~63) != 0) {
+                        // Legacy values above the six directional bits select artwork, not connections.
+                        continue;
                     }
+                    int exits = structure.getExits();
+                    for (int direction = 0; direction < 6; direction++) {
+                        if (!contains(Coords.xInDir(x, y, direction), Coords.yInDir(x, y, direction))) {
+                            exits &= ~(1 << direction);
+                        }
+                    }
+                    structure.setExits(exits);
                 }
-                building.setExits(exits);
             }
         }
     }
@@ -507,6 +514,7 @@ public class Board implements Serializable {
     protected void initializeAll(final @Nullable List<String> errors) {
         // Initialize all buildings.
         buildings.removeAllElements();
+        walkableSurfaces = false;
         if (bldgByCoords == null) {
             bldgByCoords = new Hashtable<>();
         } else {
@@ -1833,6 +1841,11 @@ public class Board implements Serializable {
               : getBuildingsAt(coords).stream().filter(building -> building.getBldgClass() == IBuilding.BRIDGE).findFirst().orElse(null);
     }
 
+    /** Whether the board was given a walkable surface of an authored building ({@link Hex#hasSurfaceDeck}), standing or not. */
+    public boolean hasWalkableSurfaces() {
+        return walkableSurfaces;
+    }
+
     /**
      * The structure that carries what is at the elevation: the deck for something on or over it ({@link Hex#isOverDeck}),
      * otherwise the building ({@link #getBuildingAt(Coords)}); null beneath a deck with no building.
@@ -1952,6 +1965,11 @@ public class Board implements Serializable {
         int type = curHex.terrainLevel(Terrains.BUILDING);
         type = Math.max(type, curHex.terrainLevel(Terrains.BRIDGE));
         type = Math.max(type, curHex.terrainLevel(Terrains.FUEL_TANK));
+
+        // The deck and the building of one authored model leave a ruin each, whichever falls first.
+        if (curHex.getBuildingReference() != null) {
+            curHex.ruinStructure(deck);
+        }
 
         // The structure's terrains leave the hex for its ruin under rubble that matches the building type: a destroyed
         // bridge section drops its field-repair badge and the road and rail on its deck with it, and per TW 176 a
@@ -2192,8 +2210,8 @@ public class Board implements Serializable {
      */
     public void setBridgeCF(int value) {
         for (IBuilding bldg : buildings) {
-            // The building under a bridge is none.
-            if (bldg.getBldgClass() != IBuilding.BRIDGE) {
+            // Neither the building under a bridge nor the walkable surface of an authored building is one.
+            if (bldg.getBldgClass() != IBuilding.BRIDGE || bldg instanceof BuildingTerrain terrain && terrain.isSurface()) {
                 continue;
             }
             for (Enumeration<Coords> coords = bldg.getCoords(); coords.hasMoreElements(); ) {
@@ -2796,7 +2814,10 @@ public class Board implements Serializable {
      * index of the building list, kept with the list here: the add walks the building's own hexes and nothing more.
      */
     private void addBuildingToBoard(IBuilding bldg, @Nullable BuildingIndex index) {
-        if (bldg instanceof BuildingTerrain terrain) { terrain.reconcileTerrainData(this); }
+        if (bldg instanceof BuildingTerrain terrain) {
+            terrain.reconcileTerrainData(this);
+            walkableSurfaces |= terrain.isSurface();
+        }
         int existing = index == null ? buildings.indexOf(bldg) : index.positions.getOrDefault(bldg, -1);
         if (existing < 0) {
             buildings.addElement(bldg);

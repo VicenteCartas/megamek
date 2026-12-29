@@ -199,7 +199,7 @@ final class VulkanFallClock {
             var tile = scene.tile(at);
             if (tile == null) { continue; }
             var standing = tile.features().stream().filter(f -> f.kind() != BoardScene.FeatureKind.BUILDING
-                  && f.kind() != BoardScene.FeatureKind.FUEL_TANK && !"bridge".equals(f.asset())
+                  && f.kind() != BoardScene.FeatureKind.FUEL_TANK && !"bridge".equals(f.asset()) && !GpuAuthoredBuilding.share(f)
                   && !(BoardRail.route(f) && RailRoute.onDeck(f.decoration()))).toList();
             if (standing.size() == tile.features().size()) { continue; }
             if (tiles == null) { tiles = new ArrayList<>(scene.tiles()); }

@@ -392,10 +392,10 @@ public class BoardClusterTracker {
         }
     }
 
-    /** Whether the hex has a bridge that bears the unit. */
+    /** Whether the hex has a bridge that bears the unit. A building's surface leads nowhere: routes run beneath it. */
     private static boolean carriesBridge(Board board, Coords coords, Entity entity) {
         Hex hex = board.getHex(coords);
-        return hex.hasBridge() && (entity.getWeight() <= board.getBridgeAt(coords).getCurrentCF(coords));
+        return hex.hasBridgeSpan() && (entity.getWeight() <= board.getBridgeAt(coords).getCurrentCF(coords));
     }
 
     /**

@@ -56,7 +56,9 @@ record UnitPlacement(Vector3 position, float facing, UnitMotion.Sample sample, U
     /** Snap dry ground in place. Return the bridge lift to add after any elevator and roof offsets. */
     static float ground(BoardScene scene, BoardScene.Tile tile, BoardScene.Tile underfoot, Vector3 position,
           boolean airborne, Function<Coords, BoardBridge.Shape> bridges) {
-        float deckLift = airborne ? 0 : BoardBridge.unitLift(scene, underfoot, position, bridges);
+        float deckLift = BoardBridge.surfaceLift(underfoot, position, airborne, bridges);
+        if (deckLift != 0) { return deckLift; }
+        deckLift = airborne ? 0 : BoardBridge.unitLift(scene, underfoot, position, bridges);
         if (deckLift == 0 && tile != null && tile.waterDepth() == 0 && !tile.frozen() && !airborne
               && MathUtils.isEqual(position.z, tile.elevation() * BoardGeometry.level())) {
             position.z = BoardGeometry.groundZ(tile);

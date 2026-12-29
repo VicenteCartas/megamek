@@ -285,6 +285,40 @@ horizontal sections of the solids, preserving courtyards. The renderer slices th
 into hex-owned pieces. Outer visual overhangs belong to their nearest occupied hex and disappear with it. Derived
 meshes are never serialized.
 
+### Walkable surfaces
+
+A structural GLB can also define a surface to stand on with only air beneath it, such as a big antenna dish. Each hex it
+covers by at least half stores a `bridge` component, whose `height` is the area mean of the surface over the hex, rounded to
+the nearest level above that hex's ground. Its look is what tells it from a bridge:
+
+```json
+{
+  "at": [7, 6], "elevation": 3,
+  "components": {
+    "bridge": {
+      "weight": "medium", "cf": 60, "height": 7, "connections": ["se", "s", "sw"],
+      "appearance": { "variant": "bridge/surface" }
+    }
+  },
+  "structure": { "id": "hpg-instance", "anchor": [5, 6] }
+}
+```
+
+A hex over the building's own roof has both components, `building` and `bridge`; a surface at or below the roof is ignored
+there. Weight and CF are those of the placement's building hexes, armor is 0. The surface is a structure of the bridge class
+with its own CF: it carries its own units, collapses hex by hex like a bridge and leaves its own ruin. All of it falls once more
+than half of its building's hexes are gone. Unlike a bridge it is no pavement and its rim is open to any step or fall. It is
+closed: it blocks the lines of sight that pass through it, and a jump, a flight or a death from above reaches its other side
+only by way of a hex without it. It carries no roads, rails or repairs. A bridge that meets it stays a structure of its own.
+
+`connections` run to the placement's other surface hexes, also to those its model has beyond the sheet's edge, as a
+building's do. Sheets that each hold a part of one model therefore join into one structure, though every sheet has its own
+placement. On the finished map those placements become one, and the connections beyond its edge are closed.
+
+A board keeps the heights it was saved with. After a model's volumes or surfaces change, bake its boards again:
+`java megamek.utilities.BuildingBaker FILE.board2...` does what the editor does when it places the building and prints how
+many hexes changed.
+
 ### Flags
 
 `scenery/flag` is one generated visual `prop` (stable UID `clothflg`). It uses the ordinary

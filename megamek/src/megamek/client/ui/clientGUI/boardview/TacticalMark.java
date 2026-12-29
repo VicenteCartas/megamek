@@ -23,8 +23,13 @@ import megamek.common.units.VTOL;
  * by direction ({@code borders}).
  */
 public sealed interface TacticalMark {
-    /** One hex of where a unit can move, banded in its movement colour. */
-    record Envelope(Coords coords, int borders, Color color) implements TacticalMark { }
+    /**
+     * One hex of where a unit can move, banded in its movement colour; {@code height} is that of a building's walkable
+     * surface over the hex where the move ends on it, else 0.
+     */
+    record Envelope(Coords coords, int borders, Color color, int height) implements TacticalMark {
+        public Envelope(Coords coords, int borders, Color color) { this(coords, borders, color, 0); }
+    }
 
     /** One hex of a weapon range bracket ({@code RangeType}); also the plain highlight of picked hexes. */
     record WeaponRange(Coords coords, int borders, int bracket) implements TacticalMark { }

@@ -202,15 +202,17 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
      * building, else the hex's own CF; 0 for industry), a wall's weight, which decides its look ({@code wallWeight},
      * {@link megamek.common.board.TilesetScenery#buildingWeight}; 0 for no wall), and height in levels.
      * A missing share of an authored building retains its former height to bound the exposed interior next door.
+     * {@code surface}: how many levels above the hex the authored building's walkable surface lies, negative once it
+     * fell, 0 for none.
      */
     record Cover(int woods, boolean jungle, int structure, int exits, int cf, int wallWeight, int height,
           megamek.common.board.BuildingInteriors interiors, megamek.common.board.BuildingVolumes.Reference reference,
-          int collapsedHeight) {
+          int collapsedHeight, int surface) {
         Cover {
         }
 
         Cover(int woods, boolean jungle, int structure, int exits, int cf, int wallWeight, int height) {
-            this(woods, jungle, structure, exits, cf, wallWeight, height, megamek.common.board.BuildingInteriors.YES, null, 0);
+            this(woods, jungle, structure, exits, cf, wallWeight, height, megamek.common.board.BuildingInteriors.YES, null, 0, 0);
         }
         static final int FUEL_TANK = 6;
         static final int INDUSTRIAL = 7;
@@ -219,7 +221,17 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
         /** The cover as far as it shapes the ground: without the construction factor and the woods, which change in play. */
         Cover shaping() {
             return cf == 0 && woods == 0 && !jungle ? this
-                  : new Cover(0, false, structure, exits, 0, wallWeight, height, interiors, reference, collapsedHeight);
+                  : new Cover(0, false, structure, exits, 0, wallWeight, height, interiors, reference, collapsedHeight, surface);
+        }
+
+        /** The share of an authored building that stood here has collapsed; a hex only its surface covers had none. */
+        boolean collapsed() { return reference != null && structure == 0 && collapsedHeight > 0; }
+
+        private static int surface(megamek.common.Hex hex) {
+            if (!megamek.common.board.HexAppearance.surfaceDeck(hex.getAppearance())) { return 0; }
+            if (hex.hasBridge()) { return hex.terrainLevel(Terrains.BRIDGE_ELEV); }
+            var fallen = hex.getRuin(Terrains.BRIDGE_ELEV);
+            return fallen == null ? 0 : -fallen.getLevel();
         }
 
         static Cover capture(megamek.common.Hex hex, megamek.common.units.IBuilding building, Coords coords) {
@@ -232,7 +244,7 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
                       hex.terrainLevel(Terrains.BUILDING) == megamek.common.enums.BuildingType.WALL.getTypeValue()
                             ? megamek.common.board.TilesetScenery.buildingWeight(hex) : 0,
                       hex.terrainLevel(Terrains.BLDG_ELEV), megamek.common.board.BuildingInteriors.resolve(hex),
-                      hex.getBuildingReference(), 0);
+                      hex.getBuildingReference(), 0, surface(hex));
             }
             if (hex.containsTerrain(Terrains.FUEL_TANK)) {
                 return new Cover(woods, jungle, FUEL_TANK, hex.getTerrain(Terrains.FUEL_TANK).getExits() & 63,
@@ -245,7 +257,7 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
             }
             return woods == 0 && hex.getBuildingReference() == null ? NONE
                   : new Cover(woods, jungle, 0, 0, 0, 0, 0, megamek.common.board.BuildingInteriors.YES,
-                        hex.getBuildingReference(), hex.getBuildingReference() == null ? 0 : hex.originalBuildingHeight());
+                        hex.getBuildingReference(), hex.getBuildingReference() == null ? 0 : hex.originalBuildingHeight(), surface(hex));
         }
     }
 
@@ -665,7 +677,8 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
         /** Scatter and decorative props burn; bridges and rail markers are PROP features too, but surviving game terrain. */
         private static boolean survivesScorch(Feature feature) {
             return feature.kind() != FeatureKind.SCATTER
-                  && (feature.kind() != FeatureKind.PROP || feature.asset().equals("bridge") || BoardRail.route(feature));
+                  && (feature.kind() != FeatureKind.PROP || feature.asset().equals("bridge") || BoardRail.route(feature)
+                        || GpuAuthoredBuilding.share(feature));
         }
 
         /**
@@ -893,6 +906,7 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
             return this == other || coords.equals(other.coords) && ground.equals(other.ground)
                   && barren == other.barren && features.equals(other.features)
                   && cover.exits() == other.cover.exits()
+                  && cover.surface() == other.cover.surface()
                   && cover.interiors() == other.cover.interiors() && java.util.Objects.equals(cover.reference(), other.cover.reference())
                   && BoardWall.family(this) == BoardWall.family(other);
         }
@@ -1382,9 +1396,9 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
             return new Collapse(old.coords(), old, hit == null ? 0 : hit.strength(), hit == null ? null : hit.from(), loads);
         }
 
-        /** Whether the tile holds what can come down: a building, a fuel tank or a bridge span, not its ruin. */
+        /** Whether the tile holds what can come down: a building or its surface, a fuel tank or a bridge span, not its ruin. */
         static boolean structure(Tile tile) {
-            return tile.cover().structure() > 0 && tile.cover().structure() != Cover.INDUSTRIAL
+            return tile.cover().structure() > 0 && tile.cover().structure() != Cover.INDUSTRIAL || tile.cover().surface() > 0
                   || tile.features().stream().anyMatch(feature -> "bridge".equals(feature.asset()) && !feature.ruined());
         }
 

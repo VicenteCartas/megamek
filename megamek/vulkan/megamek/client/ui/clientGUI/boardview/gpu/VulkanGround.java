@@ -156,9 +156,10 @@ final class VulkanGround {
                 }
             }
             var shape = prepared.bridgeShapes().get(owner);
-            if (shape != null) {
+            var deck = prepared.bridges().get(owner);
+            if (shape != null && deck != null) {
                 sink.bridge(true);
-                bridge(sink, tile, shape, prepared.bridges().get(owner), false);
+                bridge(sink, tile, shape, deck, false);
                 sink.bridge(false);
             }
             for (var boulder : surface.relief.boulders()) { sink.boulder(owner, boulder); }

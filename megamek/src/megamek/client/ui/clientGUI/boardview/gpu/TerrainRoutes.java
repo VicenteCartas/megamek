@@ -20,7 +20,11 @@ final class TerrainRoutes {
     record RoadPatch(GpuRoads.Patch patch, GpuRoads.MaskData mask,
           List<BoardTacticalGeometry.Triangle> triangles, boolean flat, BoardScene.Tile source, BoardSurface surface) { }
 
-    /** Shared carriageways, paint and rail supports. Classic natural decks use a full hex cap. */
+    /**
+     * Shared carriageways, paint and rail supports. Classic natural decks use a full hex cap. A shape without a deck in
+     * {@code bridges} is the walkable surface of an authored building: its model draws it, the shape only carries what
+     * stands and lies on it.
+     */
     record Infrastructure(Map<Coords, List<RoadPatch>> roads, Map<Coords, BoardBridge.Deck> bridges,
           Map<Coords, BoardBridge.Shape> bridgeShapes, Map<GpuAuthoredBuilding.Layout, GpuAuthoredBuilding.Prepared> authored) { }
 
@@ -213,7 +217,12 @@ final class TerrainRoutes {
                 }
             }
         }
-        return new Infrastructure(roads, bridges, bridgeShapes, GpuAuthoredBuilding.prepare(scene, chunkTiles));
+        var authored = GpuAuthoredBuilding.prepare(scene, chunkTiles);
+        authored.values().forEach(share -> {
+            var shape = share.shape();
+            if (shape != null) { bridgeShapes.put(share.layout().cell(), shape); }
+        });
+        return new Infrastructure(roads, bridges, bridgeShapes, authored);
     }
 
     /**

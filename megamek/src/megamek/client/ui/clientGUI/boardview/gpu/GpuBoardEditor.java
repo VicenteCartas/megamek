@@ -1681,7 +1681,7 @@ final class GpuBoardEditor {
             boolean destroyed = snapshot.destroyed().contains(component.id());
             String id = COMPONENT_ROW + component.id();
             layerCommands.put(id, () -> send(Action.COMPONENT, component.id()));
-            var row = new UiTree.Node(id, component.label()).icon(layerIcon(component)).tooltip(codes(component))
+            var row = new UiTree.Node(id, label(component)).icon(layerIcon(component)).tooltip(codes(component))
                   .detail(component.id().equals("ground") ? UiKit.text("GpuBoard.map.level", snapshot.elevation())
                         : destroyed ? UiKit.text("BoardEditor.destroyed") : null)
                   .children(objectRows(snapshot.objects().stream().filter(object -> !snapshot.grouped(object)
@@ -1795,11 +1795,18 @@ final class GpuBoardEditor {
         else { component(); }
         inspectorScroll.validate(); inspectorScroll.setScrollY(scroll);
     }
+    /** Whether the hex's bridge is the walkable surface of an authored building, which is no bridge to the author. */
+    private boolean upperSurface(BoardEditorBlueprint.Component component) {
+        return component.id().equals("bridge") && megamek.common.board.HexAppearance.surfaceDeck(snapshot.appearance());
+    }
+    private String label(BoardEditorBlueprint.Component component) {
+        return upperSurface(component) ? UiKit.text("BoardEditor.upperSurface") : component.label();
+    }
     private void component() {
         var definition = blueprint.component(snapshot.component());
         // Edit only shows components that have a row in Layers; absent terrain has no inspector controls.
         if (!listed(definition)) { return; }
-        heading(definition.label());
+        heading(label(definition));
         boolean destroyed = snapshot.destroyed().contains(definition.id());
         if (destroyed || STRUCTURES.contains(definition.id()) && snapshot.property(definition.present().getFirst()) != null) {
             destroyedRow(destroyed);
@@ -1815,6 +1822,12 @@ final class GpuBoardEditor {
         // A destroyed structure keeps its look and settings in its ruin, as a game leaves it: nothing to edit until it
         // stands again.
         if (destroyed) { return; }
+        // Height, construction and connections of a building's surface are the building's.
+        if (upperSurface(definition)) {
+            text(UiKit.text("BoardEditor.upperSurface.hint", snapshot.property("bridge_elev").value()));
+            detail.add(button(UiKit.text("BoardEditor.selectStructure"), () -> send(Action.SELECT_STRUCTURE))).growX().row();
+            return;
+        }
         if (definition.id().equals("ground")) {
             number(UiKit.text("BoardEditor.groundLevelLabel"), snapshot.elevation(), -10, 30, 1, Action.ELEVATION, "");
         }

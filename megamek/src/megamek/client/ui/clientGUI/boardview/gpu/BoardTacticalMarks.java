@@ -30,6 +30,7 @@ import megamek.client.ui.tileset.HexTileset;
 import megamek.client.ui.util.FontHandler;
 import megamek.client.ui.util.StringDrawer;
 import megamek.client.ui.util.UIUtil;
+import megamek.common.Hex;
 import megamek.common.Player;
 import megamek.common.SpecialHexDisplay;
 import megamek.common.board.Board;
@@ -102,7 +103,7 @@ final class BoardTacticalMarks {
             BoardTacticalGraphics.draw(graphics, BoardTactical.Playback.HIDE_DURING_MOVEMENT, local -> {
                 hexes(local, view.getHighlightedEntityHexes(), hex -> outline(hex, UIUtil.uiGreen(), 2));
                 if (view.getHighlightedHex() != null) {
-                    hexes(local, List.of(view.getHighlightedHex()), hex -> ring(hex, view.getHighlightColor(), 2));
+                    hex(local, view.getHighlightedHex(), underfoot(view), hex -> ring(hex, view.getHighlightColor(), 2));
                 }
                 demolitionHighlights(local, view);
             });
@@ -142,6 +143,14 @@ final class BoardTacticalMarks {
         } finally {
             graphics.dispose();
         }
+    }
+
+    /** The height of the highlighted hex's walkable surface where the selected unit stands on it, else 0. */
+    private static int underfoot(BoardClientState view) {
+        Hex hex = view.getBoard().getHex(view.getHighlightedHex());
+        Entity unit = view.getSelectedEntity();
+        return hex.hasSurfaceDeck() && unit != null && view.getHighlightedHex().equals(unit.getPosition())
+              && hex.isOnDeck(unit.getElevation()) ? unit.getElevation() : 0;
     }
 
     private static List<BoardTactical.GroundRun> declaredRuns(BoardTacticalGraphics graphics, BoardClientState view) {
@@ -196,13 +205,16 @@ final class BoardTacticalMarks {
     /** {@code painter} on each hex's annotation plane, about its centre. */
     private static void hexes(BoardTacticalGraphics graphics, Iterable<Coords> hexes,
           Consumer<BoardTacticalGraphics> painter) {
-        for (Coords coords : hexes) {
-            BoardTacticalGraphics local = BoardTacticalGraphics.onHexPlane(graphics, coords);
-            try {
-                painter.accept(local);
-            } finally {
-                local.dispose();
-            }
+        for (Coords coords : hexes) { hex(graphics, coords, 0, painter); }
+    }
+
+    private static void hex(BoardTacticalGraphics graphics, Coords coords, int height,
+          Consumer<BoardTacticalGraphics> painter) {
+        BoardTacticalGraphics local = BoardTacticalGraphics.onHexPlane(graphics, coords, height);
+        try {
+            painter.accept(local);
+        } finally {
+            local.dispose();
         }
     }
 
@@ -584,7 +596,7 @@ final class BoardTacticalMarks {
     static void envelope(BoardTacticalGraphics graphics, TacticalMark.Envelope envelope) {
         Color color = envelope.color();
         Color band = TacticalStyle.withAlpha(color, TacticalStyle.ENVELOPE_BAND_OPACITY);
-        hexes(graphics, List.of(envelope.coords()), hex -> {
+        hex(graphics, envelope.coords(), envelope.height(), hex -> {
             hex.setStroke(TacticalStyle.ENVELOPE_LINE_STROKE);
             eachSide(envelope.borders(), TacticalStyle.ENVELOPE_BAND_WIDTH,
                   TacticalStyle.ENVELOPE_LINE_THICKNESS / 2, run -> {

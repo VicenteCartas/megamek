@@ -1523,7 +1523,9 @@ final class GpuBoardSource implements BoardSource {
                 float floor = Math.max(unit.location().elevation(),
                       Math.min(last.elevation(), before.elevation() + before.cover().height()));
                 float height = before.features().stream().filter(feature -> "bridge".equals(feature.asset()))
-                      .map(feature -> before.elevation() + feature.elevation()).findFirst().orElse(floor);
+                      .map(feature -> before.elevation() + feature.elevation()).findFirst()
+                      .orElse(BoardBridge.onSurface(before, last.elevation() * BoardGeometry.level())
+                            ? before.elevation() + before.cover().surface() : floor);
                 // A step turns nothing: it faces as it did, forward or backing onto it.
                 on = new BoardScene.Waypoint(collapse.coords(), height, last.facing(), last.proneCause(), last.aeroState(),
                       unit.location().footprint(), last.form(), last.fallSide(), last.hullDown());

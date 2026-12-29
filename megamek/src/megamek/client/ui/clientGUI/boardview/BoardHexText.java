@@ -156,7 +156,8 @@ public record BoardHexText(String text, int baseline, Font font, int argb, boole
                   structure(type, level), 0, font_elev, color, false,
                   level == roof && lines.stream().noneMatch(above -> above.elevation() > 0) ? Math.max(0, level) : 0));
             if (hex.containsTerrain(Terrains.BRIDGE)) {
-                structureLine.accept(Messages.getString("BoardView1.hexType.bridge"),
+                structureLine.accept(Messages.getString("BoardView1.hexType."
+                      + (hex.hasSurfaceDeck() ? "upperSurface" : "bridge")),
                       hex.terrainLevel(Terrains.BRIDGE_ELEV));
             }
             if (hex.containsTerrain(Terrains.BUILDING)) {

@@ -47,7 +47,7 @@ final class BoardTacticalGeometry {
     static final float HEX_PLANE_CLEARANCE = .65f;
 
     record Triangle(Vector3 a, Vector3 b, Vector3 c, int argb) { }
-    private record PlaneFill(Coords coords, int argb, BoardTactical.Playback playback) { }
+    private record PlaneFill(Coords coords, boolean raised, int argb, BoardTactical.Playback playback) { }
 
     /** A shared hex edge descending from one annotation plane to the neighboring plane. */
     record PlaneStep(Vector3 a, Vector3 b, float bottom, Coords neighbor) {
@@ -620,7 +620,7 @@ final class BoardTacticalGeometry {
     static boolean floating(BoardScene scene, BoardTactical.Fill fill, Consumer<Triangle> destination) {
         Coords coords = anchorCoords(scene, fill.planeAnchor());
         if (coords == null) { return false; }
-        float z = floatingZ(scene, coords);
+        float z = floatingZ(scene, coords, fill.planeHeight());
         for (Triangle triangle : flat(fill)) {
             Vector3 a = world(triangle.a()), b = world(triangle.b()), c = world(triangle.c());
             a.z = z; b.z = z; c.z = z;
@@ -637,36 +637,49 @@ final class BoardTacticalGeometry {
         return BoardGeometry.surfaceZ(scene.tile(coords)) + HEX_PLANE_CLEARANCE;
     }
 
-    /** Only the higher owner emits a connector; board edges and equal-height neighbors have none. */
-    static PlaneStep planeStep(BoardScene scene, Coords coords, int edge) {
+    /** The plane {@code height} levels above the hex, for what lies on a building's walkable surface; 0 for the hex's own. */
+    private static float floatingZ(BoardScene scene, Coords coords, int height) {
+        return height == 0 ? floatingZ(scene, coords)
+              : (scene.tile(coords).elevation() + height) * BoardGeometry.level() + HEX_PLANE_CLEARANCE;
+    }
+
+    /**
+     * Only the higher owner emits a connector; board edges and equal-height neighbors have none. {@code height} and
+     * {@code beside} are the two planes' own above their hexes.
+     */
+    static PlaneStep planeStep(BoardScene scene, Coords coords, int height, int edge, int beside) {
         Coords neighbor = coords.translated(BoardGeometry.edgeDirection(edge));
         if (scene.tile(neighbor) == null) { return null; }
-        float top = floatingZ(scene, coords), bottom = floatingZ(scene, neighbor);
+        float top = floatingZ(scene, coords, height), bottom = floatingZ(scene, neighbor, beside);
         if (top <= bottom) { return null; }
         Vector3 a = BoardGeometry.corner(coords, 0, edge), b = BoardGeometry.corner(coords, 0, edge + 1);
         a.z = top; b.z = top;
         return new PlaneStep(a, b, bottom, neighbor);
     }
 
-    /** Join matching captured bands only where they both reach their common hex edge. */
+    /** Join matching captured bands only where they both reach their common hex edge, both raised or both on the ground. */
     static void connectPlanes(BoardScene scene, List<BoardTactical.Fill> fills, Consumer<Triangle> destination) {
         Map<PlaneFill, Area> areas = new LinkedHashMap<>();
+        Map<PlaneFill, Integer> heights = new HashMap<>();
         for (BoardTactical.Fill fill : fills) {
             // Deployment owns its perimeter curtains and omits these per-hex fills from the plane pass.
             if (BoardDeploymentGeometry.isZone(fill)) { continue; }
             Coords coords = anchorCoords(scene, fill.planeAnchor());
             if (coords != null) {
-                areas.computeIfAbsent(new PlaneFill(coords, fill.argb(), fill.playback()), ignored -> new Area())
-                      .add(new Area(fill.shape()));
+                PlaneFill plane = new PlaneFill(coords, fill.planeHeight() != 0, fill.argb(), fill.playback());
+                areas.computeIfAbsent(plane, ignored -> new Area()).add(new Area(fill.shape()));
+                heights.put(plane, fill.planeHeight());
             }
         }
         for (var entry : areas.entrySet()) {
             PlaneFill owner = entry.getKey();
             for (int edge = 0; edge < 6; edge++) {
-                PlaneStep step = planeStep(scene, owner.coords(), edge);
-                if (step == null) { continue; }
-                Area neighbor = areas.get(new PlaneFill(step.neighbor(), owner.argb(), owner.playback()));
+                PlaneFill beside = new PlaneFill(owner.coords().translated(BoardGeometry.edgeDirection(edge)), owner.raised(),
+                      owner.argb(), owner.playback());
+                Area neighbor = areas.get(beside);
                 if (neighbor == null) { continue; }
+                PlaneStep step = planeStep(scene, owner.coords(), heights.get(owner), edge, heights.get(beside));
+                if (step == null) { continue; }
                 List<float[]> first = planeIntervals(entry.getValue(), owner.coords(), step);
                 List<float[]> second = planeIntervals(neighbor, step.neighbor(), step);
                 for (float[] a : first) {

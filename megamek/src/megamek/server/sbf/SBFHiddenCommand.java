@@ -141,7 +141,7 @@ final class SBFHiddenCommand extends ServerCommand {
             return false;
         }
         Hex hex = game.getHex(location);
-        if (hex == null || hex.isClear() || hex.hasPavementOrRoad() || hex.hasBridge()) {
+        if (hex == null || hex.isClear() || hex.hasPavementOrRoad()) {
             return false;
         }
         if (hex.terrainLevel(Terrains.WATER) > 0) {

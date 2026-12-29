@@ -154,6 +154,14 @@ over the roof parts keyed `GeneratedMesh.ROOF_DECK`): a vault's sheeting, a rais
 lights are other parts and never raise it. The lift is looks only, at most half a level, and fades out within a quarter
 level of the roof's game height. A unit on an authored building stands at the game's height, its volumes' top.
 
+A unit on a walkable surface of an authored model (`docs/board2-format.md`) stands on the drawn sheet at its own place,
+not at the hex's level (`BoardBridge#surfaceLift`); outlines and the envelope lie at the level. No bridge, pylons or road
+of ours are drawn: the model draws the surface itself, each hex's share by the placement that owns the hex. When only the
+surface of a hex falls, the share above the roof goes; when only the building falls, the share below does. Both are cut a
+tenth of a level above the roof (`ROOF_CUT`) and the cut stays open, so a part that dips below that height stands on after
+its surface has fallen. The Tactical View shows the surface with its height, as it shows a bridge, instead of the roof
+beneath it.
+
 Industrial pointer selection passes through equipment to the underlying terrain in both camera presentations,
 as it does for foliage. Physical effects still hit the equipment's authored triangles. Industrial shells never
 receive occupant fading or hover cutouts, including when a real building coexists in the same hex. The renderer

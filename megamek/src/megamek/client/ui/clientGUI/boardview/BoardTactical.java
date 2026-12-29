@@ -116,9 +116,12 @@ public record BoardTactical(List<Fill> fills, List<Label> labels, List<Wall> wal
         }
     }
 
-    /** A plane anchor places any shape on its owner hex's flat annotation plane; null follows the terrain. */
+    /**
+     * A plane anchor places any shape on its owner hex's flat annotation plane, {@code planeHeight} levels above the hex;
+     * null follows the terrain.
+     */
     public record Fill(List<Contour> contours, int winding, int argb, Playback playback, HexBorder border,
-          Point planeAnchor) {
+          Point planeAnchor, int planeHeight) {
         public Fill(List<Contour> contours, int winding, int argb) {
             this(contours, winding, argb, Playback.LIVE);
         }
@@ -129,6 +132,10 @@ public record BoardTactical(List<Fill> fills, List<Label> labels, List<Wall> wal
 
         public Fill(List<Contour> contours, int winding, int argb, Playback playback, HexBorder border) {
             this(contours, winding, argb, playback, border, null);
+        }
+
+        public Fill(List<Contour> contours, int winding, int argb, Playback playback, HexBorder border, Point planeAnchor) {
+            this(contours, winding, argb, playback, border, planeAnchor, 0);
         }
 
         public Fill {

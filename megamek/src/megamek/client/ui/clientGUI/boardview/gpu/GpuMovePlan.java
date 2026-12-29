@@ -3319,14 +3319,22 @@ final class GpuMovePlan implements AutoCloseable {
         return (length == 0) ? path.getEntity().getElevation() : path.getStep(length - 1).getElevation();
     }
 
-    /** Interpret only building surfaces as a requested floor; other terrain keeps the normal hex-click behavior. */
+    /**
+     * Interpret only building surfaces as a requested floor; other terrain keeps the normal hex-click behavior. So does a
+     * walkable surface over the hex: the climb mode says whether the unit goes up on it, and one that can't goes beneath.
+     */
     private @Nullable Integer floorElevation(@Nullable Coords coords, int boardId, float pointedZ) {
         if (coords == null || !Float.isFinite(pointedZ)
               || !source.currentView().game.hasBoardLocation(coords, boardId)) {
             return null;
         }
         Hex hex = source.currentView().game.getBoard(boardId).getHex(coords);
-        return hex.containsTerrain(Terrains.BUILDING) ? GpuLosResult.pointedLevel(pointedZ) - hex.getLevel() : null;
+        int elevation = GpuLosResult.pointedLevel(pointedZ) - hex.getLevel();
+        if (hex.hasSurfaceDeck() && elevation >= hex.terrainLevel(Terrains.BRIDGE_ELEV)) {
+            return null;
+        }
+        return hex.containsTerrain(Terrains.BUILDING) ? Integer.valueOf(elevation)
+              : hex.hasSurfaceDeck() && !hex.containsTerrain(Terrains.WATER) ? Integer.valueOf(0) : null;
     }
 
     private List<Step> pinned(MovePath path) {

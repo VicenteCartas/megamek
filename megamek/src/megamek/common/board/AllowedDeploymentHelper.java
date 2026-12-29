@@ -297,7 +297,7 @@ public record AllowedDeploymentHelper(Entity entity, Coords coords, Board board,
         List<ElevationOption> result = new ArrayList<>();
         int bridgeHeight = hex.terrainLevel(Terrains.BRIDGE_ELEV);
         if ((bridgeHeight > 0) && !entity.isNaval()) {
-            result.add(new ElevationOption(bridgeHeight, BRIDGE));
+            result.add(new ElevationOption(bridgeHeight, hex.hasSurfaceDeck() ? UPPER_SURFACE : BRIDGE));
         }
         return result;
     }

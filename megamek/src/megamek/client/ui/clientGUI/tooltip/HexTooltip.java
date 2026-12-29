@@ -161,7 +161,8 @@ public final class HexTooltip {
             if ((game == null) || (game.getBoard(boardId).getBridgeAt(mcoords) == null)) {
                 sBridge = Messages.getString("BoardView1.Tooltip.Bridge",
                       mhex.terrainLevel(Terrains.BRIDGE_ELEV),
-                      Terrains.getEditorName(Terrains.BRIDGE),
+                      mhex.hasSurfaceDeck() ? Messages.getString("BoardEditor.upperSurface")
+                            : Terrains.getEditorName(Terrains.BRIDGE),
                       mhex.terrainLevel(Terrains.BRIDGE_CF));
             } else {
                 IBuilding bldg = game.getBoard(boardId).getBridgeAt(mcoords);

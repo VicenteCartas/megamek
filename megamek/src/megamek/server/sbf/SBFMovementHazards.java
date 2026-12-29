@@ -66,7 +66,7 @@ final class SBFMovementHazards {
         Hex hex = game.getHex(location);
         boolean stuck = false;
         if (hex != null && game.usesAdvancedTerrain()) {
-            if (step > 0 && hex.hasBridge() && usesBridge(mover)) {
+            if (step > 0 && hex.hasBridgeSpan() && usesBridge(mover)) {
                 collapseOverloadedBridge(manager, mover, location, path, step);
                 if (game.getFormation(mover.getId()).isEmpty()) {
                     path.completeTerrainCheck(step, true);

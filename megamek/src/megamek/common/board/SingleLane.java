@@ -277,7 +277,7 @@ public final class SingleLane {
      */
     private static boolean groundShown(Hex hex) {
         return !HexTile.liquid(hex) || hex.terrainLevel(Terrains.MAGMA) != 2 && !hex.containsTerrain(Terrains.ICE)
-              && !hex.containsTerrain(Terrains.BRIDGE);
+              && !hex.hasBridgeSpan();
     }
 
     private static int groundWays(Hex hex) {

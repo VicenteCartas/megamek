@@ -52,6 +52,7 @@ import megamek.common.IndustrialElevator;
 import megamek.common.Report;
 import megamek.common.ToHitData;
 import megamek.common.battleArmor.BattleArmor;
+import megamek.common.board.Board;
 import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
@@ -627,6 +628,11 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
         } else if (!bridge && bldg instanceof MobileStructure mobile && mobile.isSplit()) {
             vPhaseReport.addAll(gameManager.destroyEntity(mobile, "structure split by destroyed hexes"));
         }
+        if (collapseAll) {
+            for (IBuilding surface : surfacesLosingTheirBuilding(getGame().getBoard(bldg.getBoardId()), bldg)) {
+                collapseRemainingBuilding(surface, vPhaseReport);
+            }
+        }
     }
 
     /** An underground open space caves in around the hex that falls, whatever else has. */
@@ -640,6 +646,33 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
      */
     private static boolean losesTheRest(IBuilding building, int hexes) {
         return !(building instanceof MobileStructure) && hexes * 2 > building.getOriginalHexCount();
+    }
+
+    /**
+     * The walkable surfaces of the authored model whose building this is, once more than half of the building's hexes are
+     * gone or have lost their last construction factor: like a bridge, a surface doesn't outlast what carries it.
+     */
+    static List<IBuilding> surfacesLosingTheirBuilding(Board board, IBuilding building) {
+        if (!board.hasWalkableSurfaces() || !(building instanceof BuildingTerrain) || building.getBldgClass() == IBuilding.BRIDGE) {
+            return List.of();
+        }
+        // A collapsed hex keeps its reference.
+        var model = board.getHex(building.getBoardOrigin()).getBuildingReference();
+        List<IBuilding> surfaces = new ArrayList<>();
+        int original = 0, standing = 0;
+        for (IBuilding part : board.getBuildingsVector()) {
+            if (model == null || !(part instanceof BuildingTerrain terrain)
+                  || !model.equals(board.getHex(part.getBoardOrigin()).getBuildingReference())) {
+                continue;
+            }
+            if (terrain.isSurface()) {
+                surfaces.add(part);
+            } else {
+                original += part.getOriginalHexCount();
+                standing += (int) part.getCoordsList().stream().filter(hex -> part.getCurrentCF(hex) > 0).count();
+            }
+        }
+        return (original - standing) * 2 > original ? surfaces : List.of();
     }
 
     /**
@@ -918,6 +951,9 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
 
     /** The spans of {@code standing} that no longer connect to either of the bridge's original banks. */
     private static Set<Coords> cutOffSpans(IBuilding bridge, Collection<Coords> standing) {
+        if (bridge instanceof BuildingTerrain terrain && terrain.isSurface()) {
+            return Set.of(); // An authored building's surface has no banks; its building carries it.
+        }
         var span = BuildingConstruction.bridgeSpan(bridge.getInternalBuilding().getOriginalCoordsList());
         if (span == null) {
             return Set.of();

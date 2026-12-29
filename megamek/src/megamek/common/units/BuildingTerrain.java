@@ -71,6 +71,7 @@ public class BuildingTerrain implements IBuilding {
     private final Map<CubeCoords, Coords> relativeToBoardMap = new HashMap<>();  // Relative CubeCoords -> Board Coords
     private int structureType;
     private Map<CubeCoords, Integer> bridgeDecks = new HashMap<>();
+    private final boolean surface;
 
     /**
      * Construct a BuildingTerrain from board information. Reads the building from the board and creates internal
@@ -92,10 +93,11 @@ public class BuildingTerrain implements IBuilding {
         BuildingType type = BuildingType.getType(startHex.terrainLevel(structureType));
         boolean deck = structureType == Terrains.BRIDGE;
         int bldgClass = deck ? IBuilding.STANDARD : startHex.terrainLevel(Terrains.BLDG_CLASS);
+        surface = deck && startHex.hasSurfaceDeck();
         int id = IBuilding.currentId(board, coords, deck);
 
         // Create Building with relative coordinates. The mark of a deck's id is not part of the number in its name.
-        building = deck ? new Building(type, bldgClass, id, "Bridge #" + (id & Integer.MAX_VALUE))
+        building = deck ? new Building(type, bldgClass, id, (surface ? "Upper Surface #" : "Bridge #") + (id & Integer.MAX_VALUE))
               : new Building(type, bldgClass, id, structureType);
 
         // Set building height from BLDG_ELEV
@@ -125,6 +127,10 @@ public class BuildingTerrain implements IBuilding {
 
         Hex hex = board.getHex(boardCoords);
         if (hex == null || !hex.containsTerrain(structureType)) {
+            return;
+        }
+        // A bridge and a walkable surface that meet stay two structures.
+        if (structureType == Terrains.BRIDGE && hex.hasSurfaceDeck() != surface) {
             return;
         }
 
@@ -261,6 +267,9 @@ public class BuildingTerrain implements IBuilding {
     public int getBldgClass() {
         return structureType == Terrains.BRIDGE ? IBuilding.BRIDGE : building.getBldgClass();
     }
+
+    /** Whether this is the walkable surface of an authored building ({@link Hex#hasSurfaceDeck}) rather than a bridge. */
+    public boolean isSurface() { return surface; }
 
     public int getBridgeDeck(Coords coords) {
         return bridgeDecks == null ? 0 : bridgeDecks.getOrDefault(boardToRelative(coords), 0);

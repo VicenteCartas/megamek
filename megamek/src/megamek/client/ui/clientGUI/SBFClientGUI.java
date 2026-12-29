@@ -264,7 +264,7 @@ public class SBFClientGUI extends AbstractClientGUI {
      */
     public void showMovementEnvelope(SBFFormation formation, Map<Coords, Integer> mvEnvData) {
         movementEnvelopeHandler.setMovementEnvelope(mvEnvData, 0, formation.getMovement(),
-              formation.getMovement(), formation.getMovement(), MovementDisplay.GEAR_JUMP);
+              formation.getMovement(), formation.getMovement(), MovementDisplay.GEAR_JUMP, Map.of());
     }
 
     public void clearMovementEnvelope() {
