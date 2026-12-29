@@ -622,8 +622,8 @@ Graphics time per frame, High, median, in ms:
   snow and the other cover values, the grid's shade, the settings and uploads of the ground damage, the target's size, a jump of half a picture, a
   pan beyond three. It does not see how deep the view stands: a parallel camera belongs outside the board, as `BoardCamera` places it.
   A new board has a new store. A new input of the ground's material belongs in that list. A value that moves by itself sets `moving` in the
-  shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails when a changed hex or a new crater is
-  missed, and when a picture changes as it is read back.
+  shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails when a changed hex, a new crater or
+  the scorch behind a blast's front is missed, and when a picture changes as it is read back.
 - **The camera** (`BoardProjectionCamera.hold`): a view that turns or zooms is drawn exactly where it is, and so is the shake of an impact. From there
   a pan moves it by whole pixels of the scene, otherwise no pixel would find its own material again. Picture, picks and labels use that one matrix,
   and the camera's own position stays exact, so nothing drifts. With the render resolution at 100 % the board stays exactly under the mouse, at 50 %

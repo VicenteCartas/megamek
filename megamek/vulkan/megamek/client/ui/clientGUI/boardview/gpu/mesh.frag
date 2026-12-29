@@ -2204,6 +2204,10 @@ void main() {
             orm.b *= 1.0 - scar.r;
         }
         vec2 scorch = groundScorches(world.xy) * exposed;
+#ifdef SOIL_PASS
+        // The scorch comes with the blast's front: until then this ground is not kept (VulkanGroundStore).
+        if (shockReached(world.xy) < 1.0) { moving = true; }
+#endif
         float severity = max(max(scorch.x, scorch.y), burned);
         if (severity > 0.0) {
             float top = smoothstep(.35, .65, face.z);
