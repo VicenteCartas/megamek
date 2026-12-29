@@ -35,7 +35,8 @@ final class VulkanMovementCheck {
     }
 
     private Coords destination;
-    private int actor, frames, facing, standCost, sweep;
+    private final VulkanStepLimit limit = new VulkanStepLimit();
+    private int actor, facing, standCost, sweep;
     private float initialZoom, proneHeight;
     private boolean openedMap;
     private Entity unit;
@@ -81,7 +82,7 @@ final class VulkanMovementCheck {
     /** Wait for the next published client state before sending each gesture through Vulkan's input path. */
     boolean presented(VulkanBoardSession session, BoardSource.Frame frame) throws IOException {
         var plan = frame.panels().move();
-        if (++frames > 160) {
+        if (limit.stalled(step)) {
             throw new AssertionError("Movement stalled at " + step + ", actor " + frame.status().actorId()
                   + ", mode " + plan.mode() + ", destination " + plan.destination() + ", cost " + plan.cost());
         }

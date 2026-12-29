@@ -31,7 +31,8 @@ final class VulkanFiringCheck {
     private Step step = Step.PICK;
     private ClientGUI gui;
     private FiringDisplay display;
-    private int actor, target, weapon, frames, sends;
+    private final VulkanStepLimit limit = new VulkanStepLimit();
+    private int actor, target, weapon, sends;
     private boolean wireframe, nag;
     private long window;
     private volatile Packet sent;
@@ -68,7 +69,7 @@ final class VulkanFiringCheck {
 
     boolean presented(VulkanBoardSession session, BoardSource.Frame frame) throws IOException {
         var fire = frame.panels().fire();
-        if (++frames > 120) {
+        if (limit.stalled(step)) {
             throw new AssertionError("Firing stalled at " + step + ", actor " + fire.actorId()
                   + ", focus " + fire.focus() + ", weapon " + fire.selectedWeapon() + ", attacks " + fire.attacks());
         }

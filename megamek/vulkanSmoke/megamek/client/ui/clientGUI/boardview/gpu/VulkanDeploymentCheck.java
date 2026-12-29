@@ -31,7 +31,8 @@ final class VulkanDeploymentCheck {
     private DeploymentDisplay display;
     private Entity unit;
     private Coords first, second, outside;
-    private int actor, frames, sends, facing;
+    private final VulkanStepLimit limit = new VulkanStepLimit();
+    private int actor, sends, facing;
     private volatile Packet deployment;
 
     void begin(ClientGUI gui, int id, GpuBoardSource source) {
@@ -83,7 +84,7 @@ final class VulkanDeploymentCheck {
 
     boolean presented(VulkanBoardSession session, BoardSource.Frame frame) throws IOException {
         var status = frame.status();
-        if (++frames > 90) {
+        if (limit.stalled(step)) {
             throw new AssertionError("Deployment stalled at " + step + ", actor " + status.actorId()
                   + ", expected facing " + facing);
         }
