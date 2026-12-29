@@ -166,7 +166,7 @@ the plain levels.
   the share of the light that is not the sun's (`shadeShare` in `board-lighting.glsl`), so a dark pigment in the sun keeps
   its hue. Water and its bed leave it out and keep the colours of the depths. Snow shows the blue of its shade by itself,
   and without air there is no blue sky to fill the shade, so neither takes it.
-- *Night.* All three end with the sun. Cinematic moves more of the night sky's light into the moonlight, 65% instead of
+- *Night.* All three end with the sun. Cinematic moves more of the night sky's light into the moonlight, 62% instead of
   30% (`BoardLook.Night.moon`): shadows get darker and edges toward the moon brighter, while level ground keeps its share.
   Lit windows stand out by that and by their glow. A brighter ground would take that from them.
 

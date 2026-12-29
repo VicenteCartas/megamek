@@ -15,7 +15,7 @@ enum BoardLook {
     CINEMATIC("Cinematic",
           new Air(new float[] { .07f, .21f, .5f }, new float[] { .8f, 1, 1.36f }, .28f, .05f),
           new Film(.26f, .93f, 1.8f, 1, 2.5f, .45f, 1, .67f, .62f, .7f, 1),
-          new Night(.94f, .5f, new float[] { .66f, .9f, 1.3f }, 1.3f, 1.6f), .45f);
+          new Night(.94f, .45f, new float[] { .66f, .9f, 1.3f }, 1.3f, 1.6f), .45f);
 
     /** What the board shows until the player chooses. */
     static final BoardLook DEFAULT = NEUTRAL;
