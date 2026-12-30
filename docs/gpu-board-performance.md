@@ -469,6 +469,23 @@ What changed:
   (`BoardRelief.prepareObstacles`), not with their own copy.
 - **The pipeline cache drops itself when it is full** (`VulkanPipelineCache`). The driver never forgets a pipeline, so the
   file filled up with shaders of older versions and new ones were no longer saved. The start after that compiles again.
+- **A changed board does not wait for a ground pipeline** (`VulkanCover`). The ground shader is compiled for what a board has, and a pipeline no
+  cache knows takes about seven seconds on the RTX 4070, so the picture stood still at the first crater, new mud or the end of the last field. Now a
+  general pipeline that knows everything a board can have is kept as well. It draws while the background job builds the exact ones, with the same
+  picture: at most 3 of 255 apart on seven boards, and on `16x17 Fungal Crevasse` more than 4 on 0.004 % of the pixels. It costs 6 to 20 ms more a
+  frame at 4K until they are ready, 8 to 17 s later. Its constants follow the switches and never the board, or the first lava would build it again.
+  Boards with lava have a second one for their flat ground, which lava beside it does not burn. The first board after an update builds the general
+  and the exact pipeline side by side and draws with the one that is ready first: it opened in 9 to 17 s, against 7 to 10 s before, and a change in
+  that time can still wait. Building the general one second did not open it clearly sooner. The material layout is the same for every board, otherwise
+  all pipelines were built again when a board's last water went.
+
+  | First change of its kind, empty caches, 3840x2160, High, RTX 4070 Laptop | Picture stood still | Now |
+  | --- | --- | --- |
+  | Crater on `16x17 Grassland 3` | 6.5 s | 0.04 s |
+  | First mud there | not measured | 0.14 s |
+  | First water there | 7.1 s | 0.13 s |
+  | First lava there | not measured | 0.12 s |
+  | Strike on `VictorMorson/48x48` | not measured | 0.41 s |
 
 Building the scene, two alternating runs each, 4 GB heap, RTX 4070 Laptop, High. The old Koryo load runs short of memory,
 so its time varies widely (39 s on average in earlier rounds).

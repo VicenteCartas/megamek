@@ -81,7 +81,6 @@ public final class VulkanMaterials implements AutoCloseable {
     private final VulkanImage[] images;
     private final TextureCache cache;
     VulkanTarget pipelineTarget;
-    final int vertexBindings;
     private final boolean[] borrowed = new boolean[UNIT_METAL + 1];
     private final VulkanLayerUpdate[] updates = new VulkanLayerUpdate[UNIT_METAL + 1];
     private VulkanBuffer unitParameters;
@@ -551,20 +550,15 @@ public final class VulkanMaterials implements AutoCloseable {
             int extra = cover == null ? 0 : cover.parameters.length;
             parameterBytes = (COVER_OFFSET + extra + (extra == 0 ? 0 : STORE_WORDS)) * Float.BYTES;
             var bindings = VkDescriptorSetLayoutBinding.calloc(ENVIRONMENT + 1, stack);
-            int vertexMask = 0;
             for (int i = 0; i < bindings.capacity(); i++) {
                 int stages = VK_SHADER_STAGE_FRAGMENT_BIT;
-                // Water spray also reads the board scale on maps without vegetation.
-                if (i == PARAMS || i == OVERLAY_PARAMS
-                      || water != null && (i == FIELD || i == HISTORY || i == CUTOUT_FILTER)
-                      || ocean != null && (i == ATLAS || i == SHAPE)
-                      || cover != null && (i == NOISE || i == OVERLAY)) {
+                // The same on every board: all pipelines would have to be built again when its last water or growth goes.
+                if (i == PARAMS || i == OVERLAY_PARAMS || i == FIELD || i == HISTORY || i == CUTOUT_FILTER
+                      || i == ATLAS || i == SHAPE || i == NOISE || i == OVERLAY) {
                     stages |= VK_SHADER_STAGE_VERTEX_BIT;
-                    vertexMask |= 1 << i;
                 }
                 bindings.get(i).binding(i).descriptorCount(1).descriptorType(type(i)).stageFlags(stages);
             }
-            vertexBindings = vertexMask;
             check(vkCreateDescriptorSetLayout(device, VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default()
                   .pBindings(bindings), null, result), "Create material layout");
             layout = result.get(0);

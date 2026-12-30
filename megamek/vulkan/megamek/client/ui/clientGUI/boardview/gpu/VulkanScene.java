@@ -2548,11 +2548,12 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         firstIndex = indices.size;
         load.check();
         var volcanic = magma.magma(this, assets, hasCrust, load.palette.lava());
+        if (volcanic != null) { System.arraycopy(volcanic.parameters(), 0, terrain.items, 0, 8); }
+        // The ground pass uses family IDs in place of the molten sheet's repeat and emission. Its general pipeline looks
+        // for crust on every board.
+        terrain.items[4] = BoardSurfaceBlend.CRUST;
+        terrain.items[5] = BoardSurfaceBlend.BANK;
         if (volcanic != null) {
-            System.arraycopy(volcanic.parameters(), 0, terrain.items, 0, 8);
-            // The ground pass uses family IDs in place of the molten sheet's repeat and emission.
-            terrain.items[4] = BoardSurfaceBlend.CRUST;
-            terrain.items[5] = BoardSurfaceBlend.BANK;
             if (volcanic.field() != null) {
                 // One area sample per hot tile, binned with the other static lights at board installation.
                 for (int i = 0; i < scene.tiles().size(); i++) {

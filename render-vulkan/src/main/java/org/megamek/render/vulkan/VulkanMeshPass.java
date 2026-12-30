@@ -61,7 +61,7 @@ public final class VulkanMeshPass implements AutoCloseable {
     }
 
     /** Only the native program survives a board swap. No descriptor sets, geometry or material images. */
-    record Program(long pass, Input input, int vertexBindings, int[] constants, ByteBuffer vertex, ByteBuffer fragment,
+    record Program(long pass, Input input, int[] constants, ByteBuffer vertex, ByteBuffer fragment,
           long layout, long pipeline) {
         void destroy(VkDevice device) {
             vkDestroyPipeline(device, pipeline, null);
@@ -75,8 +75,8 @@ public final class VulkanMeshPass implements AutoCloseable {
         synchronized (idle) {
             for (int i = 0; i < idle.size(); i++) {
                 var p = idle.get(i);
-                if (p.pass == pass && p.input == input && p.vertexBindings == materials.vertexBindings
-                      && Arrays.equals(p.constants, constants) && p.vertex.equals(vertex) && p.fragment.equals(fragment)) {
+                if (p.pass == pass && p.input == input && Arrays.equals(p.constants, constants)
+                      && p.vertex.equals(vertex) && p.fragment.equals(fragment)) {
                     return idle.remove(i);
                 }
             }
@@ -343,7 +343,7 @@ public final class VulkanMeshPass implements AutoCloseable {
                   translucent ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE,
                   input == Input.PREPASS ? PREPASS_BIAS : 0f, rated, constants);
             if (pipelineTarget != null) {
-                reusable = new Program(renderPass, input, textures.vertexBindings, constants.clone(),
+                reusable = new Program(renderPass, input, constants.clone(),
                       vertex.asReadOnlyBuffer(), fragment.asReadOnlyBuffer(), layout, pipeline);
             }
         } catch (RuntimeException | Error failure) {

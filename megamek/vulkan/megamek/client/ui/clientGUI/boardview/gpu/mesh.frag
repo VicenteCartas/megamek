@@ -2153,8 +2153,10 @@ void main() {
         loadBeach(objectID);
         beachSurface(families, desert, gravelCover, remainingTurf, slopeNormal, wx.xy, wy.xy, base, orm, N);
     }
-    // Apply mud over the bank and carry a muddy natural deck's cover down its rim.
-    if ((hasTundra && natural) || (hasBiomes && natural && (mixed || (flags & 2) != 0 || bankProfile.y != 0.0
+    // Apply mud over the bank and carry a muddy natural deck's cover down its rim. The pipeline for any board knows
+    // tundra, but only a board that has some loads its carpets.
+    bool carpets = hasTundra && max(max(u_tundraLayers[0].x, u_tundraLayers[1].x), u_tundraLayers[2].x) >= 0.0;
+    if ((carpets && natural) || (hasBiomes && natural && (mixed || (flags & 2) != 0 || bankProfile.y != 0.0
           || (u_mudMaterial.x >= 0.0 && families.x != 4)))) {
         float sand = (flags & 8) != 0 ? 1.0 : 0.0;
         float mud = !mixed && tint.g < 0.0 ? 1.0 - smoothstep(.35,

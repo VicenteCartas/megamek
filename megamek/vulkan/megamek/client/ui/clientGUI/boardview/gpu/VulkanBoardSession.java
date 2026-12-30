@@ -112,6 +112,8 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
               // Boards come and go while it works. Only the end of the session waits for the pipeline in hand.
               var builder = Executors.newSingleThreadExecutor(
                     Thread.ofPlatform().daemon().name("vulkan-ground-pipelines").factory());
+              var general = Executors.newSingleThreadExecutor(
+                    Thread.ofPlatform().daemon().name("vulkan-general-ground").factory());
               var background = new VulkanBackdrop(gpu, cache.handle(), target);
               var smaa = new VulkanSmaa(gpu, cache.handle());
               var fsr = new VulkanFsr(gpu, cache.handle());
@@ -135,7 +137,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
             if (chain != null) { chain.vsync(GpuBoardWindow.DEFAULT_VSYNC); }
             var host = new Host(gpu, commands, target, window, chain, input, camera, ui, background,
                   new Filters(smaa, fsr, ink, shadows, cache.handle()),
-                  weather, combat, damage, assets, printer, builder);
+                  weather, combat, damage, assets, printer, builder, general);
             var empty = host.empty();
             while (host.install(prepare.load(empty), wireframe, offsets, gameplay, frames)) {
                 ui.clear();
@@ -247,7 +249,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
     private record Host(VulkanDevice gpu, VulkanCommands commands, VulkanTarget target,
           VulkanWindow window, VulkanSwapchain chain, VulkanInput input, BoardCamera camera, VulkanBoardUi ui,
           VulkanBackdrop background, Filters filters, VulkanWeather weather, VulkanCombat combat, VulkanDamage damage,
-          Assets assets, VulkanBoardPrint printer, ExecutorService builder) {
+          Assets assets, VulkanBoardPrint printer, ExecutorService builder, ExecutorService general) {
         VulkanBoardSession empty() {
             return new VulkanBoardSession(gpu, commands, target, null, null, window, chain, input, ui, filters, assets, printer);
         }
@@ -394,7 +396,8 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                         shader("ghost.vert"), shader("ghost.frag"));
                   var outlines = dynamic ? new VulkanUnitVisibility(gpu, cache.handle(), materials, camera) : null;
                   var cover = !crust && revision.cover().parameters().length == 0 && revision.reeds().empty() ? null
-                        : new VulkanCover(gpu, cache.handle(), target.renderPass(), materials, revision, offsets, builder);
+                        : new VulkanCover(gpu, cache.handle(), target.renderPass(), materials, revision, offsets,
+                              builder, general);
                   var board = VulkanBoardRenderer.install(gpu, commands, camera, revision,
                         new VulkanBoardRenderer.Passes(
                               new VulkanBoardRenderer.Terrain(visibility, mesh, solids, roads, cover, models,
