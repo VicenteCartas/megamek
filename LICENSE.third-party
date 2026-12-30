@@ -1,9 +1,9 @@
 MegaMek rendering components
 ============================
 
-Lightweight Java Game Library (LWJGL) 3.3.3
+Lightweight Java Game Library (LWJGL) 3.4.3
 -------------------------------------------
-https://github.com/LWJGL/lwjgl3/blob/3.3.3/LICENSE.md
+https://github.com/LWJGL/lwjgl3/blob/3.4.3/LICENSE.md
 
 Copyright (c) 2012-present Lightweight Java Game Library
 All rights reserved.
@@ -91,7 +91,7 @@ THE SOFTWARE.
 
 MoltenVK for Intel and Apple Silicon Macs
 -----------------------------------------
-https://github.com/KhronosGroup/MoltenVK/blob/8f4619a788624301f808f10d0a6670905169e107/LICENSE
+https://github.com/KhronosGroup/MoltenVK/blob/4b715bdcb1f108f2003fffe126c389ad0cca1c90/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004

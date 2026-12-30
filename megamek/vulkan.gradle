@@ -248,7 +248,7 @@ tasks.register('vulkanPreview', JavaExec) {
         systemProperty 'log4j2.configurationFile', file('mmconf/log4j2.xml').absolutePath
         classpath = sourceSets.vulkanSmoke.output + sourceSets.vulkan.output + sourceSets.main.output + previewLibraries
         mainClass = 'megamek.client.ui.clientGUI.boardview.gpu.' + (board ? 'VulkanBoardPreview' : kits ? 'VulkanKitSmoke' : 'VulkanBoardSmoke')
-        // LWJGL 3.3.3 constructs VkInstance with a stack array of every driver extension.
+        // Room for the renderer's own nested structures. LWJGL's default is 64 KB a thread.
         systemProperty 'org.lwjgl.system.stackSize', 256
         systemProperty 'present', present
         for (def flag : ['explicitOffsets', 'showWindow', 'checkLevels', 'checkFlight', 'checkUi', 'checkAuthored', 'checkWeather', 'checkSpace', 'checkSmaa', 'checkScale', 'checkNormals', 'eid']) {

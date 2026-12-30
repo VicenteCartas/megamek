@@ -44,13 +44,13 @@ final class GpuRelaunch {
      */
     static List<String> command() {
         if (!GpuGraphicsCard.supported()) { return null; }
-        long shell = WinBase.LoadLibrary("shell32.dll");
+        long shell = WinBase.LoadLibrary(null, "shell32.dll");
         if (shell == 0) { return null; }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            long kernel = WinBase.GetModuleHandle("kernel32.dll");
-            long line = WinBase.GetProcAddress(kernel, "GetCommandLineW");
-            long split = WinBase.GetProcAddress(shell, "CommandLineToArgvW");
-            long free = WinBase.GetProcAddress(kernel, "LocalFree");
+            long kernel = WinBase.GetModuleHandle(null, "kernel32.dll");
+            long line = WinBase.GetProcAddress(null, kernel, "GetCommandLineW");
+            long split = WinBase.GetProcAddress(null, shell, "CommandLineToArgvW");
+            long free = WinBase.GetProcAddress(null, kernel, "LocalFree");
             if (line == 0 || split == 0 || free == 0) { return null; }
             var count = stack.mallocInt(1);
             long arguments = JNI.callPPP(JNI.callP(line), MemoryUtil.memAddress(count), split);
@@ -71,7 +71,7 @@ final class GpuRelaunch {
             LOGGER.warn(failure, "Could not read the command that started this program");
             return null;
         } finally {
-            WinBase.FreeLibrary(shell);
+            WinBase.FreeLibrary(null, shell);
         }
     }
 

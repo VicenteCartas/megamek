@@ -245,7 +245,6 @@ dependencies {
     implementation project(':render-engine')
     runtimeOnly project(':render-vulkan')
     // The Vulkan window and shared image codecs use LWJGL directly, including in the standalone viewer.
-    def lwjglVersion = '3.3.3'
     def windowsNatives = ['natives-windows', 'natives-windows-x86', 'natives-windows-arm64']
     def desktopNatives = ['natives-linux', 'natives-linux-arm32', 'natives-linux-arm64',
                           'natives-macos', 'natives-macos-arm64'] + windowsNatives

@@ -41,18 +41,18 @@ def natives = javaToolchains.launcherFor(java.toolchain).map { launcher ->
 
 dependencies {
     api project(':render-engine')
-    api 'org.lwjgl:lwjgl-vulkan:3.3.3'
+    api "org.lwjgl:lwjgl-vulkan:${lwjglVersion}"
     // Only VulkanWindow uses GLFW. Desktop hosts provide the bindings and native libraries.
-    compileOnly 'org.lwjgl:lwjgl-glfw:3.3.3'
+    compileOnly "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
     if (platform == 'macos') {
         // LWJGL's macOS Vulkan native contains MoltenVK. The Windows and Linux loaders come from the system.
-        runtimeOnly natives.map { "org.lwjgl:lwjgl-vulkan:3.3.3:${it}".toString() }
+        runtimeOnly natives.map { "org.lwjgl:lwjgl-vulkan:${lwjglVersion}:${it}".toString() }
     }
     vulkanCompilerCompileOnly project(':render-engine')
-    vulkanCompilerImplementation 'org.lwjgl:lwjgl-shaderc:3.3.3'
-    vulkanCompilerRuntimeOnly natives.map { "org.lwjgl:lwjgl:3.3.3:${it}".toString() }
-    vulkanCompilerRuntimeOnly natives.map { "org.lwjgl:lwjgl-shaderc:3.3.3:${it}".toString() }
-    testRuntimeOnly natives.map { "org.lwjgl:lwjgl:3.3.3:${it}".toString() }
+    vulkanCompilerImplementation "org.lwjgl:lwjgl-shaderc:${lwjglVersion}"
+    vulkanCompilerRuntimeOnly natives.map { "org.lwjgl:lwjgl:${lwjglVersion}:${it}".toString() }
+    vulkanCompilerRuntimeOnly natives.map { "org.lwjgl:lwjgl-shaderc:${lwjglVersion}:${it}".toString() }
+    testRuntimeOnly natives.map { "org.lwjgl:lwjgl:${lwjglVersion}:${it}".toString() }
     testImplementation 'org.junit.jupiter:junit-jupiter:6.0.3'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.3'
 }

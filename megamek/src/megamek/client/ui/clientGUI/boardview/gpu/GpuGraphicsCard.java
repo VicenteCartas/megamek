@@ -139,7 +139,7 @@ public enum GpuGraphicsCard {
         applied = card;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // Java's own environment is a copy; the driver reads the process's, which only the Windows call changes.
-            long function = WinBase.GetProcAddress(WinBase.GetModuleHandle("kernel32.dll"), "SetEnvironmentVariableW");
+            long function = WinBase.GetProcAddress(null, WinBase.GetModuleHandle(null, "kernel32.dll"), "SetEnvironmentVariableW");
             ByteBuffer name = stack.UTF16("SHIM_MCCOMPAT"), value = stack.UTF16(card.override);
             if (function == 0 || JNI.callPPI(MemoryUtil.memAddress(name), MemoryUtil.memAddress(value), function) == 0) {
                 LOGGER.warn("3D board: could not ask for the {} graphics card", card.name());
@@ -154,10 +154,10 @@ public enum GpuGraphicsCard {
     /** Lists the hardware cards through DXGI, the list Windows' own graphics settings show. */
     private static List<String> optimusCards() {
         List<String> others = new ArrayList<>(), nvidia = new ArrayList<>();
-        long dxgi = WinBase.LoadLibrary("dxgi.dll");
+        long dxgi = WinBase.LoadLibrary(null, "dxgi.dll");
         if (dxgi == 0) { return List.of(); }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            long create = WinBase.GetProcAddress(dxgi, "CreateDXGIFactory1");
+            long create = WinBase.GetProcAddress(null, dxgi, "CreateDXGIFactory1");
             // IID_IDXGIFactory1, {770aae78-f26f-4dba-a829-253c83d1b387}; the long holds a8 29 25 3c 83 d1 b3 87.
             ByteBuffer iid = stack.malloc(16).putInt(0, 0x770aae78).putShort(4, (short) 0xf26f)
                   .putShort(6, (short) 0x4dba).putLong(8, 0x87b3d1833c2529a8L);
@@ -190,7 +190,7 @@ public enum GpuGraphicsCard {
             LOGGER.warn(failure, "3D board: could not list the graphics cards");
             return List.of();
         } finally {
-            WinBase.FreeLibrary(dxgi);
+            WinBase.FreeLibrary(null, dxgi);
         }
         LOGGER.info("3D board: graphics cards: NVIDIA {}, other {}", nvidia, others);
         return others.size() == 1 && nvidia.size() == 1 ? List.of(others.getFirst(), nvidia.getFirst()) : List.of();

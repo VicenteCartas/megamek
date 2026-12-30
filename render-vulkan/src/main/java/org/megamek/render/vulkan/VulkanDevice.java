@@ -30,7 +30,7 @@ import org.lwjgl.vulkan.*;
 /**
  * A headless or surface-backed device. A surface requires the same queue for graphics, compute and present.
  * One owner. Offscreen workers share the synchronized queue and retire before device shutdown.
- * Use -Dorg.lwjgl.system.stackSize=256 at launch for LWJGL 3.3.3's internal driver-extension enumeration.
+ * Use -Dorg.lwjgl.system.stackSize=256 at launch. LWJGL's default is 64 KB a thread.
  */
 public final class VulkanDevice implements AutoCloseable {
     private VkInstance instance;

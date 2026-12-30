@@ -261,7 +261,7 @@ abstract class GpuNativeDialogOwner {
 
         /** Makes this window the native owner of {@code window}, so it stays above it; whether that took. */
         boolean own(long window) {
-            User32.SetWindowLongPtr(window, GWLP_HWNDPARENT, ownerHandle());
+            User32.SetWindowLongPtr(null, window, GWLP_HWNDPARENT, ownerHandle());
             User32.BringWindowToTop(window);
             return User32.GetWindowLongPtr(window, GWLP_HWNDPARENT) == ownerHandle();
         }
@@ -274,7 +274,7 @@ abstract class GpuNativeDialogOwner {
             }
             long current = User32.GetWindowLongPtr(handle, GWLP_HWNDPARENT);
             if (current != ownerHandle()) {
-                User32.SetWindowLongPtr(handle, GWLP_HWNDPARENT, ownerHandle());
+                User32.SetWindowLongPtr(null, handle, GWLP_HWNDPARENT, ownerHandle());
                 if (User32.GetWindowLongPtr(handle, GWLP_HWNDPARENT) != ownerHandle()) {
                     return null;
                 }
@@ -286,7 +286,7 @@ abstract class GpuNativeDialogOwner {
         @Override
         void detach(Adoption adoption, boolean ownerClosing) {
             if (User32.GetWindowLongPtr(adoption.handle(), GWLP_HWNDPARENT) == ownerHandle()) {
-                User32.SetWindowLongPtr(adoption.handle(), GWLP_HWNDPARENT, adoption.previousOwner());
+                User32.SetWindowLongPtr(null, adoption.handle(), GWLP_HWNDPARENT, adoption.previousOwner());
             }
         }
 
@@ -302,7 +302,7 @@ abstract class GpuNativeDialogOwner {
             }
             try {
                 long hwnd = GLFWNativeWin32.glfwGetWin32Window(glfwWindow);
-                if (hwnd == 0 || (classBigIcon != 0 && User32.GetClassLongPtr(hwnd, GCLP_HICON) == classBigIcon)) {
+                if (hwnd == 0 || (classBigIcon != 0 && User32.GetClassLongPtr(null, hwnd, GCLP_HICON) == classBigIcon)) {
                     return;
                 }
                 if (classBigIcon == 0) {
@@ -321,8 +321,8 @@ abstract class GpuNativeDialogOwner {
                     classSmallIcon = JNI.callPP(small, copyIcon);
                     classBigIcon = JNI.callPP(big, copyIcon);
                 }
-                User32.SetClassLongPtr(hwnd, GCLP_HICON, classBigIcon);
-                User32.SetClassLongPtr(hwnd, GCLP_HICONSM, classSmallIcon);
+                User32.SetClassLongPtr(null, hwnd, GCLP_HICON, classBigIcon);
+                User32.SetClassLongPtr(null, hwnd, GCLP_HICONSM, classSmallIcon);
             } catch (RuntimeException | LinkageError failure) {
                 LOGGER.warn(failure, "The 3D window's taskbar button keeps the generic icon");
             }
@@ -580,7 +580,7 @@ abstract class GpuNativeDialogOwner {
         }
 
         static boolean respondsTo(long receiver, String selector) {
-            return JNI.callPPPZ(receiver, ObjCRuntime.sel_getUid("respondsToSelector:"),
+            return JNI.invokePPPZ(receiver, ObjCRuntime.sel_getUid("respondsToSelector:"),
                   ObjCRuntime.sel_getUid(selector), msgSend());
         }
 
