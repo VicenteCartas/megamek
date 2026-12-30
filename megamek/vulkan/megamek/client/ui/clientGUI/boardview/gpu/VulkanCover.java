@@ -293,17 +293,18 @@ final class VulkanCover implements AutoCloseable {
     boolean hasSoil() { return soil[0] != null; }
 
     void bindSoil(VkCommandBuffer cmd, VulkanTarget target, float[] camera) {
-        soil[mode].bindGround(cmd, target.width(), target.height(), camera);
+        soil[mode].bindGround(cmd, target.width(), target.height(), camera, false);
     }
 
+    /** The store keeps a material for each pixel, so only a view that does not use it may be coarse. */
     int drawSoil(VkCommandBuffer cmd, VulkanTarget target, VulkanCamera camera, VulkanIndexedBatch batch, int end,
-          BitSet inView) {
+          BitSet inView, boolean coarse) {
         int first = 0, calls = 0;
         for (int i = 0; i <= plainGround.length; i++) {
             int last = i == plainGround.length ? end : plainGround[i];
             if (last > first) {
                 var pass = (i & 1) == 0 ? soil[mode] : plain[mode];
-                pass.bindGround(cmd, target.width(), target.height(), camera.camera);
+                pass.bindGround(cmd, target.width(), target.height(), camera.camera, coarse);
                 calls += batch.drawSelected(cmd, pass, first, last - first, inView, true);
             }
             first = last;

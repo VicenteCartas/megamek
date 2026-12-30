@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later */
 package org.megamek.render.vulkan;
 
+import static org.lwjgl.vulkan.KHRFragmentShadingRate.*;
 import static org.lwjgl.vulkan.VK11.*;
 import static org.megamek.render.vulkan.VulkanDevice.check;
 
@@ -35,7 +36,7 @@ public final class VulkanMeshPass implements AutoCloseable {
         TRANSMISSION, TRANSLUCENT, FRINGE, OVERLAY, FRAGMENTS
     }
     private final IdentityHashMap<VkCommandBuffer, Pieces> fragments;
-    private final boolean wireframe, template, overlay, units, receiver;
+    private final boolean wireframe, template, overlay, units, receiver, rated;
     private long layout, pipeline;
     private final VulkanTarget pipelineTarget;
     private Program reusable;
@@ -255,6 +256,7 @@ public final class VulkanMeshPass implements AutoCloseable {
         receiver = !depthOnly && set1Layout == 0
               && (input == Input.MESH || input == Input.PRIMED
               || input == Input.COVERAGE || input == Input.RIGID || input == Input.FRINGE);
+        rated = input == Input.RIGID && gpu.shadingRates();
         // Only target-owned passes and fixed material/receiver layouts. External sets can change independently.
         pipelineTarget = !depthOnly && set1Layout == 0 && textures.pipelineTarget != null
               && textures.pipelineTarget.ownsMeshPass(gpu, renderPass)
@@ -347,7 +349,7 @@ public final class VulkanMeshPass implements AutoCloseable {
             pipeline = VulkanGraphicsPipeline.create(gpu, cache, renderPass, layout, vertex, fragment, inputs,
                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, depth, outputs,
                   translucent ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE,
-                  input == Input.PREPASS ? PREPASS_BIAS : 0f, constants);
+                  input == Input.PREPASS ? PREPASS_BIAS : 0f, rated, constants);
             if (pipelineTarget != null) {
                 reusable = new Program(renderPass, input, textures.vertexBindings, constants.clone(),
                       vertex.asReadOnlyBuffer(), fragment.asReadOnlyBuffer(), layout, pipeline);
@@ -382,9 +384,18 @@ public final class VulkanMeshPass implements AutoCloseable {
         }
     }
 
-    /** Ground draws can use the otherwise idle impostor bindings for full-resolution surface detail. */
-    public void bindGround(VkCommandBuffer cmd, int width, int height, float[] camera) {
+    /**
+     * Ground draws can use the otherwise idle impostor bindings for full-resolution surface detail. Where the card can,
+     * coarse ones shade blocks of 2 by 2 pixels. Edges, depth and IDs stay those of each pixel.
+     */
+    public void bindGround(VkCommandBuffer cmd, int width, int height, float[] camera, boolean coarse) {
         bind(cmd, width, height, camera, materials.groundSet(), 0);
+        if (!rated) { return; }
+        int block = coarse ? 2 : 1;
+        try (var stack = MemoryStack.stackPush()) {
+            vkCmdSetFragmentShadingRateKHR(cmd, VkExtent2D.malloc(stack).set(block, block), stack.ints(
+                  VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR, VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR));
+        }
     }
 
     private void bind(VkCommandBuffer cmd, int width, int height, float[] camera, long set, long set1) {

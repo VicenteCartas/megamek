@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later */
 package org.megamek.render.vulkan;
 
+import static org.lwjgl.vulkan.KHRFragmentShadingRate.VK_DYNAMIC_STATE_FRAGMENT_SHADING_RATE_KHR;
 import static org.lwjgl.vulkan.VK11.*;
 import static org.megamek.render.vulkan.VulkanDevice.check;
 
@@ -26,14 +27,14 @@ public final class VulkanGraphicsPipeline {
           VkPipelineDepthStencilStateCreateInfo depth, VkPipelineColorBlendAttachmentState.Buffer attachments,
           int cullMode, int... constants) {
         return create(device, cache, renderPass, layout, vertex, fragment, input, topology, depth, attachments, cullMode,
-              0f, constants);
+              0f, false, constants);
     }
 
-    /** The depth bias counts steps of the depth format at each primitive's largest depth. */
+    /** The depth bias counts steps of the depth format at each primitive's largest depth. Draws of a rated one set its shading rate. */
     static long create(VulkanDevice device, long cache, long renderPass, long layout, ByteBuffer vertex,
           ByteBuffer fragment, VkPipelineVertexInputStateCreateInfo input, int topology,
           VkPipelineDepthStencilStateCreateInfo depth, VkPipelineColorBlendAttachmentState.Buffer attachments,
-          int cullMode, float depthBias, int[] constants) {
+          int cullMode, float depthBias, boolean rated, int[] constants) {
         var vk = device.handle();
         long vert = 0, frag = 0;
         try (var stack = MemoryStack.stackPush()) {
@@ -58,8 +59,9 @@ public final class VulkanGraphicsPipeline {
             }
             var assembly = VkPipelineInputAssemblyStateCreateInfo.calloc(stack).sType$Default().topology(topology);
             var viewport = VkPipelineViewportStateCreateInfo.calloc(stack).sType$Default().viewportCount(1).scissorCount(1);
-            var dynamic = VkPipelineDynamicStateCreateInfo.calloc(stack).sType$Default()
-                  .pDynamicStates(stack.ints(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR));
+            var states = stack.mallocInt(3).put(VK_DYNAMIC_STATE_VIEWPORT).put(VK_DYNAMIC_STATE_SCISSOR);
+            if (rated) { states.put(VK_DYNAMIC_STATE_FRAGMENT_SHADING_RATE_KHR); }
+            var dynamic = VkPipelineDynamicStateCreateInfo.calloc(stack).sType$Default().pDynamicStates(states.flip());
             var raster = VkPipelineRasterizationStateCreateInfo.calloc(stack).sType$Default()
                   .polygonMode(VK_POLYGON_MODE_FILL).cullMode(cullMode)
                   .frontFace(VK_FRONT_FACE_COUNTER_CLOCKWISE).lineWidth(1)

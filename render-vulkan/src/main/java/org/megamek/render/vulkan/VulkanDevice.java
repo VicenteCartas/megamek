@@ -5,6 +5,7 @@ import static org.lwjgl.vulkan.AMDDeviceCoherentMemory.VK_MEMORY_PROPERTY_DEVICE
 import static org.lwjgl.vulkan.EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTSurfaceMaintenance1.VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTSwapchainMaintenance1.VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRFragmentShadingRate.VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRGetSurfaceCapabilities2.VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRPortabilityEnumeration.*;
 import static org.lwjgl.vulkan.KHRPortabilitySubset.VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME;
@@ -36,7 +37,7 @@ public final class VulkanDevice implements AutoCloseable {
     private VkInstance instance;
     private long surface;
     private ToLongFunction<VkInstance> surfaceFactory;
-    private boolean surfaceMaintenance, presentFences, budgets;
+    private boolean surfaceMaintenance, presentFences, budgets, shadingRates;
     private VkPhysicalDevice physical;
     private VkDevice device;
     private VkQueue queue;
@@ -83,6 +84,8 @@ public final class VulkanDevice implements AutoCloseable {
     public VkPhysicalDevice physical() { return physical; }
     public boolean indirectFirstInstance() { return indirectFirstInstance; }
     public boolean independentBlend() { return independentBlend; }
+    /** Whether a draw can shade blocks of pixels at once. */
+    boolean shadingRates() { return shadingRates; }
 
     /** First optimal-tiling image format with every required operation on this driver. */
     int imageFormat(MemoryStack stack, int required, int... choices) {
@@ -245,6 +248,7 @@ public final class VulkanDevice implements AutoCloseable {
                 portability = supported.contains(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
                 presentFences = surfaceMaintenance && supported.contains(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
                 budgets = supported.contains(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+                shadingRates = supported.contains(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
                 physical = candidate;
                 name = properties.deviceNameString();
                 vendorId = properties.vendorID();
@@ -319,7 +323,7 @@ public final class VulkanDevice implements AutoCloseable {
                   .samplerAnisotropy(maxAnisotropy > 1).fragmentStoresAndAtomics(available.fragmentStoresAndAtomics());
             var info = VkDeviceCreateInfo.calloc(stack).sType$Default().pQueueCreateInfos(queues)
                   .pEnabledFeatures(enabled);
-            var names = stack.mallocPointer(3);
+            var names = stack.mallocPointer(4);
             if (portability) { names.put(stack.UTF8(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)); }
             if (surface != 0) { names.put(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME)); }
             if (presentFences) {
@@ -330,6 +334,15 @@ public final class VulkanDevice implements AutoCloseable {
                 if (presentFences) {
                     names.put(stack.UTF8(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME));
                     info.pNext(maintenance);
+                }
+            }
+            if (shadingRates) {
+                var rates = VkPhysicalDeviceFragmentShadingRateFeaturesKHR.calloc(stack).sType$Default();
+                vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(rates));
+                shadingRates = rates.pipelineFragmentShadingRate();
+                if (shadingRates) {
+                    names.put(stack.UTF8(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME));
+                    info.pNext(rates.primitiveFragmentShadingRate(false).attachmentFragmentShadingRate(false));
                 }
             }
             if (names.position() > 0) { info.ppEnabledExtensionNames(names.flip()); }

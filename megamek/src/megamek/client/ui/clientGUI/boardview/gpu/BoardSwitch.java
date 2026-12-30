@@ -40,6 +40,9 @@ enum BoardSwitch {
     ROCK_RELIEF("Relief on rock", 0, 1, 1, 0, 1, 1,
           "Give cliffs and fallen stone their depth: blocks hide and shade the hollows behind them. Off is flatter "
                 + "and faster where rock fills the screen."),
+    SHARP_MOTION("Sharp ground in motion", 0, 1, 1, 0, 1, 1,
+          "Draw every pixel of the ground while the view turns or zooms. Off is faster on graphics cards that can "
+                + "draw it in blocks, and a little softer until the view stops."),
     LIGHT_GLOW("Light glow", 0, 1, 1, 0, 1, 1,
           "Let fires, weapons and explosions shine into the air around them, as in a camera, and in the Cinematic look "
                 + "lamps and lit windows too. Lava always glows.");

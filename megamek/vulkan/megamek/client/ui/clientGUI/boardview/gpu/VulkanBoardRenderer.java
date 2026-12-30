@@ -1307,8 +1307,10 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         if (timings != null) { timings.mark(cmd); }
         int first = 0;
         if (cover != null && cover.hasSoil()) {
-            // Only the terrain prefix needs soil, biome and volcanic detail.
-            calls += cover.drawSoil(cmd, target, camera, batch, firstRoad, groundInView);
+            // Only the terrain prefix needs soil, biome and volcanic detail. A turning view computes all of it in every frame,
+            // in blocks if the player likes. The tiles of a print turn nothing, but each is a new view.
+            boolean coarse = board.camera.restless && printTile == null && !switches.on(BoardSwitch.SHARP_MOTION);
+            calls += cover.drawSoil(cmd, target, camera, batch, firstRoad, groundInView, coarse);
             first = firstRoad;
         }
         if (timings != null) { timings.mark(cmd); }

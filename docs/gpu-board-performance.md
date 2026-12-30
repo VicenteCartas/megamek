@@ -678,6 +678,17 @@ neither gains nor loses. At Low it loses about 0.5 ms on the RTX 4070.
   values in the one frame in which the view stops. On four boards that changed up to 1.2 % of the pixels by more than 1/255, single ones by up to 57.
   No surface changes as a whole: over squares of 16 by 16 pixels the mean moves by at most 1.4 of 255. At High the rounding costs nothing measurable
   and saves even that. Medium is the preset of the slowest cards, and there it took up to 3 ms a frame.
+- **Low computes one material for 2 by 2 pixels while the view turns or zooms** (2026-12-30, `BoardSwitch.SHARP_MOTION`), on cards with
+  `VK_KHR_fragment_shading_rate`; the others draw as before. Edges, depth and IDs stay those of each pixel, and the ground is sharp again when
+  the view stops. Meanwhile its grain is softer; hex lines and shadows keep their place. One orbit from close to far and back at Low, three
+  runs each, whole frame in ms:
+
+  | Card and size | Board | Median, sharp | Median, blocks | 95th percentile, sharp | 95th percentile, blocks |
+  | --- | --- | ---: | ---: | ---: | ---: |
+  | RTX 4070 Laptop, 3840x2160 | Grassland 3 | 2.3-2.4 | 1.9 | 17.2-18.3 | 9.2-9.4 |
+  | | Heavy Forest 1 | 3.5-3.7 | 3.5-3.6 | 23.5-23.8 | 21.2-23.9 |
+  | Iris Xe, 1920x1080 | Grassland 3 | 28.8-30.8 | 20.0-21.6 | 87.3-89.5 | 51.2-56.1 |
+  | | Heavy Forest 1 | 35.4-38.3 | 33.4-34.3 | 90.2-102.9 | 81.5-82.9 |
 - **Waiting is what a write costs.** The shader first read the old words, to find two surfaces in one pixel, and then wrote: 6.4 to 10.9 ms more a
   frame. It now exchanges one word and reads the others only when that one says so.
 - **Two surfaces in one plane** (the tops of quay extensions cross) share a pixel, and the one drawn last shows. Such a pixel is found as it is
