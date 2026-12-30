@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.Vector;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import megamek.common.Hex;
@@ -29,8 +30,8 @@ import megamek.common.actions.KickAttackAction;
 import megamek.common.actions.WeaponAttackAction;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.board.Board;
-import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.compute.Compute;
 import megamek.common.compute.scatter.Scatter;
 import megamek.common.compute.scatter.ScatterResult;
@@ -174,7 +175,7 @@ class StructureCollapseServerTest {
         fire(new Coords(8, 6));
         game.setPhase(GamePhase.OFFBOARD);
         manager.handleAttacks();
-        assertEquals(List.of(List.of(at(8, 3)), List.of(at(8, 6), at(8, 4), at(8, 5))), collapses());
+        assertEquals(List.of(List.of(span(3)), List.of(span(6), span(4), span(5))), collapses());
         assertPhaseEndBringsDownWhatWasNamed();
     }
 
@@ -189,7 +190,7 @@ class StructureCollapseServerTest {
         fire(new Coords(8, 4));
         game.setPhase(GamePhase.OFFBOARD);
         manager.handleAttacks();
-        assertEquals(List.of(Set.of(at(8, 1)), Set.of(at(8, 4), at(8, 2), at(8, 3), at(8, 5), at(8, 6), at(8, 7))),
+        assertEquals(List.of(Set.of(span(1)), Set.of(span(4), span(2), span(3), span(5), span(6), span(7))),
               collapses().stream().map(Set::copyOf).toList());
         assertPhaseEndBringsDownWhatWasNamed();
     }
@@ -225,7 +226,7 @@ class StructureCollapseServerTest {
         bay.addAmmoToBay(ammo);
         bay.setLinked(ammo);
         var action = new ArtilleryAttackAction(ship.getId(), Targetable.TYPE_HEX_ARTILLERY,
-              HexTarget.locationToId(at(new Coords(8, 3))), ship.getEquipmentNum(bay), game);
+              HexTarget.locationToId(at(new Coords(8, 3)).hex()), ship.getEquipmentNum(bay), game);
         action.setAmmoId(ship.getEquipmentNum(ammo));
         while (action.getTurnsTilHit() > 0) { action.decrementTurnsTilHit(); }
         var handler = new ArtilleryBayWeaponDistantFireHandler(new ToHitData(13, "always misses"), action, game, manager);
@@ -360,7 +361,7 @@ class StructureCollapseServerTest {
             default -> EquipmentType.get("BA-Micro Bomb Ammo");
         }, location);
         weapon.setLinked(ammo);
-        var action = new WeaponAttackAction(shooter.getId(), Targetable.TYPE_HEX_CLEAR, HexTarget.locationToId(at(aim)),
+        var action = new WeaponAttackAction(shooter.getId(), Targetable.TYPE_HEX_CLEAR, HexTarget.locationToId(at(aim).hex()),
               shooter.getEquipmentNum(weapon));
         action.setAmmoId(shooter.getEquipmentNum(ammo));
         var toHit = kind.equals("Miss") ? new ToHitData(13, "always misses")
@@ -391,7 +392,7 @@ class StructureCollapseServerTest {
         for (int laser = 0; laser < 2; laser++) {
             bay.addWeaponToBay((WeaponMounted) ship.addEquipment(EquipmentType.get("NL55"), Aero.LOC_NOSE));
         }
-        var action = new ArtilleryAttackAction(ship.getId(), Targetable.TYPE_HEX_ARTILLERY, HexTarget.locationToId(at(at)),
+        var action = new ArtilleryAttackAction(ship.getId(), Targetable.TYPE_HEX_ARTILLERY, HexTarget.locationToId(at(at).hex()),
               ship.getEquipmentNum(bay), game);
         manager.resolveAttack(new CapitalLaserBayOrbitalBombardmentHandler(
               new ToHitData(TargetRoll.AUTOMATIC_SUCCESS, "test"), action, game, manager), GamePhase.OFFBOARD, new Vector<>());
@@ -467,15 +468,18 @@ class StructureCollapseServerTest {
         var weapon = (WeaponMounted) gun.addEquipment(EquipmentType.get("ISLongTom"), Mek.LOC_RIGHT_TORSO);
         weapon.setLinked(gun.addEquipment(EquipmentType.get("ISLongTomAmmo"), Mek.LOC_LEFT_TORSO));
         var action = new ArtilleryAttackAction(gun.getId(), Targetable.TYPE_HEX_ARTILLERY,
-              HexTarget.locationToId(at(at)), gun.getEquipmentNum(weapon), game);
+              HexTarget.locationToId(at(at).hex()), gun.getEquipmentNum(weapon), game);
         while (action.getTurnsTilHit() > 0) { action.decrementTurnsTilHit(); }
         game.addAttack(new ArtilleryWeaponDistantFireHandler(new ToHitData(TargetRoll.AUTOMATIC_SUCCESS, "test"), action,
               game, manager));
     }
 
-    private static BoardLocation at(Coords coords) { return BoardLocation.of(coords, 0); }
+    private static HexStructure at(Coords coords) { return new HexStructure(coords, 0, false); }
 
-    private static BoardLocation at(int x, int y) { return at(new Coords(x, y)); }
+    private static HexStructure at(int x, int y) { return at(new Coords(x, y)); }
+
+    /** A hex of the {@link #bridge}. */
+    private static HexStructure span(int row) { return new HexStructure(new Coords(8, row), 0, true); }
 
     /** The rules bring down at the phase's end the hexes the attacks named, each named once. */
     private void assertPhaseEndBringsDownWhatWasNamed() {
@@ -483,8 +487,8 @@ class StructureCollapseServerTest {
         manager.applyBuildingDamage();
         var named = collapses().stream().flatMap(List::stream).toList();
         var fallen = sent(PacketCommand.BLDG_COLLAPSE).stream().flatMap(packet -> ((Vector<?>) packet.getObject(0)).stream())
-              .map(coords -> at((Coords) coords)).toList();
-        assertEquals(Set.copyOf(fallen), Set.copyOf(named));
+              .collect(Collectors.toSet());
+        assertEquals(fallen, named.stream().map(HexStructure::coords).collect(Collectors.toSet()));
         assertEquals(named.size(), Set.copyOf(named).size(), "Each once");
     }
 
@@ -499,7 +503,7 @@ class StructureCollapseServerTest {
     }
 
     /** What each attack shown names. */
-    private List<List<BoardLocation>> collapses() { return attacks().stream().map(ResolvedAttack::collapses).toList(); }
+    private List<List<HexStructure>> collapses() { return attacks().stream().map(ResolvedAttack::collapses).toList(); }
 
     /** The completions of the detonations shown. */
     private List<NuclearDetonation> detonations() {

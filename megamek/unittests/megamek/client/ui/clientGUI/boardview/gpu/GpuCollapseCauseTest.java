@@ -36,6 +36,7 @@ import megamek.common.actions.WeaponAttackAction;
 import megamek.common.board.Board;
 import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.compute.Compute;
 import megamek.common.enums.GamePhase;
 import megamek.common.enums.MoveStepType;
@@ -163,7 +164,7 @@ class GpuCollapseCauseTest {
         var events = frames.moved().timeline();
         var shots = shots(frames);
         assertEquals(laserAfter ? 2 : 1, shots.size(), brief(events));
-        assertEquals(List.of(BoardLocation.of(ROOF, 0)), shots.getFirst().result().collapses(),
+        assertEquals(List.of(new HexStructure(ROOF, 0, false)), shots.getFirst().result().collapses(),
               "The server names what the AC/20 brought down");
         var fall = shots.getFirst().collapses().getFirst();
         assertEquals(ROOF, fall.coords());
@@ -183,7 +184,7 @@ class GpuCollapseCauseTest {
                   manager.send(new Packet(megamek.common.net.enums.PacketCommand.PHASE_CHANGE, GamePhase.MOVEMENT_REPORT));
               });
         var shot = shots(frames).getFirst();
-        assertEquals(List.of(BoardLocation.of(ROOF, 0)), shot.result().collapses());
+        assertEquals(List.of(new HexStructure(ROOF, 0, false)), shot.result().collapses());
         assertEquals(List.of(), shot.collapses());
         assertEquals(List.of(ROOF), frames.moved().timeline().stream().filter(BoardScene.TileTransition.class::isInstance)
               .flatMap(event -> ((BoardScene.TileTransition) event).collapses().stream())
@@ -202,7 +203,7 @@ class GpuCollapseCauseTest {
         var frames = shell(targets, targets.stream().collect(
               java.util.stream.Collectors.toMap(Coords::getBoardNum, at -> building)), gunner -> { });
         var shells = shots(frames);
-        assertEquals(targets.stream().map(at -> List.of(BoardLocation.of(at, 0))).toList(),
+        assertEquals(targets.stream().map(at -> List.of(new HexStructure(at, 0, false))).toList(),
               shells.stream().map(shell -> shell.result().collapses()).toList(), "Each shell takes its own building");
         var played = played(frames);
         for (int index = 0; index < targets.size(); index++) {
@@ -229,7 +230,7 @@ class GpuCollapseCauseTest {
               });
         var events = frames.moved().timeline();
         var shells = shots(frames);
-        assertEquals(List.of(List.of(BoardLocation.of(ROOF, 0)), List.of()),
+        assertEquals(List.of(List.of(new HexStructure(ROOF, 0, false)), List.of()),
               shells.stream().map(shell -> shell.result().collapses()).toList());
         assertEquals(List.of("[2.0, 0.0] standing", "[0.0, 0.0] lying"), falls(events, 2), "Down with its roof, then off its feet");
         assertEquals(List.of("[2.0, 0.0] lying"), falls(events, 3), "Down with its roof as the phase ends");
@@ -636,7 +637,7 @@ class GpuCollapseCauseTest {
 
     /** Whether the structures or woods at the hexes are gone from the scene. */
     private static boolean gone(BoardScene scene, List<Coords> hexes) {
-        return hexes.stream().map(scene::tile).noneMatch(tile -> BoardScene.TileTransition.structure(tile)
+        return hexes.stream().map(scene::tile).noneMatch(tile -> BoardScene.TileTransition.structure(tile, false) || BoardScene.TileTransition.structure(tile, true)
               || tile.features().stream().anyMatch(feature -> feature.kind() == BoardScene.FeatureKind.TREE));
     }
 

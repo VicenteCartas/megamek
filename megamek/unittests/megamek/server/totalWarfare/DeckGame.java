@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
 import megamek.common.Player;
 import megamek.common.ResolvedAttack;
 import megamek.common.board.Board;
-import megamek.common.board.BoardLocation;
+import megamek.common.board.HexStructure;
 import megamek.common.board.Coords;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.EquipmentTypeLookup;
@@ -145,8 +145,8 @@ class DeckGame {
         return unit;
     }
 
-    /** The hexes that a shot of the unit names as falling with it, when it leaves the structure without CF in that hex. */
-    Set<Coords> namedByShot(Entity shooter, IBuilding structure, Coords at) {
+    /** The structures that a shot of the unit names as falling with it, when it leaves the structure without CF in that hex. */
+    Set<HexStructure> namedByShot(Entity shooter, IBuilding structure, Coords at) {
         var packets = ((LocalManager) manager).packets; packets.clear();
         var handler = mock(AttackHandler.class);
         when(handler.handle(any(), any())).thenAnswer(call -> {
@@ -156,7 +156,7 @@ class DeckGame {
         });
         manager.resolveAttack(handler, GamePhase.FIRING, new Vector<>());
         return packets.stream().filter(packet -> packet.command() == PacketCommand.ENTITY_ATTACK_RESOLVED)
-              .flatMap(packet -> ((ResolvedAttack) packet.getObject(0)).collapses().stream()).map(BoardLocation::coords).collect(Collectors.toSet());
+              .flatMap(packet -> ((ResolvedAttack) packet.getObject(0)).collapses().stream()).collect(Collectors.toSet());
     }
 
     /** The unit's path, facing the direction from the start. */

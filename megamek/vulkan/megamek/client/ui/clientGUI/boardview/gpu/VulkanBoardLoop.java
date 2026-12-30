@@ -19,7 +19,7 @@ import java.util.function.UnaryOperator;
 
 import megamek.client.ui.boardeditor.BoardEditorSession.Tool;
 import megamek.client.ui.clientGUI.BoardGraphics;
-import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.logging.MMLogger;
 import org.megamek.render.vulkan.VulkanDevice;
 import org.megamek.render.vulkan.VulkanPipelineCache;
@@ -312,9 +312,9 @@ final class VulkanBoardLoop {
          * on which the queued attacks bring their structures down in place: true once it is ready. The Classic board draws
          * its structures into its columns, which have no pieces.
          */
-        boolean anticipate(BoardSwitches switches, Set<Coords> installed) {
+        boolean anticipate(BoardSwitches switches, Set<HexStructure> installed) {
             boolean live = live();
-            var armed = live && !classic && (pending == null || arming) ? timeline.arming() : Set.<Coords>of();
+            var armed = live && !classic && (pending == null || arming) ? timeline.arming() : Set.<HexStructure>of();
             if (!installed.containsAll(armed)) {
                 if (!matches(timeline.landscape().source(), switches, null) || !request.armed.containsAll(armed)) {
                     start(timeline.landscape(), switches, null, true);

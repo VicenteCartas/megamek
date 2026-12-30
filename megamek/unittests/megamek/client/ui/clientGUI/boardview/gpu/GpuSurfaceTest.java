@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 import megamek.client.ui.Messages;
@@ -30,16 +31,16 @@ class GpuSurfaceTest {
     private static final Coords ANCHOR = new Coords(8, 8), TOWER = SurfaceDemo.tower(ANCHOR);
     private static final Coords NORTH = SurfaceDemo.deck(ANCHOR).get(1), EAST = SurfaceDemo.deck(ANCHOR).get(3);
 
-    /** Each hex's share of the model by its hex. */
-    private static Map<Coords, GpuAuthoredBuilding.Prepared> shares(BoardScene scene) {
-        Map<Coords, GpuAuthoredBuilding.Prepared> result = new HashMap<>();
-        GpuAuthoredBuilding.prepare(scene, scene.tiles()).forEach((layout, share) ->
-              assertNull(result.put(layout.cell(), share), "One share a hex"));
-        return result;
-    }
+    /** The shares of the model: one of the building in each of its hexes, one of the surface in each of that one's. */
+    private record Shares(Map<Coords, GpuAuthoredBuilding.Prepared> building, Map<Coords, GpuAuthoredBuilding.Prepared> deck) {
+        static Shares of(BoardScene scene) {
+            var result = new Shares(new HashMap<>(), new HashMap<>());
+            GpuAuthoredBuilding.prepare(scene, scene.tiles()).forEach((layout, share) ->
+                  assertNull((layout.surface() > 0 ? result.deck : result.building).put(layout.cell(), share), "One share each"));
+            return result;
+        }
 
-    private static Function<Coords, BoardBridge.Shape> bridges(Map<Coords, GpuAuthoredBuilding.Prepared> shares) {
-        return at -> shares.containsKey(at) ? shares.get(at).shape() : null;
+        Function<Coords, BoardBridge.Shape> bridges() { return at -> deck.containsKey(at) ? deck.get(at).shape() : null; }
     }
 
     private static double area(GpuAuthoredBuilding.Prepared share) {
@@ -63,23 +64,35 @@ class GpuSurfaceTest {
         return result / HexTile.LEVEL_HEIGHT;
     }
 
+    /** How far the share of a hex reaches past the edge to the hex beside it. */
+    private static float over(GpuAuthoredBuilding.Prepared share, Coords hex, Coords beside) {
+        float x = HexTile.centerX(beside, HexTile.MODEL_WIDTH) - HexTile.centerX(hex, HexTile.MODEL_WIDTH);
+        float y = HexTile.centerY(beside, HexTile.HEIGHT) - HexTile.centerY(hex, HexTile.HEIGHT), length = (float) Math.hypot(x, y), result = 0;
+        for (var part : AuthoredBoardClipTest.mesh(share.levels().getFirst()).parts.values()) {
+            for (int i = 0; i < part.size; i += RigidGlb.STRIDE) {
+                result = Math.max(result, (part.items[i] * x + part.items[i + 1] * y) / length - length / 2);
+            }
+        }
+        return result;
+    }
+
     private static Vector3 point(float[] vertices, int at) { return new Vector3(vertices[at], vertices[at + 1], vertices[at + 2]); }
 
     @Test void theModelDrawsTheSurfaceOnceAndNoBridgeOfOurs() throws Exception {
         var scene = BoardScenes.scene(SurfaceDemo.board(18, 18, 3, ANCHOR));
-        var shares = shares(scene);
-        assertEquals(SurfaceDemo.deck(ANCHOR).size() + 1, shares.size(), "The tower's hex and the surface's");
+        var shares = Shares.of(scene);
+        assertEquals(Set.of(ANCHOR, TOWER), shares.building.keySet()); assertEquals(Set.copyOf(SurfaceDemo.deck(ANCHOR)), shares.deck.keySet());
         for (var tile : scene.tiles()) {
             assertTrue(tile.features().stream().noneMatch(feature -> "bridge".equals(feature.asset())), tile.coords() + " draws a bridge");
             assertEquals(SurfaceDemo.deckHeights(ANCHOR).getOrDefault(tile.coords(), 0), tile.cover().surface());
         }
         for (Coords at : SurfaceDemo.deck(ANCHOR)) {
-            var shape = shares.get(at).shape();
+            var shape = shares.deck.get(at).shape();
             float x = BoardGeometry.centerX(at), y = BoardGeometry.centerY(at);
             float level = 3 + SurfaceDemo.deckHeights(ANCHOR).get(at);
             assertEquals(level, BoardBridge.top(shape, x, y) / BoardGeometry.level(), 1, "The drawn surface is near its level at " + at);
         }
-        assertNull(shares.get(TOWER).shape());
+        shares.building.values().forEach(share -> assertNull(share.shape()));
         // Open ground stays open beneath the overhang; only the building's own hexes have its floor.
         assertFalse(scene.tile(EAST).building()); assertTrue(scene.tile(ANCHOR).building());
     }
@@ -137,37 +150,52 @@ class GpuSurfaceTest {
         // The last deck hex is the only one of its sheet: with it, that sheet's part is gone.
         for (Coords fallen : new Coords[] { null, SurfaceDemo.deck(anchor).get(3) }) {
             if (fallen != null) { for (Board board : List.of(one, other)) { board.collapseBuilding(board.getBridgeAt(fallen), fallen); } }
-            var expected = shares(BoardScenes.scene(one)); var shares = shares(BoardScenes.scene(other));
-            assertEquals(expected.keySet(), shares.keySet());
-            expected.forEach((at, share) -> {
-                assertEquals(area(share), area(shares.get(at)), .01 * area(share), at.toString());
-                assertEquals(edge(share, true), edge(shares.get(at), true), .01f); assertEquals(edge(share, false), edge(shares.get(at), false), .01f);
-            });
+            var expected = Shares.of(BoardScenes.scene(one)); var shares = Shares.of(BoardScenes.scene(other));
+            same(expected.building, shares.building);
+            same(expected.deck, shares.deck);
         }
     }
 
+    private static void same(Map<Coords, GpuAuthoredBuilding.Prepared> expected, Map<Coords, GpuAuthoredBuilding.Prepared> shares) {
+        assertEquals(expected.keySet(), shares.keySet());
+        expected.forEach((at, share) -> {
+            assertEquals(area(share), area(shares.get(at)), .01 * area(share), at.toString());
+            assertEquals(edge(share, true), edge(shares.get(at), true), .01f); assertEquals(edge(share, false), edge(shares.get(at), false), .01f);
+        });
+    }
+
     @Test void aCollapsedSurfaceOrBuildingTakesItsPartOfTheModel() throws Exception {
-        Board board = SurfaceDemo.board(18, 18, 0, ANCHOR);
-        var before = shares(BoardScenes.scene(board));
-        assertTrue(edge(before.get(ANCHOR), true) > 4 && edge(before.get(ANCHOR), false) < 1);
+        for (boolean surface : new boolean[] { true, false }) {
+            Board board = SurfaceDemo.board(18, 18, 0, ANCHOR);
+            var before = Shares.of(BoardScenes.scene(board));
+            assertEquals(2, edge(before.building.get(ANCHOR), true), .01f, "The base up to its roof");
+            assertEquals(2, edge(before.deck.get(ANCHOR), false), .1f, "The deck with its mast from there");
+            board.collapseBuilding(surface ? board.getBridgeAt(ANCHOR) : board.getBuildingAt(ANCHOR), ANCHOR);
+            var scene = BoardScenes.scene(board); var after = Shares.of(scene);
+            assertEquals(surface ? -5 : 5, scene.tile(ANCHOR).cover().surface()); assertEquals(!surface, scene.tile(ANCHOR).cover().collapsed());
+            assertNull((surface ? after.deck : after.building).get(ANCHOR));
+            (surface ? before.deck : before.building).remove(ANCHOR);
+            same(before.building, after.building);
+            same(before.deck, after.deck);
+        }
+    }
 
-        board.collapseBuilding(board.getBridgeAt(ANCHOR), ANCHOR);
-        var scene = BoardScenes.scene(board);
-        assertEquals(-5, scene.tile(ANCHOR).cover().surface());
-        var roof = shares(scene).get(ANCHOR);
-        assertNull(roof.shape()); assertTrue(edge(roof, true) < 2.2f, "The base stays with its roof two levels up");
-        assertTrue(edge(roof, false) < 1);
-        assertEquals(area(before.get(NORTH)), area(shares(scene).get(NORTH)), 1, "The other hexes keep their shares");
-
-        board = SurfaceDemo.board(18, 18, 0, ANCHOR);
-        board.collapseBuilding(board.getBuildingAt(ANCHOR), ANCHOR);
-        assertFalse(board.getHex(ANCHOR).containsTerrain(Terrains.BUILDING));
-        var above = shares(BoardScenes.scene(board)).get(ANCHOR);
-        assertNotNull(above.shape()); assertTrue(edge(above, false) > 2, "The surface stays over the gap");
+    /** What leans over another hex goes with the hex that it stands in. */
+    @Test void aMastFallsWithItsFoot() throws Exception {
+        for (Coords fallen : List.of(NORTH, EAST)) {
+            Board board = SurfaceDemo.board(18, 18, 0, ANCHOR);
+            var deck = SurfaceDemo.deckHeights(ANCHOR);
+            var before = Shares.of(BoardScenes.scene(board)).deck;
+            assertTrue(edge(before.get(NORTH), true) > deck.get(NORTH) + 1, "The boom");
+            assertTrue(over(before.get(NORTH), NORTH, EAST) > 10, "It leans over the hex beside its own");
+            board.collapseBuilding(board.getBridgeAt(fallen), fallen);
+            before.remove(fallen);
+            same(before, Shares.of(BoardScenes.scene(board)).deck);
+        }
     }
 
     @Test void unitsStandOnTheDrawnSurfaceAndBeneathItOnTheGround() throws Exception {
-        var scene = BoardScenes.scene(SurfaceDemo.board(18, 18, 3, ANCHOR)); var bridges = bridges(shares(scene));
+        var scene = BoardScenes.scene(SurfaceDemo.board(18, 18, 3, ANCHOR)); var bridges = Shares.of(scene).bridges();
         for (Coords at : SurfaceDemo.deck(ANCHOR)) {
             var tile = scene.tile(at);
             int deck = 3 + SurfaceDemo.deckHeights(ANCHOR).get(at);
@@ -194,10 +222,10 @@ class GpuSurfaceTest {
     }
 
     @Test void thePointerTellsTheSurfaceFromWhatIsBeneathIt() throws Exception {
-        var scene = BoardScenes.scene(SurfaceDemo.board(18, 18, 3, ANCHOR)); var shares = shares(scene);
+        var scene = BoardScenes.scene(SurfaceDemo.board(18, 18, 3, ANCHOR)); var shares = Shares.of(scene);
         for (Coords at : SurfaceDemo.deck(ANCHOR)) {
             int deck = 3 + SurfaceDemo.deckHeights(ANCHOR).get(at);
-            for (Vector3 hit : shares.get(at).deck()) {
+            for (Vector3 hit : shares.deck.get(at).deck()) {
                 assertEquals(deck, GpuLosResult.pointedLevel(BoardBridge.pointedZ(scene.tile(at), hit.z * BoardGeometry.hexScale())),
                       "All of the slope is the surface's level at " + at);
             }

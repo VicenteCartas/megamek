@@ -54,8 +54,22 @@ final class VulkanCutaways {
         }
     }
 
-    /** Its building has come down in place. Never show it again. */
-    void remove(Coords at) { hidden.remove(buildings.remove(at)); }
+    /** The building there or the surface over it has come down in place. Never show those instances again. */
+    void remove(Coords at, IntArray fallen) {
+        var building = buildings.get(at);
+        if (building == null) { return; }
+        var gone = new HashSet<Integer>();
+        for (int i = 0; i < fallen.size; i++) { gone.add(fallen.items[i]); }
+        int kept = 0;
+        for (int i = 0; i < building.slots.size; i++) {
+            if (gone.contains(building.slots.items[i])) { continue; }
+            building.slots.items[kept] = building.slots.items[i];
+            System.arraycopy(building.poses.items, i * STRIDE, building.poses.items, kept++ * STRIDE, STRIDE);
+        }
+        building.slots.truncate(kept);
+        building.poses.truncate(kept * STRIDE);
+        if (kept == 0) { hidden.remove(buildings.remove(at)); }
+    }
 
     /** Only changes of occupancy touch the instance buffer or invalidate the cached shadows. */
     boolean apply(VkCommandBuffer cmd, VulkanIndexedBatch batch, VulkanScene.Picking picking, List<BoundingBox> units) {

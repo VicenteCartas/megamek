@@ -33,14 +33,14 @@ class NuclearDetonationTest {
             assertTrue(explosion.baseDamage() >= blast[0]);
             assertEquals(0, explosion.craterDepth());
             assertEquals(NuclearDetonation.Kind.EXPLOSION,
-                  explosion.withCollapses(List.of(megamek.common.board.BoardLocation.of(new Coords(5, 6), 0))).kind());
+                  explosion.withCollapses(List.of(new megamek.common.board.HexStructure(new Coords(5, 6), 0, false))).kind());
         }
     }
 
     @Test
     void customStrikeSurvivesSerializationAndDispatchWithoutAnEntity() throws Exception {
         var original = new NuclearDetonation(UUID.randomUUID(), 7, new Coords(3, 8), -2, 1234, 31, 93, 2)
-              .withCollapses(List.of(megamek.common.board.BoardLocation.of(new Coords(4, 8), 7)));
+              .withCollapses(List.of(new megamek.common.board.HexStructure(new Coords(4, 8), 7, true)));
         var bytes = new ByteArrayOutputStream();
         var marshaller = PacketMarshallerFactory.getInstance()
               .getMarshaller(PacketMarshaller.NATIVE_SERIALIZATION_MARSHALING);

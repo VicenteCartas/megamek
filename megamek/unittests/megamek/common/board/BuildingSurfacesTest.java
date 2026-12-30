@@ -19,7 +19,8 @@ class BuildingSurfacesTest {
         assertTrue(definition.present());
         assertEquals(2, definition.solids().size());
         assertEquals(1, definition.surfaces().size());
-        for (String helper : List.of("building_volumes", "building_volume-base", "building_surfaces", "building_surface-deck")) {
+        for (String helper : List.of("building_volumes", "building_volume-base", "building_surface-deck",
+              "building_deck-mast", "building_mast-boom")) {
             assertTrue(BuildingVolumes.helper(helper), helper);
         }
         assertFalse(BuildingVolumes.helper("debug-surface-lod0-shell"));
@@ -27,6 +28,25 @@ class BuildingSurfacesTest {
         // A surface is no roof: nothing beneath it is a building.
         assertEquals(Map.of(ANCHOR, 2, SurfaceDemo.tower(ANCHOR), 4), covers(object(0, false, 1, 1), 0).entrySet().stream()
               .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().height())));
+    }
+
+    /** The volumes round what goes with the surface: the boom's with its foot, then the deck's and its mast's. */
+    @Test void whatGoesWithASurfaceTurnsWithTheModel() {
+        for (var object : List.of(object(0, false, 1, 1), object(120, true, 1, 1))) {
+            var carried = BuildingVolumes.carried(ANCHOR, object, 0);
+            assertEquals(3, carried.size());
+            var boom = carried.getFirst();
+            assertTrue(carried.stream().skip(1).allMatch(volume -> volume.foot() == null));
+            Coords foot = object.mirror() ? ANCHOR.translated(3) : ANCHOR.translated(1);
+            var at = new java.awt.geom.Point2D.Double(boom.foot().x(), boom.foot().y());
+            assertTrue(BuildingVolumes.hex(foot).contains(at), at + " in " + foot);
+            assertTrue(boom.contains(at.x, at.y, boom.foot().z() + 1));
+            assertFalse(boom.contains(at.x, at.y, boom.foot().z() + 60));
+            assertTrue(carried.stream().skip(1).noneMatch(volume -> volume.contains(at.x, at.y, boom.foot().z() + 10)), "Over the deck");
+            var top = BuildingVolumes.sheet(BuildingVolumes.surfaces(ANCHOR, object, 0), ANCHOR).triangles().getFirst();
+            assertTrue(carried.get(1).contains((top.a().x() + top.b().x() + top.c().x()) / 3, (top.a().y() + top.b().y() + top.c().y()) / 3,
+                  (top.a().z() + top.b().z() + top.c().z()) / 3 - 1), "Just under the deck's top");
+        }
     }
 
     @Test void aHexTakesTheSurfacesMeanHeightWhenHalfOfItIsCovered() {

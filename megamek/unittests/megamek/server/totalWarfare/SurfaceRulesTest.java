@@ -5,7 +5,6 @@ import static megamek.common.enums.MoveStepType.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +19,7 @@ import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.board.DeploymentElevationType;
 import megamek.common.board.ElevationOption;
+import megamek.common.board.HexStructure;
 import megamek.common.board.SurfaceDemo;
 import megamek.common.compute.Compute;
 import megamek.common.enums.MoveStepType;
@@ -261,12 +261,22 @@ class SurfaceRulesTest {
         assertEquals(SurfaceDemo.deckHeights(other), SurfaceDemo.decks(play.board), "Another placement's surface stays");
     }
 
-    /** The client takes down all that stands in a hex an attack names. */
     @Test void theShotThatFellsItsBuildingNamesTheSurface() {
         var play = play(); var shooter = play.mek(OUTSIDE, 0);
-        assertEquals(Set.of(), play.namedByShot(shooter, play.board.getBuildingAt(ANCHOR), ANCHOR), "The surface over it stands");
-        var all = new HashSet<>(SurfaceDemo.deck(ANCHOR)); all.add(TOWER);
+        assertEquals(Set.of(new HexStructure(ANCHOR, 0, false)), play.namedByShot(shooter, play.board.getBuildingAt(ANCHOR), ANCHOR),
+              "The surface over it stands");
+        var all = SurfaceDemo.deck(ANCHOR).stream().map(at -> new HexStructure(at, 0, true)).collect(Collectors.toSet());
+        all.add(new HexStructure(TOWER, 0, false));
         assertEquals(all, play.namedByShot(shooter, play.board.getBuildingAt(TOWER), TOWER));
+    }
+
+    @Test void theBuildingUnderTheSurfaceOutlastsThePhaseThatEndsTheSurface() {
+        var play = play(); var building = play.board.getBuildingAt(ANCHOR); int cf = building.getCurrentCF(ANCHOR);
+        assertEquals(Set.of(new HexStructure(ANCHOR, 0, true)), play.namedByShot(play.mek(OUTSIDE, 0), play.board.getBridgeAt(ANCHOR), ANCHOR));
+        play.manager.applyBuildingDamage();
+        assertFalse(play.board.getHex(ANCHOR).hasBridge());
+        assertTrue(play.board.getHex(ANCHOR).containsTerrain(Terrains.BUILDING));
+        assertSame(building, play.board.getBuildingAt(ANCHOR)); assertEquals(cf, building.getCurrentCF(ANCHOR));
     }
 
     @Test void tooMuchWeightBringsTheSurfaceDownWhereItStands() {

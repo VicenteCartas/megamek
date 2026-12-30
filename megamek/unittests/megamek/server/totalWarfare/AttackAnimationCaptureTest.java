@@ -13,6 +13,7 @@ import megamek.common.NuclearDetonation;
 import megamek.common.ResolvedAttack;
 import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.common.units.BipedMek;
@@ -93,18 +94,18 @@ class AttackAnimationCaptureTest {
               Targetable.TYPE_BUILDING, 0, "AC20", Entity.LOC_NONE, true), List.of(7));
         capture.attack(new ResolvedAttack(new UUID(1, 2), ResolvedAttack.Kind.DEATH, attacker, attacker,
               Targetable.TYPE_ENTITY, -1, "", Entity.LOC_NONE, true), List.of(7));
-        capture.collapse(BoardLocation.of(new Coords(1, 1), 0));
+        capture.collapse(building(new Coords(1, 1)));
         capture.attack(new ResolvedAttack(new UUID(1, 3), ResolvedAttack.Kind.SHOT, attacker, building,
               Targetable.TYPE_BUILDING, 1, "LRM20", Entity.LOC_NONE, false), List.of(7));
         capture.attack(new ResolvedAttack(new UUID(1, 4), ResolvedAttack.Kind.SHOT, building, attacker,
               Targetable.TYPE_ENTITY, 0, "AMS", Entity.LOC_NONE, true, null, new ResolvedAttack.Shot("",
               java.util.Set.of(), false, true, 1, 0, false).withInterception(new UUID(1, 5), 4)), List.of(7));
-        capture.collapse(BoardLocation.of(new Coords(2, 2), 0));
+        capture.collapse(building(new Coords(2, 2)));
         var sent = new ArrayList<Packet>();
         capture.flush(sent::add, (recipient, packet) -> sent.add(packet));
         var collapses = sent.stream().map(packet -> ((ResolvedAttack) packet.getObject(0)).collapses()).toList();
-        assertEquals(List.of(List.of(BoardLocation.of(new Coords(1, 1), 0)), List.of(),
-              List.of(BoardLocation.of(new Coords(2, 2), 0)), List.of()), collapses);
+        assertEquals(List.of(List.of(building(new Coords(1, 1))), List.of(),
+              List.of(building(new Coords(2, 2))), List.of()), collapses);
     }
 
     /**
@@ -120,16 +121,16 @@ class AttackAnimationCaptureTest {
               false, 25, false, false, false, null, 25);
         capture.attack(new ResolvedAttack(new UUID(2, 1), ResolvedAttack.Kind.SHOT, launcher, landing,
               Targetable.TYPE_HEX_ARTILLERY, 0, "Long Tom", Entity.LOC_NONE, false, null, shell), List.of(7));
-        capture.collapse(BoardLocation.of(new Coords(5, 5), 0));
+        capture.collapse(building(new Coords(5, 5)));
         explode(capture, explosion(new UUID(2, 3), new Coords(5, 6)),
-              () -> capture.collapse(BoardLocation.of(new Coords(5, 6), 0)));
+              () -> capture.collapse(building(new Coords(5, 6))));
         var sent = new ArrayList<Packet>();
         capture.flush(sent::add, (recipient, packet) -> sent.add(packet));
         var collapses = sent.stream().filter(packet -> packet.command() == PacketCommand.ENTITY_ATTACK_RESOLVED)
               .map(packet -> ((ResolvedAttack) packet.getObject(0)).collapses()).toList();
-        assertEquals(List.of(List.of(BoardLocation.of(new Coords(5, 5), 0))), collapses,
+        assertEquals(List.of(List.of(building(new Coords(5, 5)))), collapses,
               "The scattered shell takes its own hex, not the tank's");
-        assertEquals(List.of(List.of(BoardLocation.of(new Coords(5, 6), 0))),
+        assertEquals(List.of(List.of(building(new Coords(5, 6)))),
               completions(sent).stream().map(NuclearDetonation::collapses).toList(), "The explosion names its own");
     }
 
@@ -140,11 +141,11 @@ class AttackAnimationCaptureTest {
         var strike = new NuclearDetonation(new UUID(3, 1), 0, new Coords(4, 4), 0, 1000, 23, 86, 1);
         capture.packet(null, new Packet(PacketCommand.NUCLEAR_DETONATION, strike, false));
         capture.packet(null, new Packet(PacketCommand.ENTITY_UPDATE));
-        capture.collapse(BoardLocation.of(new Coords(4, 5), 0));
+        capture.collapse(building(new Coords(4, 5)));
         // A fuel tank the strike sets off is the strike's: never sent, what it brings down falls with the front.
         explode(capture, explosion(new UUID(3, 2), new Coords(8, 9)),
-              () -> capture.collapse(BoardLocation.of(new Coords(9, 9), 0)));
-        capture.collapse(BoardLocation.of(new Coords(4, 5), 0));
+              () -> capture.collapse(building(new Coords(9, 9))));
+        capture.collapse(building(new Coords(4, 5)));
         capture.packet(null, new Packet(PacketCommand.NUCLEAR_DETONATION, strike, true));
         var sent = new ArrayList<Packet>();
         capture.flush(sent::add, (recipient, packet) -> sent.add(packet));
@@ -152,7 +153,7 @@ class AttackAnimationCaptureTest {
               sent.stream().map(Packet::command).toList());
         assertEquals(List.of(), ((NuclearDetonation) sent.getFirst().getObject(0)).collapses());
         assertEquals(true, sent.getLast().getObject(1));
-        assertEquals(List.of(BoardLocation.of(new Coords(4, 5), 0), BoardLocation.of(new Coords(9, 9), 0)),
+        assertEquals(List.of(building(new Coords(4, 5)), building(new Coords(9, 9))),
               ((NuclearDetonation) sent.getLast().getObject(0)).collapses());
     }
 
@@ -172,13 +173,13 @@ class AttackAnimationCaptureTest {
         var first = explosion(new UUID(4, 2), tank);
         var chained = explosion(new UUID(4, 3), new Coords(7, 5));
         explode(capture, first, () -> {
-            capture.collapse(BoardLocation.of(tank, 0));
+            capture.collapse(building(tank));
             explode(capture, chained, () -> {
-                capture.collapse(BoardLocation.of(new Coords(7, 5), 0));
+                capture.collapse(building(new Coords(7, 5)));
                 explode(capture, explosion(new UUID(4, 4), tank),
-                      () -> capture.collapse(BoardLocation.of(new Coords(5, 6), 0)));
+                      () -> capture.collapse(building(new Coords(5, 6))));
             });
-            capture.collapse(BoardLocation.of(new Coords(4, 5), 0));
+            capture.collapse(building(new Coords(4, 5)));
         });
         explode(capture, explosion(new UUID(4, 5), new Coords(9, 9)), () -> { });
         var sent = new ArrayList<Packet>();
@@ -186,8 +187,8 @@ class AttackAnimationCaptureTest {
         assertEquals(List.of(), ((ResolvedAttack) sent.getFirst().getObject(0)).collapses(), "The AC/20 takes nothing");
         assertEquals(List.of(first.id(), chained.id(), chained.id(), first.id()), sent.stream().skip(1)
               .map(packet -> ((NuclearDetonation) packet.getObject(0)).id()).toList(), "Nested in order, none folded or empty");
-        assertEquals(List.of(List.of(BoardLocation.of(new Coords(7, 5), 0), BoardLocation.of(new Coords(5, 6), 0)),
-              List.of(BoardLocation.of(tank, 0), BoardLocation.of(new Coords(4, 5), 0))),
+        assertEquals(List.of(List.of(building(new Coords(7, 5)), building(new Coords(5, 6))),
+              List.of(building(tank), building(new Coords(4, 5)))),
               completions(sent).stream().map(NuclearDetonation::collapses).toList(), "Each hex named once, by the innermost");
     }
 
@@ -202,11 +203,11 @@ class AttackAnimationCaptureTest {
         capture.attack(new ResolvedAttack(new UUID(5, 1), ResolvedAttack.Kind.SHOT, launcher, landing,
               Targetable.TYPE_HEX_ARTILLERY, 0, "Davy Crockett-M", Entity.LOC_NONE, true, null, shell), List.of(7));
         explode(capture, explosion(new UUID(5, 2), new Coords(6, 5)),
-              () -> capture.collapse(BoardLocation.of(new Coords(6, 5), 0)));
+              () -> capture.collapse(building(new Coords(6, 5))));
         var sent = new ArrayList<Packet>();
         capture.flush(sent::add, (recipient, packet) -> sent.add(packet));
         assertEquals(List.of(PacketCommand.ENTITY_ATTACK_RESOLVED), sent.stream().map(Packet::command).toList());
-        assertEquals(List.of(BoardLocation.of(new Coords(6, 5), 0)), ((ResolvedAttack) sent.getFirst().getObject(0)).collapses());
+        assertEquals(List.of(building(new Coords(6, 5))), ((ResolvedAttack) sent.getFirst().getObject(0)).collapses());
     }
 
     private static NuclearDetonation explosion(UUID id, Coords at) {
@@ -245,4 +246,6 @@ class AttackAnimationCaptureTest {
               .filter(packet -> packet.command() == PacketCommand.ENTITY_ATTACK_RESOLVED)
               .map(packet -> ((ResolvedAttack) packet.getObject(0)).cleared()).toList());
     }
+
+    private static HexStructure building(Coords at) { return new HexStructure(at, 0, false); }
 }

@@ -12,7 +12,9 @@ import static org.mockito.Mockito.verify;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.Vector;
+import java.util.stream.Collectors;
 
 import megamek.common.actions.ChargeAttackAction;
 import megamek.common.actions.DfaAttackAction;
@@ -20,6 +22,7 @@ import megamek.common.actions.LayExplosivesAttackAction;
 import megamek.common.board.AllowedDeploymentHelper;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.enums.BasementType;
 import megamek.common.enums.GamePhase;
 import megamek.common.equipment.EquipmentType;
@@ -404,12 +407,13 @@ class DeckOverBuildingTest {
         assertEquals(60, structure(board, BASE, false).getCurrentCF(BASE));
     }
 
-    /** The client takes down all that stands in a hex an attack names. */
-    @Test void aShotNamesTheSharedHexOnceBothOfItsStructuresFall() {
+    @Test void aShotNamesEachOfTheHexsStructuresWhenThatOneFalls() {
         for (boolean deckFirst : new boolean[] { false, true }) {
             var play = game(1); var shooter = play.mek(GROUND, 0);
-            assertFalse(play.namedByShot(shooter, structure(play.board, BASE, deckFirst), BASE).contains(BASE), "The other one stands");
-            assertTrue(play.namedByShot(shooter, structure(play.board, BASE, !deckFirst), BASE).contains(BASE));
+            for (boolean deck : new boolean[] { deckFirst, !deckFirst }) {
+                assertEquals(Set.of(new HexStructure(BASE, 0, deck)), play.namedByShot(shooter, structure(play.board, BASE, deck), BASE)
+                      .stream().filter(named -> named.coords().equals(BASE)).collect(Collectors.toSet()));
+            }
         }
     }
 

@@ -2762,6 +2762,10 @@ public class BasicPathRanker extends PathRanker {
 
         logger.trace("Checking Hex ({}) for hazards.", hex.getCoords());
         Set<Integer> hazards = getHazardTerrainIds(hex);
+        if (hex.isOnDeck(step.getElevation())) {
+            // Of what lies beneath a deck only a fire reaches up to it, and that no higher than one level
+            hazards.removeIf(hazard -> (hazard != Terrains.FIRE) || (step.getElevation() > 1));
+        }
         // No hazards were found, so nothing to worry about.
         if (hazards.isEmpty()) {
             logger.trace("No hazards found.");

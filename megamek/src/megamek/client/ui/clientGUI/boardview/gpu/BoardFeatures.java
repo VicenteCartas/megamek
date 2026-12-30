@@ -217,10 +217,9 @@ final class BoardFeatures {
               .filter(d -> d.id().equals(reference.id()) && BuildingVolumes.of(d.asset()).present()).findFirst().orElse(null);
         // Where only the building's surface passes over the hex, its ground is open and keeps its own cover.
         boolean surface = HexAppearance.surfaceDeck(hex.getAppearance()), building = hex.containsTerrain(Terrains.BUILDING);
-        if (authored != null && (building || surface && hex.hasBridge())) {
-            result.add(new BoardScene.Feature(authored.asset(), 0, 0, 0, 1,
-                  hex.terrainLevel(building ? Terrains.BLDG_ELEV : Terrains.BRIDGE_ELEV), (float) authored.placement().level(anchor),
-                  building ? BoardScene.FeatureKind.BUILDING : BoardScene.FeatureKind.PROP, 0, false, authored));
+        if (authored != null && building) { result.add(share(authored, anchor, hex.terrainLevel(Terrains.BLDG_ELEV), BoardScene.FeatureKind.BUILDING)); }
+        if (authored != null && surface && hex.hasBridge()) {
+            result.add(share(authored, anchor, hex.terrainLevel(Terrains.BRIDGE_ELEV), BoardScene.FeatureKind.PROP));
         }
         for (var structure : structureModels.entrySet()) {
             if (structure.getKey() == Terrains.BUILDING && authored != null) { continue; }
@@ -297,6 +296,11 @@ final class BoardFeatures {
 
     private static float buildingRotation(HexAppearance design, boolean isolated) {
         return isolated && design != null && design.rotation() != null ? -design.rotation() : 0;
+    }
+
+    /** A hex's share of an authored building, {@code height} levels high: of the building itself, or of its walkable surface. */
+    private static BoardScene.Feature share(BoardDecoration authored, Hex anchor, int height, BoardScene.FeatureKind kind) {
+        return new BoardScene.Feature(authored.asset(), 0, 0, 0, 1, height, (float) authored.placement().level(anchor), kind, 0, false, authored);
     }
 
     private static float buildingScale(Hex hex, String asset, boolean isolated, float rotation) {

@@ -18,6 +18,7 @@ import megamek.common.HitData;
 import megamek.common.NuclearDetonation;
 import megamek.common.ResolvedAttack;
 import megamek.common.board.BoardLocation;
+import megamek.common.board.HexStructure;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.common.units.Entity;
@@ -34,14 +35,14 @@ final class AttackAnimationCapture {
     private ResolvedAttack blast;
     private final Map<UUID, List<ResolvedAttack.Impact>> impacts = new HashMap<>();
     private final Map<UUID, Integer> ammoExplosions = new HashMap<>();
-    private final Map<UUID, List<BoardLocation>> collapses = new HashMap<>();
+    private final Map<UUID, List<HexStructure>> collapses = new HashMap<>();
     private final Map<UUID, Set<BoardLocation>> cleared = new HashMap<>();
 
-    private record Bracket(NuclearDetonation detonation, Set<BoardLocation> collapses) { }
+    private record Bracket(NuclearDetonation detonation, Set<HexStructure> collapses) { }
     /** The detonations being resolved, innermost first: what comes down while one is open is its doing. */
     private final Deque<Bracket> open = new ArrayDeque<>();
     /** Each closed detonation's collapses, by id, for its completion packet. */
-    private final Map<UUID, List<BoardLocation>> named = new HashMap<>();
+    private final Map<UUID, List<HexStructure>> named = new HashMap<>();
     /** Explosions never sent: folded into what set them off, or bringing nothing down. */
     private final Set<UUID> unsent = new HashSet<>();
 
@@ -135,18 +136,18 @@ final class AttackAnimationCapture {
     }
 
     /**
-     * The construction factor of the structure hex {@code at} went to zero: the rules bring it down at the phase's end,
+     * The construction factor of the structure went to zero: the rules bring it down at the phase's end,
      * which its collapse plays as the doing of the innermost detonation being resolved (a scheduled strike, an orbital
      * bombardment, an explosion), whose completion names it, so it falls with its front. Outside one, the attack being
      * resolved takes it (#doer).
      */
-    void collapse(BoardLocation at) {
+    void collapse(HexStructure structure) {
         if (!open.isEmpty()) {
-            open.peek().collapses().add(at);
+            open.peek().collapses().add(structure);
             return;
         }
         var attack = doer();
-        if (attack != null) { collapses.computeIfAbsent(attack.id(), ignored -> new ArrayList<>()).add(at); }
+        if (attack != null) { collapses.computeIfAbsent(attack.id(), ignored -> new ArrayList<>()).add(structure); }
     }
 
     /**

@@ -189,8 +189,14 @@ final class FallForm {
         centre.mul(pose);
     }
 
-    /** Resolve the throw when the contact is known. */
-    void start(float[] slot) {
+    /** What lies under a piece where it comes down. */
+    interface Floor { float at(float x, float y); }
+
+    /** Resolve the throw when the contact is known. The piece comes down on its site's floor. */
+    void start(float[] slot) { start(slot, null); }
+
+    /** Resolve the throw when the contact is known. {@code floor}: what is under the piece there, null its site's floor. */
+    void start(float[] slot, Floor floor) {
         siteX = slot[4];
         siteY = slot[5];
         siteZ = slot[6];
@@ -244,10 +250,22 @@ final class FallForm {
         spinRate = spin.len();
         gravity = Math.max(gravityUniform, 2 * height / (FALL_SECONDS * FALL_SECONDS));
         landing = reaches(siteZ + mound(offset * offset));
-        floored = landing;
         float skid = landing + 1 / GROUND_DRAG;
+        // It drifts on as it falls: another height to fall is another place to come down.
+        for (int i = 0; floor != null && i < 2; i++) {
+            siteZ = floor.at(centre.x + velocity.x * skid, centre.y + velocity.y * skid);
+            landing = reaches(siteZ + mound(offset * offset));
+            skid = landing + 1 / GROUND_DRAG;
+        }
+        floored = landing;
         beyond = offBoard(centre.x + velocity.x * skid, centre.y + velocity.y * skid);
         if (beyond) { landing = 1e9f; }
+    }
+
+    /** How far a piece at rest has gone down {@code time} after what holds it up began to fall, {@code depth} at most. */
+    static float sag(float depth, float gravity, float time) {
+        float t = Math.max(0, time - RELEASE_SPAN);
+        return Math.min(depth, .5f * Math.max(gravity, 2 * depth / (FALL_SECONDS * FALL_SECONDS)) * t * t);
     }
 
     /** How high the wreck of the storeys below lies under a piece resting {@code distance2} (squared) from its hex's middle. */

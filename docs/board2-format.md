@@ -314,9 +314,17 @@ than half of its building's hexes are gone. Unlike a bridge it is no pavement an
 closed: it blocks the lines of sight that pass through it, and a jump, a flight or a death from above reaches its other side
 only by way of a hex without it. It carries no roads, rails or repairs. A bridge that meets it stays a structure of its own.
 
+The hex can be deployed in at each of its heights, the ground's and the surface's (`AllowedDeploymentHelper`). A bot weighs the
+same heights with its ranking of places, and leaves out those above the ground that its unit could not get down from again
+(`WayDown`): a unit that cannot jump deploys on the ground under a high dish.
+
 `connections` run to the placement's other surface hexes, also to those its model has beyond the sheet's edge, as a
 building's do. Sheets that each hold a part of one model therefore join into one structure, though every sheet has its own
 placement. On the finished map those placements become one, and the connections beyond its edge are closed.
+
+What of the model stands and falls with the surface is said by the model, not by the board: `building_deck` and
+`building_mast` helper volumes in its GLB (`mm-data/tools/buildings/README-authored.md`). Without them the whole model belongs
+to the building's hexes, and a fallen surface changes nothing in the picture.
 
 A board keeps the heights it was saved with. After a model's volumes or surfaces change, bake its boards again:
 `java megamek.utilities.BuildingBaker FILE.board2...` does what the editor does when it places the building and prints how

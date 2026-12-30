@@ -96,7 +96,7 @@ class BuildingVolumesTest {
                 solids.add(new BuildingVolumes.Solid(role, solid.triangles()));
             }
         }
-        var definition = new BuildingVolumes.Definition(Map.of("base0", 0.0, "floor0", 0.0, "roof0", 0.0), solids, List.of());
+        var definition = new BuildingVolumes.Definition(Map.of("base0", 0.0, "floor0", 0.0, "roof0", 0.0), solids, List.of(), List.of());
         assertTrue(definition.present()); assertTrue(definition.modular());
         var shortBuilding = definition.assemble(2, 12);
         var tallBuilding = definition.assemble(5, 12);

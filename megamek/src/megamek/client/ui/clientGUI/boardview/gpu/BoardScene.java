@@ -1316,14 +1316,19 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
         }
 
         /**
-         * A building, fuel tank or bridge span coming down at {@code coords}, as its tile stood {@code before}: pushed
-         * by the hit that brought it down, of {@code strength} 0 to 1 coming {@code from} where it was fired (null, 0: it
-         * comes straight down under its own weight), with the units that stood on it as {@code loads}.
+         * A building, fuel tank or deck coming down, as its tile stood {@code before}: pushed by the hit
+         * that brought it down, of {@code strength} 0 to 1 coming {@code from} where it was fired (null, 0: it comes
+         * straight down under its own weight), with the units that stood on it as {@code loads}.
          */
-        record Collapse(Coords coords, Tile before, float strength, Waypoint from, List<Waypoint> loads) {
+        record Collapse(megamek.common.board.HexStructure structure, Tile before, float strength, Waypoint from, List<Waypoint> loads) {
             Collapse {
                 loads = List.copyOf(loads);
             }
+
+            Coords coords() { return structure.coords(); }
+
+            /** Whether what was there before stood on it, on the building's roof or an upper floor or on the deck. */
+            boolean carried(Waypoint at) { return at.coords().equals(coords()) && on(before, structure.deck(), at.elevation()); }
         }
 
         /** The hit that brought a structure down, which its collapse falls away from. */
@@ -1374,32 +1379,47 @@ record BoardScene(int boardId, int width, int height, List<Tile> tiles, List<Uni
                 Tile old = before.tile(tile.coords());
                 if (old != null && old.elevation() != tile.elevation() && BoardFeatures.shaft(old) && BoardFeatures.shaft(tile)) {
                     changes.add(new Change(tile.coords(), old, tile));
-                } else if (hits != null && old != null && structure(old) && !structure(tile)) {
-                    collapses.add(collapse(before, old, hits.apply(tile.coords())));
+                } else if (hits != null && old != null) {
+                    for (boolean deck : new boolean[] { false, true }) {
+                        if (structure(old, deck) && !structure(tile, deck)) {
+                            collapses.add(collapse(before, old, deck, hits.apply(tile.coords())));
+                        }
+                    }
                 }
             }
             return changes.isEmpty() && collapses.isEmpty() ? null : new TileTransition(after.boardId(), changes, collapses);
         }
 
-        /** This change without the structures at {@code fallen}, which are down already; null when nothing is left of it. */
-        TileTransition without(java.util.Set<Coords> fallen) {
-            var left = collapses.stream().filter(collapse -> !fallen.contains(collapse.coords())).toList();
+        /** This change without the {@code fallen} structures, which are down already; null when nothing is left of it. */
+        TileTransition without(java.util.Set<megamek.common.board.HexStructure> fallen) {
+            var left = collapses.stream().filter(collapse -> !fallen.contains(collapse.structure())).toList();
             return changes.isEmpty() && left.isEmpty() ? null : new TileTransition(boardId, changes, left);
         }
 
-        /** The structure on {@code old} coming down after {@code hit} (null: its own weight), with who stood on it. */
-        static Collapse collapse(BoardScene before, Tile old, Hit hit) {
-            // Who stood on it: on its roof, an upper floor or its deck, above the hex's ground.
+        /** The building or the {@code deck} on {@code old} coming down after {@code hit} (null: its own weight), with who stood on it. */
+        static Collapse collapse(BoardScene before, Tile old, boolean deck, Hit hit) {
             List<Waypoint> loads = before.units().stream().filter(unit -> !unit.sensorContact()
-                  && unit.location().coords().equals(old.coords()) && unit.location().elevation() > old.elevation())
-                  .map(Unit::location).toList();
-            return new Collapse(old.coords(), old, hit == null ? 0 : hit.strength(), hit == null ? null : hit.from(), loads);
+                  && unit.location().coords().equals(old.coords()) && on(old, deck, unit.location().elevation())).map(Unit::location).toList();
+            return new Collapse(new megamek.common.board.HexStructure(old.coords(), before.boardId(), deck), old,
+                  hit == null ? 0 : hit.strength(), hit == null ? null : hit.from(), loads);
         }
 
-        /** Whether the tile holds what can come down: a building or its surface, a fuel tank or a bridge span, not its ruin. */
-        static boolean structure(Tile tile) {
-            return tile.cover().structure() > 0 && tile.cover().structure() != Cover.INDUSTRIAL || tile.cover().surface() > 0
-                  || tile.features().stream().anyMatch(feature -> "bridge".equals(feature.asset()) && !feature.ruined());
+        /** Whether one at {@code elevation}, above the hex's ground, is as high as its {@code deck}, else lower: on its building. */
+        private static boolean on(Tile tile, boolean deck, float elevation) {
+            return elevation > tile.elevation() && elevation >= deck(tile) == deck;
+        }
+
+        /** Whether the tile holds a deck, else a building or a fuel tank: what can come down, not its ruin. */
+        static boolean structure(Tile tile, boolean deck) {
+            return deck ? Float.isFinite(deck(tile)) : tile.cover().structure() > 0 && tile.cover().structure() != Cover.INDUSTRIAL;
+        }
+
+        /** The level of the bridge deck or the walkable surface over the tile, infinite without one. */
+        static float deck(Tile tile) {
+            var bridge = BoardBridge.standing(tile);
+            int surface = tile.cover().surface();
+            return bridge == null && surface <= 0 ? Float.POSITIVE_INFINITY
+                  : tile.elevation() + (bridge == null ? surface : bridge.elevation());
         }
 
         /** Whether {@code coords} rises or sinks in this change. */

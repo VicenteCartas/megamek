@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 import megamek.common.ResolvedAttack;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.EntityMovementType;
 import megamek.common.units.ProneCause;
@@ -252,8 +253,8 @@ class UnitPlaybackTest {
         playback.accept(List.of(new BoardScene.SceneUpdate(scene), first, new BoardScene.SceneUpdate(scene), second,
               new BoardScene.SceneUpdate(scene)), scene, ignored -> false);
         playback.advance(0, UnitMotion.Speed.NORMAL);
-        assertEquals(Set.of(new Coords(3, 3), new Coords(5, 5)), playback.doomed(false), "Known before either lands");
-        assertEquals(Set.of(new Coords(3, 3)), playback.falling());
+        assertEquals(Set.of(building(3, 3), building(5, 5)), playback.doomed(false), "Known before either lands");
+        assertEquals(Set.of(building(3, 3)), playback.falling());
         var hits = new ArrayList<BoardScene.Combat>();
         while (hits.isEmpty() && playback.busy()) {
             assertTrue(playback.attacks().stream().noneMatch(shot -> shot.seconds > shot.terrainSeconds() + .02));
@@ -261,7 +262,7 @@ class UnitPlaybackTest {
             hits.addAll(playback.takeHits());
         }
         assertEquals(List.of(first), hits);
-        assertEquals(Set.of(new Coords(5, 5)), playback.doomed(false));
+        assertEquals(Set.of(building(5, 5)), playback.doomed(false));
         playback.review(first);
         for (int tick = 0; tick < 1000 && playback.reviewing(); tick++) {
             playback.advance(.02, UnitMotion.Speed.NORMAL);
@@ -312,10 +313,13 @@ class UnitPlaybackTest {
         assertEquals(down.location(), playback.present(after).units().get(2).location());
     }
 
+    private static HexStructure building(int x, int y) { return new HexStructure(new Coords(x, y), 0, false); }
+
     private static BoardScene.Combat bringsDown(BoardScene.Combat shot, Coords at) {
         var tile = BoardScenes.newTile(at, 0, -1, false, 0, null, List.of(), List.of());
         return new BoardScene.Combat(shot.result(), shot.attacker(), shot.target(), shot.destination(), false, false, false,
-              null, List.of(new BoardScene.TileTransition.Collapse(at, tile, 0, null, List.of())));
+              null, List.of(new BoardScene.TileTransition.Collapse(
+                    new HexStructure(at, 0, false), tile, 0, null, List.of())));
     }
 
     @Test

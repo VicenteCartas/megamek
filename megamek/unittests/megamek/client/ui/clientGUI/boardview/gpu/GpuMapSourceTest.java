@@ -171,8 +171,8 @@ class GpuMapSourceTest {
                 assertEquals(2, destroyed.timeline().size(), "The collapse and its checkpoint: " + destroyed.timeline());
                 var collapse = (BoardScene.TileTransition) destroyed.timeline().getFirst();
                 assertEquals(List.of(at), collapse.collapses().stream().map(BoardScene.TileTransition.Collapse::coords).toList());
-                assertTrue(BoardScene.TileTransition.structure(collapse.collapses().getFirst().before()));
-                assertFalse(BoardScene.TileTransition.structure(destroyed.scene().tile(at)), "The frame shows the ruin");
+                assertTrue(BoardScene.TileTransition.structure(collapse.collapses().getFirst().before(), false));
+                assertFalse(BoardScene.TileTransition.structure(destroyed.scene().tile(at), false), "The frame shows the ruin");
                 assertSame(destroyed.scene().tiles(), ((BoardScene.SceneUpdate) destroyed.timeline().get(1)).scene().tiles(),
                       "Its checkpoint is the frame's own scene");
                 assertTrue(source.takeFrame().timeline().isEmpty(), "It plays once");
@@ -184,7 +184,7 @@ class GpuMapSourceTest {
                 source.editorCommand(new Command(Action.DESTROYED, "", "true"), generation);
                 source.editorCommand(new Command(Action.DESTROYED, "", "false"), generation);
                 var restored = source.takeFrame();
-                assertTrue(BoardScene.TileTransition.structure(restored.scene().tile(at)), "It stands again");
+                assertTrue(BoardScene.TileTransition.structure(restored.scene().tile(at), false), "It stands again");
                 assertTrue(restored.timeline().isEmpty(), "A destroy restored before it was shown plays nothing");
             }
             return null;

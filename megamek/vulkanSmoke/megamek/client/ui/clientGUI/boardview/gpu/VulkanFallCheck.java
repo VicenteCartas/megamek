@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import javax.swing.SwingUtilities;
 
@@ -23,8 +24,10 @@ import megamek.common.NuclearDetonation;
 import megamek.common.ResolvedAttack;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.units.Targetable;
 import megamek.common.units.UnitLocation;
+import megamek.common.util.BoardUtilities;
 import org.megamek.render.vulkan.VulkanBuffer;
 import org.megamek.render.vulkan.VulkanTarget;
 
@@ -38,7 +41,12 @@ final class VulkanFallCheck {
     private final VulkanScene.EditCache cache = new VulkanScene.EditCache();
     private final VulkanPlayback timeline = new VulkanPlayback();
     private final BoardSource.Frame before, destroyed, after;
+    /** What is about to fall when it falls in place, and all that the board has ready to. */
+    private final HexStructure struck;
+    private final Set<HexStructure> armed;
     private final int expectedSites;
+    /** Whether the middle of the picture shows what stands over the fall. */
+    private final boolean covered;
     private int step;
     private float roof;
     private ByteBuffer settled;
@@ -46,10 +54,14 @@ final class VulkanFallCheck {
     private final VulkanFallClock clock = new VulkanFallClock();
     private VulkanFalls.Source fallen;
 
-    private VulkanFallCheck(BoardSource.Frame before, BoardSource.Frame destroyed, int expectedSites) {
+    private VulkanFallCheck(BoardSource.Frame before, BoardSource.Frame destroyed, HexStructure struck, Set<HexStructure> armed,
+          int expectedSites, boolean covered) {
         this.before = before;
         this.destroyed = destroyed;
+        this.struck = struck;
+        this.armed = armed;
         this.expectedSites = expectedSites;
+        this.covered = covered;
         after = destroyed.withTimeline(List.of());
     }
 
@@ -81,8 +93,39 @@ final class VulkanFallCheck {
             source.editorCommand(new Command(Action.SELECT_AT, "3,3", ""), generation);
             var initial = source.takeFrame();
             source.editorCommand(new Command(Action.DESTROYED, district ? "structure" : "", "true"), generation);
-            return new VulkanFallCheck(initial, source.takeFrame(), sites.size());
+            return new VulkanFallCheck(initial, source.takeFrame(), building(CENTER),
+                  Set.of(building(CENTER), building(OTHER), building(CENTER.translated(0))), sites.size(), false);
         }
+    }
+
+    private static HexStructure building(Coords at) { return new HexStructure(at, 0, false); }
+
+    /**
+     * An authored building of two hexes with a walkable surface over the first: that surface falls and the building stands,
+     * the building falls and the surface stands ({@code fallen} says which), or both.
+     */
+    private static VulkanFallCheck surface(Boolean fallen) {
+        var editor = new BoardEditorSession();
+        editor.open(Board.createEmptyBoard(7, 7), null);
+        editor.command(new Command(Action.ASSET, "buildings/debug/debug-surface"), null);
+        editor.pointer(CENTER, 0, 0, false);
+        editor.finishStroke();
+        var board = BoardUtilities.resize(editor.board(), 0, 0, 0, 0);
+        var before = frame(board);
+        for (boolean deck : new boolean[] { false, true }) {
+            if (fallen == null || fallen == deck) { board.collapseBuilding(deck ? board.getBridgeAt(CENTER) : board.getBuildingAt(CENTER), CENTER); }
+        }
+        var after = frame(board).scene();
+        var events = List.<BoardScene.Animation>of(BoardScene.TileTransition.of(before.scene(), after, at -> null), new BoardScene.SceneUpdate(after));
+        var deck = new HexStructure(CENTER, 0, true);
+        return new VulkanFallCheck(before, before.withScene(after).withTimeline(events), fallen != null && fallen ? deck : building(CENTER),
+              Set.of(deck, building(CENTER), building(CENTER.translated(5))), fallen == null ? 2 : 1, fallen != null && !fallen);
+    }
+
+    private static BoardSource.Frame frame(Board board) {
+        var editor = new BoardEditorSession();
+        editor.open(board, null);
+        try (var source = new GpuMapSource(editor.game(), null, editor)) { return source.takeFrame(); }
     }
 
     private static Hex building(int exits) {
@@ -91,40 +134,44 @@ final class VulkanFallCheck {
 
     static void verify(String device, boolean offsets) throws Exception {
         VulkanBridgeFallCheck.verify();
-        verify(device, offsets, false);
-        verify(device, offsets, true);
-        inPlace(device, offsets);
-        System.out.println("Verified Vulkan bridge fragments, strike timing, single and mass collapse, in place too, pause and skip");
+        verify(device, offsets, () -> setup(false), 150);
+        verify(device, offsets, () -> setup(true), 38);
+        inPlace(device, offsets, () -> setup(true), false);
+        for (Boolean deck : new Boolean[] { true, false, null }) { verify(device, offsets, () -> surface(deck), 70); }
+        for (boolean deck : new boolean[] { true, false }) { inPlace(device, offsets, () -> surface(deck), true); }
+        System.out.println("Verified Vulkan bridge fragments, strike timing, single and mass collapse, a surface and its building each alone, in place too, pause and skip");
     }
 
-    private static void verify(String device, boolean offsets, boolean district) throws Exception {
-        var task = new FutureTask<>(() -> setup(district));
+    private static VulkanFallCheck onSwing(Callable<VulkanFallCheck> setup) throws Exception {
+        var task = new FutureTask<>(setup);
         SwingUtilities.invokeAndWait(task);
-        var check = task.get();
-        check.front();
-        view(check.camera, district);
+        return task.get();
+    }
+
+    private static void verify(String device, boolean offsets, Callable<VulkanFallCheck> setup, float zoom) throws Exception {
+        var check = onSwing(setup);
+        if (check.woods()) { check.front(); }
+        view(check.camera, zoom, false);
         VulkanBoardSession.run(device, null, VulkanTarget.Mode.READBACK, check.camera, ignored -> check.load(),
               false, offsets, null, check::sample);
     }
 
-    private static void view(BoardCamera camera, boolean district) {
+    private static void view(BoardCamera camera, float zoom, boolean isometric) {
         camera.resize(SIZE, SIZE);
         camera.setPerspective(false);
-        camera.setIsometric(false);
-        camera.camera.zoom = BoardGeometry.width() / (district ? 38 : 150);
+        camera.setIsometric(isometric);
+        camera.camera.zoom = BoardGeometry.width() / zoom;
         camera.center(BoardGeometry.center(CENTER, 0));
     }
 
     /**
-     * A board armed for the shots to come (VulkanFalls#capture) looks like any other until one lands. That one's building
+     * A board armed for the shots to come (VulkanFalls#capture) looks like any other until one lands. That one's structure
      * then falls without new terrain, and leaves the ruins and the ground that terrain built without it shows: only the
      * light baked into the ground still knows the building. The debris lies there through every board that follows.
      */
-    private static void inPlace(String device, boolean offsets) throws Exception {
-        var task = new FutureTask<>(() -> setup(true));
-        SwingUtilities.invokeAndWait(task);
-        var check = task.get();
-        view(check.camera, true);
+    private static void inPlace(String device, boolean offsets, Callable<VulkanFallCheck> setup, boolean isometric) throws Exception {
+        var check = onSwing(setup);
+        view(check.camera, 38, isometric);
         VulkanBoardSession.run(device, null, VulkanTarget.Mode.READBACK, check.camera, ignored -> check.arm(),
               false, offsets, null, check::strike);
     }
@@ -133,7 +180,7 @@ final class VulkanFallCheck {
         timeline.accept(before, 0, true);
         var terrain = BoardScene.Landscape.of(clock.present(before.scene()), timeline.atmosphere(), timeline.landscape());
         var request = new VulkanScene.Load(terrain, camera, timeline.atmosphere(), null, false, BoardSwitches.BASE, false);
-        if (step == 1) { request.armed = Set.of(CENTER, OTHER, CENTER.translated(0)); }
+        if (step == 1) { request.armed = armed; }
         request.fallSource = fallen;
         return request.build(cache);
     }
@@ -152,7 +199,7 @@ final class VulkanFallCheck {
             } else if (step == 1) {
                 if (!settled.equals(now)) { throw new AssertionError("Arming a board changed its picture"); }
                 var scene = before.scene();
-                var fall = BoardScene.TileTransition.collapse(scene, scene.tile(CENTER), null);
+                var fall = BoardScene.TileTransition.collapse(scene, scene.tile(CENTER), struck.deck(), null);
                 var target = new UnitLocation(-1, CENTER, 0, 0, scene.boardId());
                 var result = new ResolvedAttack(new UUID(5, 6), ResolvedAttack.Kind.SHOT, target, target,
                       Targetable.TYPE_BUILDING, 0, "ISAC20", 0, true);
@@ -160,14 +207,15 @@ final class VulkanFallCheck {
                       null, List.of(fall)));
                 clock.advance(.32, null, 0);
                 var falling = copy(render(view, buffer));
-                if (now.equals(falling) || board.falls().source(board.picking().bridges()).moving().size() != 1) {
-                    throw new AssertionError("Its own building, and no other, falls as the shot lands");
+                if (now.equals(falling) || !board.falls().source(board.picking().bridges()).moving().keySet()
+                      .equals(Set.of(new VulkanFallClock.Key(struck)))) {
+                    throw new AssertionError("Its own structure, and no other, falls as the shot lands");
                 }
                 clock.advance(20, null, 0);
                 settled = copy(render(view, buffer));
                 fallen = board.falls().source(board.picking().bridges());
             } else if (!shapes(settled).equals(shapes(now))) {
-                throw new AssertionError("A building fallen in place differs from terrain built without it");
+                throw new AssertionError("What fell in place differs from terrain built without it");
             }
         }
         return ++step < 4;
@@ -211,7 +259,7 @@ final class VulkanFallCheck {
             }
             if (step == 0) {
                 roof = initial.getFloat(depth);
-                grove(board.falls().source(board.picking().bridges()));
+                if (woods()) { grove(board.falls().source(board.picking().bridges())); }
             } else if (step == 1) {
                 if (!timeline.collapsing() || board.falls().pieces() < 2
                       || Math.abs(initial.getFloat(depth) - roof) > 1e-4f) {
@@ -227,13 +275,14 @@ final class VulkanFallCheck {
                 if (board.combatDraws() == 0 || board.falls().clouds().isEmpty()) {
                     throw new AssertionError("Missing collapse dust");
                 }
+                if (covered && falling.getFloat(depth) != roof) { throw new AssertionError("What stands over the fall has moved"); }
                 timeline.history.togglePaused();
                 tick(board, .5);
                 if (!falling.equals(render(view, buffer))) { throw new AssertionError("Paused collapse advanced"); }
                 timeline.history.skip();
                 tick(board, .1);
                 settled = copy(render(view, buffer));
-                if (settled.getFloat(depth) >= roof || !board.falls().clouds().isEmpty()) {
+                if (settled.getFloat(depth) < roof == covered || !board.falls().clouds().isEmpty()) {
                     throw new AssertionError("Skip did not reveal the settled pile");
                 }
             } else if (board.falls().present() || !settled.equals(initial)) {
@@ -307,12 +356,14 @@ final class VulkanFallCheck {
         if (!timeline.apply(board, false)) { throw new AssertionError("Editor poses reloaded the board"); }
     }
 
+    private boolean woods() { return before.scene().tile(WOODS).features().stream().anyMatch(BoardFeatures::cover); }
+
     /** The game may keep a doomed building until phase end. Its visual failure travels with the front. */
     private void front() {
         var scene = before.scene();
         var strike = new NuclearDetonation(new UUID(1, 2), scene.boardId(), CENTER, 0, 100, 10, 5, 2);
         var losses = List.of(CENTER, OTHER).stream().map(at -> BoardScene.TileTransition.collapse(scene,
-              scene.tile(at), BoardScene.TileTransition.blast(strike, at))).toList();
+              scene.tile(at), false, BoardScene.TileTransition.blast(strike, at))).toList();
         var trees = scene.tile(WOODS).features().stream().filter(BoardFeatures::cover).toList();
         var grove = new BoardScene.Detonation.Felled(WOODS, trees);
         var event = new BoardScene.Detonation(strike, losses, List.of(grove), null);

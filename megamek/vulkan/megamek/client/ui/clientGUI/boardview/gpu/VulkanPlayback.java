@@ -9,6 +9,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.weapons.handlers.AreaEffectHelper;
 
 /** Consumes ordered board publications and presentation history on the render thread. */
@@ -62,30 +63,31 @@ final class VulkanPlayback {
     }
 
     /**
-     * The hexes whose buildings and tanks the queued attacks bring down: the board keeps their pieces ready, so that each
-     * falls as its own shot lands, however soon after another. A bridge's span is part of the terrain and cannot.
+     * The buildings, tanks and walkable surfaces the queued attacks bring down: the board keeps their pieces ready, so that
+     * each falls as its own shot lands, however soon after another. A bridge's span is part of the terrain and cannot.
      */
-    Set<Coords> armed() { return armed(false); }
+    Set<HexStructure> armed() { return armed(false); }
 
     /**
      * Those the installed board needs next: what the shots under way bring down, else, with no terrain to clear for area
      * rounds, whose board is armed as well, all the rest.
      */
-    Set<Coords> arming() {
+    Set<HexStructure> arming() {
         var next = armed(true);
         return next.isEmpty() && (damage == null || damage.incoming().isEmpty()) ? armed() : next;
     }
 
-    private Set<Coords> armed(boolean underWay) {
+    private Set<HexStructure> armed(boolean underWay) {
         if (terrain == null || !busy()) { return Set.of(); }
-        return playback.doomed(underWay).stream().filter(at -> {
-            var tile = terrain.tile(at);
-            return !falls.condemned(at) && tile != null && tile.cover().structure() > 0 && BoardBridge.feature(tile) == null;
+        return playback.doomed(underWay).stream().filter(structure -> {
+            var tile = terrain.tile(structure.coords());
+            return !falls.condemned(structure) && tile != null && BoardScene.TileTransition.structure(tile, structure.deck())
+                  && !(structure.deck() && BoardBridge.feature(tile) != null);
         }).collect(Collectors.toSet());
     }
 
     /** What the board built with {@code scene} shows by now: its {@code armed} structures fall in place. */
-    BoardScene fallen(BoardScene scene, Predicate<Coords> armed) { return falls.fallen(scene, armed); }
+    BoardScene fallen(BoardScene scene, Predicate<HexStructure> armed) { return falls.fallen(scene, armed); }
 
     VulkanFalls.Source fallSource() {
         return installedFalls == null || skipped || history.speed() == UnitMotion.Speed.INSTANT
@@ -109,12 +111,13 @@ final class VulkanPlayback {
     BoardScene preparingTerrain() {
         var next = playback.preparingTerrain();
         Set<Coords> incoming = damage == null ? Set.of() : damage.incoming();
-        var doomed = playback.falling().stream().filter(at -> installedFalls == null || !installedFalls.falls(at))
+        var doomed = playback.falling().stream().filter(structure -> installedFalls == null || !installedFalls.falls(structure))
               .collect(Collectors.toSet());
         boolean late = dressing.late(damage);
         if (late && (next == null || !incoming.isEmpty() && !damage.incomingLast())) {
             next = terrain;
-            incoming = doomed = Set.of();
+            incoming = Set.of();
+            doomed = Set.of();
         } else if (!incoming.isEmpty() && (next == null || !damage.incomingLast())
               || !doomed.isEmpty() && (next == null || !playback.fallingLast())) { next = terrain; }
         if (next != null) { next = falls.forecast(next, doomed); }

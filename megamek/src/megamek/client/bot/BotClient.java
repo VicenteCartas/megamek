@@ -63,9 +63,12 @@ import megamek.common.ToHitData;
 import megamek.common.actions.EntityAction;
 import megamek.common.actions.GhostTargetAction;
 import megamek.common.actions.WeaponAttackAction;
+import megamek.common.board.AllowedDeploymentHelper;
 import megamek.common.board.Board;
 import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
+import megamek.common.board.DeploymentElevationType;
+import megamek.common.board.ElevationOption;
 import megamek.common.compute.Compute;
 import megamek.common.compute.ComputeECM;
 import megamek.common.enums.GamePhase;
@@ -109,6 +112,12 @@ public abstract class BotClient extends Client {
      * MekHQ only lets errors through from the bot package.
      */
     private static final MMLogger DONE_LEDGER_LOGGER = MMLogger.create("megamek.feature.BotDoneLedger");
+
+    /** The kinds of height a unit deploys at standing, not flying. */
+    private static final Set<DeploymentElevationType> STANDING = EnumSet.of(DeploymentElevationType.ON_GROUND,
+          DeploymentElevationType.ON_ICE, DeploymentElevationType.ON_SEAFLOOR, DeploymentElevationType.SUBMERGED,
+          DeploymentElevationType.WATER_SURFACE, DeploymentElevationType.BRIDGE, DeploymentElevationType.UPPER_SURFACE,
+          DeploymentElevationType.BUILDING_FLOOR, DeploymentElevationType.BUILDING_TOP);
 
     public static final int BOT_TURN_RETRY_COUNT = 3;
 
@@ -1167,38 +1176,53 @@ public abstract class BotClient extends Client {
         return mass;
     }
 
-    /**
-     * Gets valid and empty starting coords around the specified point. This method iterates through the list of Coords
-     * and returns the first Coords that does not have a stacking violation.
-     */
+    /** The first of the hexes, in their order, with a height that takes the unit ({@link #deploymentHeights}), or null. */
     protected @Nullable Coords getFirstValidCoords(Entity deployedUnit, List<Coords> possibleDeployCoords) {
-        // Check all of the hexes in order.
-        for (Coords dest : possibleDeployCoords) {
-            // Ignore coords that could cause a stacking violation
-            if (isBlockedByKnownUnit(deployedUnit, dest)) {
-                continue;
-            }
+        return possibleDeployCoords.stream().filter(dest -> !deploymentHeights(deployedUnit, dest).isEmpty()).findFirst().orElse(null);
+    }
 
-            // Ignore coords the server already refused this phase, such as a hex holding an enemy we cannot see
-            if (refusedDeploymentTracker.isRefusedLocation(dest, deployedUnit.getBoardId())) {
-                continue;
-            }
+    /** Whether the unit deploys in the air: it keeps the height the lobby gave it. */
+    protected static boolean deploysFlying(Entity unit) {
+        return unit.isAirborne()
+              || ((unit.getMovementMode().isVTOL() || unit.getMovementMode().isWiGE()) && (unit.getElevation() > 0));
+    }
 
-            // Make sure we don't overload any buildings in this hex.
-            IBuilding building = game.getBoard(deployedUnit).getBuildingAt(dest);
-            if (building != null) {
-                double mass = getMassOfAllInBuilding(game, dest, deployedUnit.getBoardId(), 0, null)
-                      + deployedUnit.getWeight();
-                if (mass > building.getCurrentCF(dest)) {
-                    continue;
-                }
-            }
-
-            return dest;
+    /**
+     * The heights over a hex's level that a player could deploy the unit at ({@link AllowedDeploymentHelper}) and that it
+     * stands at, lowest first. One that {@link #deploysFlying} has its own height alone.
+     */
+    private List<Integer> allowedHeights(Entity unit, Coords dest) {
+        Board board = game.getBoard(unit);
+        Hex hex = board.getHex(dest);
+        if (hex == null) {
+            return List.of();
         }
+        AllowedDeploymentHelper allowed = new AllowedDeploymentHelper(unit, dest, board, hex, game);
+        if (board.isSpace() || deploysFlying(unit)) {
+            return !unit.isLocationProhibited(dest, unit.getElevation())
+                  && (board.isSpace() || !allowed.findAllowedElevations().isEmpty()) ? List.of(unit.getElevation()) : List.of();
+        }
+        return allowed.findAllowedElevations().stream().filter(option -> STANDING.contains(option.type()))
+              .map(ElevationOption::elevation).filter(height -> (height > 0) || !unit.isLocationDeadly(dest)).toList();
+    }
 
-        // If NONE of them are acceptable, then just return null.
-        return null;
+    /**
+     * The heights that take the unit in a hex now, lowest first: allowed ones where no unit this bot knows about is in its
+     * way and what it would stand on carries it with all who stand there. Empty where the server refused it this phase,
+     * such as in a hex holding an enemy this bot cannot see.
+     */
+    protected List<Integer> deploymentHeights(Entity unit, Coords dest) {
+        if (refusedDeploymentTracker.isRefusedLocation(dest, unit.getBoardId())) {
+            return List.of();
+        }
+        return allowedHeights(unit, dest).stream()
+              .filter(height -> !isBlockedByKnownUnit(unit, dest, height) && isCarried(unit, dest, height)).toList();
+    }
+
+    private boolean isCarried(Entity unit, Coords dest, int height) {
+        IBuilding structure = game.getBoard(unit).getStructureUnder(dest, height);
+        return (structure == null) || (getMassOfAllInBuilding(game, dest, unit.getBoardId(), height, unit) + unit.getWeight()
+              <= structure.getCurrentCF(dest));
     }
 
     /**
@@ -1208,26 +1232,27 @@ public abstract class BotClient extends Client {
      *
      * @param deployedUnit the unit being deployed
      * @param dest         the hex to check
+     * @param height       the height over the hex's level it would stand at
      *
      * @return {@code true} if deploying there would break stacking with a unit the bot is allowed to know about
      */
-    boolean isBlockedByKnownUnit(Entity deployedUnit, Coords dest) {
-        Entity blocker = findDeploymentStackingViolation(deployedUnit, dest, false);
+    boolean isBlockedByKnownUnit(Entity deployedUnit, Coords dest, int height) {
+        Entity blocker = findDeploymentStackingViolation(deployedUnit, dest, height, false);
         if (blocker == null) {
             return false;
         }
         boolean isUndiscoveredEnemy = blocker.isHidden() && blocker.isEnemyOf(deployedUnit);
         if (isUndiscoveredEnemy) {
-            return findDeploymentStackingViolation(deployedUnit, dest, true) != null;
+            return findDeploymentStackingViolation(deployedUnit, dest, height, true) != null;
         }
         return true;
     }
 
-    private @Nullable Entity findDeploymentStackingViolation(Entity deployedUnit, Coords dest, boolean ignoreHidden) {
+    private @Nullable Entity findDeploymentStackingViolation(Entity deployedUnit, Coords dest, int height, boolean ignoreHidden) {
         return Compute.stackingViolation(game,
               deployedUnit,
               dest,
-              deployedUnit.getElevation(),
+              height,
               dest,
               null,
               deployedUnit.climbMode(),
@@ -1266,11 +1291,7 @@ public abstract class BotClient extends Client {
             for (int y = 0; y <= board.getHeight(); y++) {
                 Coords c = new Coords(x, y);
                 if (board.isLegalDeployment(c, deployed_ent) &&
-                      !deployed_ent.isLocationProhibited(c,
-                            ((deployed_ent.isAirborne() || deployed_ent.getMovementMode().isHoverVTOLOrWiGE()) ?
-                                  deployed_ent.getElevation() :
-                                  0)) &&
-                      !deployed_ent.isLocationDeadly(c) &&
+                      !allowedHeights(deployed_ent, c).isEmpty() &&
                       trainFitsAt(deployed_ent, c, board.getBoardId())) {
                     validCoords.add(new RankedCoords(c, 0));
                 }

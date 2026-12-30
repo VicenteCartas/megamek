@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 
 import megamek.client.ui.clientGUI.boardview.gpu.VulkanFallClock.Key;
 import megamek.common.board.Coords;
-import megamek.common.board.RailRoute;
+import megamek.common.board.HexStructure;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.megamek.render.FloatArray;
 import org.megamek.render.InstancePass;
@@ -32,7 +32,26 @@ final class VulkanFalls {
     private static final int STRIDE = InstancePass.INSTANCE_FLOATS;
     private static final float[] HIDDEN = new float[STRIDE];
     private enum Power { UNCHANGED, UNTIL_IMPACT, OFF }
-    private record Part(VulkanModel model, Matrix4 pose, int paint, Power power) { }
+    private record Part(VulkanModel model, Matrix4 pose, int paint, Power power, Rest rest) {
+        Part(VulkanModel model, Matrix4 pose, int paint, Power power) { this(model, pose, paint, power, new Rest()); }
+    }
+
+    /** What stands beneath a point: how high, and the structure whose top it is, null for the ground. */
+    private record Support(float z, Key structure) { }
+
+    /**
+     * Where a piece of a deck comes down: on a roof, on another hex's deck or on the ground. What holds it there can fall
+     * later, and it goes down with that. This stays with the piece from one board to the next.
+     */
+    private static final class Rest {
+        VulkanFallClock.Start event;
+        /** The height it falls to, and what it lies on by now. */
+        float floor;
+        Support on;
+        /** When and how far it goes down since what held it fell, after it went down {@code sunk} before. */
+        double dropped;
+        float depth, sunk;
+    }
     private record Moving(List<Part> pieces, boolean span, int treeOrder) { }
 
     /** No reference to the old device, texture atlas, complete scene batch or a speculative loader result. */
@@ -54,29 +73,36 @@ final class VulkanFalls {
     private boolean dusty, retire;
     private float gravity;
     private BoardScene scene;
-    private Set<Coords> armed = Set.of();
+    private Set<HexStructure> armed = Set.of();
+    private Map<Coords, BoardBridge.Shape> decks = Map.of();
 
     /**
-     * The board draws the buildings and tanks at {@code armed} as ever, and keeps their pieces beside them: what is
-     * coming down soon falls in place then, without waiting for the terrain.
+     * The board draws the {@code armed} structures as ever, and keeps their pieces beside them: what is coming down soon
+     * falls in place then, without waiting for the terrain.
      */
-    void capture(BoardScene scene, Set<Coords> armed) {
+    void capture(BoardScene scene, Set<HexStructure> armed) {
         this.scene = scene;
         this.armed = armed;
     }
 
-    Set<Coords> armed() { return armed; }
+    Set<HexStructure> armed() { return armed; }
 
-    /** Whether the hex's structure falls in place. */
-    boolean falls(Coords at) { return armed.contains(at) && sites.containsKey(new Key(at, null)); }
+    /** Whether the structure falls in place. */
+    boolean falls(HexStructure structure) { return armed.contains(structure) && sites.containsKey(new Key(structure)); }
 
-    /** Whether this board draws the feature until its pieces take its place. */
-    boolean arms(Coords at, BoardScene.Feature feature) { return armed.contains(at) && feature != null && structure(feature); }
+    /** Marks an instance of a structure that this board draws until its pieces take its place: 1 the building, 2 the deck; else 0. */
+    int tag(Coords at, BoardScene.Feature feature) {
+        if (armed.isEmpty() || feature == null) { return 0; }
+        return armed(at, feature, false) ? 1 : armed(at, feature, true) ? 2 : 0;
+    }
 
-    private static boolean structure(BoardScene.Feature feature) {
-        return feature.kind() == BoardScene.FeatureKind.BUILDING || feature.kind() == BoardScene.FeatureKind.FUEL_TANK
-              || GpuAuthoredBuilding.share(feature)
-              || BoardRail.route(feature) && RailRoute.onDeck(feature.decoration());
+    private boolean armed(Coords at, BoardScene.Feature feature, boolean deck) {
+        return structure(feature, deck) && armed.contains(new HexStructure(at, scene.boardId(), deck));
+    }
+
+    /** A bridge's span is no placement ({@link VulkanBridgeFall}), only the rail on it. */
+    private static boolean structure(BoardScene.Feature feature, boolean deck) {
+        return VulkanFallClock.part(feature, deck) && !"bridge".equals(feature.asset());
     }
 
     void structure(Coords at, BoardScene.Feature feature, VulkanModel model, Matrix4 pose, int mask, int paint,
@@ -87,10 +113,11 @@ final class VulkanFalls {
             return;
         }
         if (mask != 0 && (mask & VulkanLod.display(VulkanLod.MIDDLE)) == 0) { return; }
-        if (structure(feature)) {
-            var power = feature.kind() != BoardScene.FeatureKind.BUILDING ? Power.UNCHANGED
+        boolean deck = structure(feature, true);
+        if (deck || structure(feature, false)) {
+            var power = feature.kind() != BoardScene.FeatureKind.BUILDING && !GpuAuthoredBuilding.share(feature) ? Power.UNCHANGED
                   : unpowered.get(scene.index(at)) ? Power.OFF : Power.UNTIL_IMPACT;
-            keep(new Key(at, null), model, pose, paint, power);
+            keep(new Key(at, deck, null), model, pose, paint, power);
         } else if (BoardFeatures.cover(feature)) {
             keep(new Key(at, feature), model, pose, paint, Power.UNCHANGED);
         }
@@ -122,8 +149,14 @@ final class VulkanFalls {
     private static final class Site {
         final Key key;
         List<Part> parts;
-        final float floor, roof, reach, dustHeight;
-        final boolean wet, span;
+        final float roof, reach;
+        final boolean span;
+        /** Its ground, and the water over it: not a number without. */
+        final float ground, water;
+        float floor, dustHeight;
+        boolean wet;
+        /** Whether a deck comes down on what stands beneath it, not on the ground. */
+        boolean held;
         final float[] motion = new float[FallForm.MOTION_FLOATS];
         final BoundingBox pivots = new BoundingBox().inf();
         /** Where an armed board draws the structure whole, with its panes and at every level of detail. */
@@ -140,14 +173,19 @@ final class VulkanFalls {
             var box = new BoundingBox().inf();
             for (var part : parts) { box.ext(part.model().box(), part.pose()); }
             var tile = scene.tile(key.at());
-            wet = tile.water() && !tile.frozen();
-            floor = span ? BoardGeometry.groundZ(tile) : Math.min(BoardGeometry.groundZ(tile), box.min.z);
+            water = tile.water() && !tile.frozen() ? BoardGeometry.waterZ(tile) : Float.NaN;
+            ground = key.deck() ? BoardGeometry.groundZ(tile) : Math.min(BoardGeometry.groundZ(tile), box.min.z);
             roof = box.max.z;
-            reach = Math.max(1, Math.max(box.getWidth(), box.getHeight()) * .5f);
-            dustHeight = wet ? BoardGeometry.waterZ(tile) : floor;
+            // The mast that a surface carries reaches far over other hexes. The dust is of its own hex.
+            reach = key.deck() && !span ? BoardGeometry.height() * .5f : Math.max(1, Math.max(box.getWidth(), box.getHeight()) * .5f);
         }
 
-        void start(float gravity) {
+        /** {@code beneath}: what stands under a deck, null under what stands on the ground itself. */
+        void start(float gravity, Support beneath) {
+            held = beneath != null && beneath.structure() != null;
+            floor = held ? beneath.z() : ground;
+            wet = !held && Float.isFinite(water);
+            dustHeight = wet ? water : floor;
             Arrays.fill(motion, 0);
             event.fill(motion, key, floor, roof, gravity);
             // Bound the first contact using the same local wave time as FallForm. A blast can reach the
@@ -188,8 +226,8 @@ final class VulkanFalls {
     void prepare(Source old, Map<Coords, BoardBridge.Shape> bridges, GpuAssets assets,
           BiConsumer<VulkanModel, FloatArray> append) {
         if (scene == null) { return; }
-        for (var at : armed) {
-            var key = new Key(at, null);
+        for (var structure : armed) {
+            var key = new Key(structure);
             var parts = standing.get(key);
             if (parts != null) { sites.put(key, new Site(scene, key, parts, false)); }
         }
@@ -197,6 +235,7 @@ final class VulkanFalls {
             fallen(old, bridges, assets);
         }
         if (sites.isEmpty()) { return; }
+        decks = bridges;
 
         int count = 0;
         for (var site : sites.values()) {
@@ -262,7 +301,7 @@ final class VulkanFalls {
             var next = BoardBridge.feature(scene.tile(at));
             if (before == null || before.ruined() || next != null && !next.ruined()) { return; }
             var span = VulkanBridgeFall.span(old.scene(), at, shape, bridges.get(at), assets);
-            var key = new Key(at, null);
+            var key = new Key(at, true, null);
             // The on-deck rail or maglev beam is a separate placement. A span need not have piers.
             var parts = new ArrayList<>(old.standing().getOrDefault(key, List.of()));
             if (span != null) { parts.add(new Part(span, new Matrix4(), 0xffffff, Power.UNCHANGED)); }
@@ -282,7 +321,7 @@ final class VulkanFalls {
         if (!present() || !rubble.contains(model)) { return; }
         int start = 0;
         for (int i = 0; i <= run.size; i += STRIDE) {
-            if (i != run.size && structure(run.items, i) != null) { continue; }
+            if (i != run.size && collapsed(run.items, i) != null) { continue; }
             if (start < i) { piles.add(new Pile(first + start / STRIDE, model, Arrays.copyOfRange(run.items, start, i))); }
             start = i + STRIDE;
         }
@@ -291,16 +330,21 @@ final class VulkanFalls {
     /** Find the armed structures by the packer's tag, as a cutaway does its buildings, and consume it. */
     void index(FloatArray instances, int first) {
         for (int at = first; !armed.isEmpty() && at < instances.size; at += STRIDE) {
-            if (instances.items[at + 9] == 0) { continue; }
+            int tag = (int) instances.items[at + 9];
+            if (tag == 0) { continue; }
             instances.items[at + 9] = 0;
-            var site = structure(instances.items, at);
+            var site = sites.get(new Key(owner(instances.items, at), tag == 2, null));
             if (site != null) { site.whole.add(at / STRIDE); }
         }
     }
 
-    private Site structure(float[] records, int offset) {
-        var at = scene.tiles().get((int) records[offset + 13] - 1).coords();
-        return sites.get(new Key(at, null));
+    private Coords owner(float[] records, int offset) { return scene.tiles().get((int) records[offset + 13] - 1).coords(); }
+
+    /** What the rubble there is left of: the building, or else the deck. */
+    private Site collapsed(float[] records, int offset) {
+        var at = owner(records, offset);
+        var building = sites.get(new Key(at, null));
+        return building != null ? building : sites.get(new Key(at, true, null));
     }
 
     private final class Pile {
@@ -315,7 +359,7 @@ final class VulkanFalls {
             heights = new float[locations.length];
             depths = new float[locations.length];
             for (int i = 0, p = 0; i < locations.length; i++, p += STRIDE) {
-                locations[i] = structure(poses, p);
+                locations[i] = collapsed(poses, p);
                 heights[i] = poses[p + 2];
                 depths[i] = model.box().getDepth() * Math.abs(poses[p + 6]) + .25f * BoardGeometry.level();
                 // These are the packer's temporary editor and cutaway flags.
@@ -349,15 +393,15 @@ final class VulkanFalls {
     boolean apply(VkCommandBuffer cmd, VulkanIndexedBatch batch, VulkanCutaways cutaways) {
         if (clock == null || !present()) { return false; }
         boolean changed = sample();
-        for (var at : armed) {
-            var site = clock.condemned(at) || clock.get(new Key(at, null)) != null ? sites.get(new Key(at, null)) : null;
+        for (var structure : armed) {
+            var site = stands(new Key(structure)) ? null : sites.get(new Key(structure));
             if (site == null || site.whole.isEmpty()) { continue; }
             // Its pieces stand in its place from here on.
             batch.beginUpdates(cmd);
             for (int i = 0; i < site.whole.size; i++) { batch.updateInstances(cmd, site.whole.get(i), HIDDEN); }
             batch.endUpdates(cmd);
+            cutaways.remove(structure.coords(), site.whole);
             site.whole.clear();
-            cutaways.remove(at);
             changed = true;
         }
         if (changed) {
@@ -390,7 +434,7 @@ final class VulkanFalls {
                 site.event = event;
                 site.finished = event == null;
                 contacts = changed = true;
-                if (event != null) { site.start(gravity); }
+                if (event != null) { site.start(gravity, site.key.deck() ? beneath(site) : null); }
             }
             dusty |= site.dust(now);
             waiting |= event == null && !site.whole.isEmpty();
@@ -417,6 +461,55 @@ final class VulkanFalls {
         return true;
     }
 
+    /** Whether the structure is up as this board is shown: nothing has brought it down since the board was built. */
+    private boolean stands(Key key) {
+        return clock.get(key) == null && !clock.condemned(new HexStructure(key.at(), scene.boardId(), key.deck()));
+    }
+
+    private Support beneath(Site site) {
+        return beneath(BoardGeometry.centerX(site.key.at()), BoardGeometry.centerY(site.key.at()), site.roof, site.ground);
+    }
+
+    /** The highest of what stands beneath the point: the hex's deck, its roof, its ground. {@code ground}: where the point is off the board. */
+    private Support beneath(float x, float y, float z, float ground) {
+        var tile = BoardGeometry.tile(scene, x, y);
+        if (tile == null) { return new Support(ground, null); }
+        for (boolean deck : new boolean[] { true, false }) {
+            var key = new Key(tile.coords(), deck, null);
+            if (!BoardScene.TileTransition.structure(tile, deck) || !stands(key)) { continue; }
+            float top = deck ? BoardBridge.drawnTop(decks.get(tile.coords()), tile, x, y)
+                  : (tile.elevation() + tile.cover().height()) * BoardGeometry.level();
+            if (Float.isFinite(top) && top <= z) { return new Support(top, key); }
+        }
+        return new Support(Math.min(z, BoardGeometry.groundZ(tile)), null);
+    }
+
+    /** What the deck's piece comes down on at its place, kept once it has begun to fall. */
+    private float floor(Body body, float x, float y) {
+        var rest = body.part.rest();
+        if (rest.event == null || rest.event.time() != body.site.event.time()) {
+            rest.on = beneath(x, y, body.flight.centre.z, body.site.ground);
+            rest.floor = rest.on.z();
+            rest.sunk = rest.depth = 0;
+        }
+        return rest.floor;
+    }
+
+    /** How far the deck's piece has gone down since what it came down on fell itself. */
+    private float sunk(Body body) {
+        var rest = body.part.rest();
+        rest.event = body.site.event;
+        if (rest.on.structure() != null && !stands(rest.on.structure())) {
+            var event = clock.get(rest.on.structure());
+            var next = beneath(body.flight.position.x, body.flight.position.y, rest.on.z(), body.site.ground);
+            rest.sunk += rest.depth;
+            rest.dropped = event == null ? clock.seconds() : event.time();
+            rest.depth = rest.on.z() - next.z();
+            rest.on = next;
+        }
+        return rest.sunk + FallForm.sag(rest.depth, gravity, (float) (clock.seconds() - rest.dropped));
+    }
+
     private void move(Body body, int offset, float time) {
         var site = body.site;
         var part = body.part;
@@ -432,11 +525,12 @@ final class VulkanFalls {
                 motion.board(gravity, scene.width(), scene.height());
                 // A different playback contact may shatter a tree previously hinged at its root.
                 if (uprooted) { motion.place(part.pose(), part.model().box()); }
-                motion.start(site.motion);
+                motion.start(site.motion, site.key.deck() ? (x, y) -> floor(body, x, y) : null);
             }
         }
         var placement = part.pose();
         if (body.started == site.event && (body.tree ? motion.topple(time) : motion.at(time))) {
+            if (site.key.deck()) { motion.position.z -= sunk(body); }
             pose.setToTranslation(motion.position).rotate(motion.turn).scale(motion.scale, motion.scale, motion.scale)
                   .translate(-motion.centre.x, -motion.centre.y, -motion.centre.z).mul(part.pose());
             placement = pose;
@@ -470,20 +564,25 @@ final class VulkanFalls {
             float x = first.motion[4], y = first.motion[5], floor = first.dustHeight;
             float height = Math.max(1, first.roof - floor), reach = first.reach;
             int count = 1;
-            if (!first.span) {
-                for (int side = 0; side < 6; side++) {
-                    var next = sites.get(new Key(first.key.at().translated(side), null));
-                    if (next == null || next.event == null || next.span || next.wet != first.wet || next.joined
+            for (int side = -1; side < 6; side++) {
+                var at = side < 0 ? first.key.at() : first.key.at().translated(side);
+                boolean beside = false;
+                for (boolean deck : new boolean[] { false, true }) {
+                    var next = sites.get(new Key(at, deck, null));
+                    if (next == null || next.event == null || next.joined || next.wet != first.wet || next.held != first.held
+                          || side >= 0 && (first.span || next.span)
                           || next.event.time() - first.event.time() > FallForm.JOIN_SECONDS) { continue; }
                     next.joined = true;
-                    x += next.motion[4];
-                    y += next.motion[5];
                     floor = Math.min(floor, next.dustHeight);
                     height = Math.max(height, next.roof - next.dustHeight);
+                    if (side < 0 || beside) { continue; }
+                    beside = true;
+                    x += next.motion[4];
+                    y += next.motion[5];
                     count++;
                 }
-                if (count > 1) { reach = BoardGeometry.height() * .5f * (float) Math.sqrt(count); }
             }
+            if (count > 1) { reach = BoardGeometry.height() * .5f * (float) Math.sqrt(count); }
             clouds.add(new Cloud(first, x / count, y / count, floor, height, reach));
         }
     }

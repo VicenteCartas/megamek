@@ -66,6 +66,7 @@ import megamek.common.board.Board;
 import megamek.common.board.BridgeConstruction;
 import megamek.common.board.Coords;
 import megamek.common.board.DeploymentReach;
+import megamek.common.board.HexStructure;
 import megamek.common.enums.GamePhase;
 import megamek.common.equipment.Flare;
 import megamek.common.equipment.MiscType;
@@ -174,11 +175,11 @@ final class GpuBoardSource implements BoardSource {
      */
     private final List<BoardScene.Combat> deaths = new ArrayList<>();
     /**
-     * EDT: the hexes whose structure an attack or a strike shown brought down, which the rules bring down only as the
-     * phase ends: it falls with that event (BoardScene.Combat#collapses, Detonation#collapses), not again with the scene
-     * that shows it gone, and the units on it are down on the ground (shownElevation).
+     * EDT: the structures an attack or a strike shown brought down, which the rules bring down only as the phase ends:
+     * each falls with that event (BoardScene.Combat#collapses, Detonation#collapses), not again with the scene that shows
+     * it gone, and the units on it are down on what is left beneath it (shownElevation).
      */
-    private final Set<Coords> fallen = new HashSet<>();
+    private final Set<HexStructure> fallen = new HashSet<>();
     /**
      * The attack being resolved, for the trees its checkpoint shows gone (publishScene): the hexes whose woods the server
      * names it thinned or cleared (ResolvedAttack#cleared) and the hit they break away from; none outside its phase.
@@ -1224,17 +1225,17 @@ final class GpuBoardSource implements BoardSource {
     }
 
     /**
-     * The structures of {@code before} at {@code hexes} that still stand, coming down now, each with its hit. In the
+     * The {@code structures} that still stand in {@code before}, coming down now, each with its hit. In the
      * movement phase (a point-blank shot, an engine that blows up) none: units still move over them until it ends.
      */
-    private List<BoardScene.TileTransition.Collapse> collapses(java.util.Collection<megamek.common.board.BoardLocation> hexes,
+    private List<BoardScene.TileTransition.Collapse> collapses(java.util.Collection<HexStructure> structures,
           BoardScene before, java.util.function.Function<Coords, BoardScene.TileTransition.Hit> hits) {
         if (view.game.getPhase().isMovement()) { return List.of(); }
         List<BoardScene.TileTransition.Collapse> result = new ArrayList<>();
-        for (var hex : hexes) {
-            var tile = hex.boardId() == before.boardId() ? before.tile(hex.coords()) : null;
-            if (tile != null && BoardScene.TileTransition.structure(tile) && fallen.add(hex.coords())) {
-                result.add(BoardScene.TileTransition.collapse(before, tile, hits.apply(hex.coords())));
+        for (var structure : structures) {
+            var tile = structure.hex().boardId() == before.boardId() ? before.tile(structure.coords()) : null;
+            if (tile != null && BoardScene.TileTransition.structure(tile, structure.deck()) && fallen.add(structure)) {
+                result.add(BoardScene.TileTransition.collapse(before, tile, structure.deck(), hits.apply(structure.coords())));
             }
         }
         return result;
@@ -1261,7 +1262,7 @@ final class GpuBoardSource implements BoardSource {
         java.util.function.Function<Coords, BoardScene.TileTransition.Hit> hits = at -> BoardScene.TileTransition.blast(strike, at);
         var crater = after == null ? null : BoardScene.TileTransition.of(before, after, hits);
         List<BoardScene.TileTransition.Collapse> falls = new ArrayList<>();
-        if (crater != null) { crater.collapses().stream().filter(collapse -> fallen.add(collapse.coords())).forEach(falls::add); }
+        if (crater != null) { crater.collapses().stream().filter(collapse -> fallen.add(collapse.structure())).forEach(falls::add); }
         falls.addAll(collapses(strike.collapses(), before, hits));
         return falls;
     }
@@ -1436,10 +1437,11 @@ final class GpuBoardSource implements BoardSource {
             queueAnimation(new BoardScene.SceneUpdate(next.scene(), broken, broken.isEmpty() ? null : treeHit));
         }
         // Down by the rules as well now, with the units that stood on it.
-        fallen.removeIf(at -> {
-            var tile = next.scene().tile(at);
-            return (tile == null || !BoardScene.TileTransition.structure(tile)) && view.game.getEntitiesVector().stream()
-                  .noneMatch(entity -> at.equals(entity.getPosition()) && stranded(entity, at, entity.getElevation()));
+        fallen.removeIf(structure -> {
+            var tile = next.scene().tile(structure.coords());
+            return (tile == null || !BoardScene.TileTransition.structure(tile, structure.deck())) && view.game.getEntitiesVector().stream()
+                  .noneMatch(entity -> structure.coords().equals(entity.getPosition())
+                        && fallenTo(entity, entity.getPosition(), entity.getElevation()) != entity.getElevation());
         });
         frame = next;
     }
@@ -1480,7 +1482,9 @@ final class GpuBoardSource implements BoardSource {
         if (collapseHeldSince == 0 || start == null || at == null || !at.equals(start.coords()) || elevation != start.elevation()
               || frame == null || frame.scene() == null) { return false; }
         var held = frame.scene().tile(at);
-        if (held == null || !BoardScene.TileTransition.structure(held)) { return false; }
+        if (held == null || !BoardScene.TileTransition.structure(held, false) && !BoardScene.TileTransition.structure(held, true)) {
+            return false;
+        }
         var shown = frame.scene().units().stream().filter(unit -> unit.id() == entityId).toList();
         return !shown.isEmpty() && shown.stream().noneMatch(unit -> unit.location().coords().equals(at));
     }
@@ -1491,12 +1495,12 @@ final class GpuBoardSource implements BoardSource {
      */
     private BoardScene.TileTransition stepsOnto(BoardScene.TileTransition transition, Frame next,
           List<BoardScene.Movement> steps, List<BoardScene.Movement> falls) {
-        Map<Coords, List<BoardScene.Waypoint>> loads = new HashMap<>();
+        Map<HexStructure, List<BoardScene.Waypoint>> loads = new HashMap<>();
         for (var unit : next.scene().units()) {
-            var collapse = transition.collapses().stream()
-                  .filter(candidate -> candidate.coords().equals(unit.location().coords())).findFirst().orElse(null);
+            Coords at = unit.location().coords();
+            var falling = transition.collapses().stream().filter(collapse -> collapse.coords().equals(at)).toList();
             Entity entity = view.game.getEntity(unit.id());
-            if (collapse == null || entity == null || unit.sensorContact() || unit.attachment() != null) { continue; }
+            if (falling.isEmpty() || entity == null || unit.sensorContact() || unit.attachment() != null) { continue; }
             int walked = -1;
             for (int index = 0; index < pendingEvents.size(); index++) {
                 if (pendingEvents.get(index) instanceof BoardScene.Movement move && move.entityId() == unit.id()) { walked = index; }
@@ -1505,29 +1509,31 @@ final class GpuBoardSource implements BoardSource {
             var last = walk != null ? walk.path().getLast() : frame.scene().units().stream()
                   .filter(old -> old.id() == unit.id() && old.part() == unit.part() && !old.sensorContact())
                   .map(BoardScene.Unit::location).findFirst().orElse(null);
-            var before = collapse.before();
+            var before = falling.getFirst().before();
+            // The building before the deck over it, where both give way (TileTransition#of).
+            boolean deck = falling.getLast().structure().deck();
             BoardScene.Waypoint on;
             var path = walk == null ? null : walk.path();
-            if (walk != null && last.coords().equals(collapse.coords())) {
+            if (walk != null && last.coords().equals(at)) {
                 // Its last pose up on the structure, before the fall.
                 int landed = -1;
                 for (int index = 0; index < path.size(); index++) {
                     var point = path.get(index);
-                    if (point.coords().equals(collapse.coords()) && point.elevation() > before.elevation()
+                    if (point.coords().equals(at) && point.elevation() > before.elevation()
                           && point.proneCause() != ProneCause.FORCED) { landed = index; }
                 }
                 if (landed < 1) { continue; }
                 on = path.get(landed);
                 path = path.subList(0, landed + 1);
-            } else if (last != null && last.coords().distance(collapse.coords()) == 1) {
+            } else if (last != null && last.coords().distance(at) == 1) {
                 float floor = Math.max(unit.location().elevation(),
                       Math.min(last.elevation(), before.elevation() + before.cover().height()));
-                float height = before.features().stream().filter(feature -> "bridge".equals(feature.asset()))
-                      .map(feature -> before.elevation() + feature.elevation()).findFirst()
-                      .orElse(BoardBridge.onSurface(before, last.elevation() * BoardGeometry.level())
-                            ? before.elevation() + before.cover().surface() : floor);
+                // It stepped beneath a surface that gives way with the building, unless it came from as high.
+                boolean under = falling.size() > 1 && before.cover().surface() > 0
+                      && !BoardBridge.onSurface(before, last.elevation() * BoardGeometry.level());
+                float height = deck && !under ? BoardScene.TileTransition.deck(before) : floor;
                 // A step turns nothing: it faces as it did, forward or backing onto it.
-                on = new BoardScene.Waypoint(collapse.coords(), height, last.facing(), last.proneCause(), last.aeroState(),
+                on = new BoardScene.Waypoint(at, height, last.facing(), last.proneCause(), last.aeroState(),
                       unit.location().footprint(), last.form(), last.fallSide(), last.hullDown());
                 steps.add(walk != null
                       ? new BoardScene.Movement(unit.id(), next.scene().boardId(), List.of(last, on), walk.type(),
@@ -1540,7 +1546,11 @@ final class GpuBoardSource implements BoardSource {
                 pendingEvents.set(walked, new BoardScene.Movement(walk.entityId(), walk.boardId(), path, walk.type(),
                       walk.jumpMP(), walk.movementMP(), unit.at(path.getLast()), walk.gravity()));
             }
-            if (on.elevation() > before.elevation()) { loads.computeIfAbsent(collapse.coords(), at -> new ArrayList<>()).add(on); }
+            if (on.elevation() > before.elevation()) {
+                boolean above = on.elevation() >= BoardScene.TileTransition.deck(before);
+                loads.computeIfAbsent(new HexStructure(at, transition.boardId(), falling.size() > 1 ? above : deck),
+                      ignored -> new ArrayList<>()).add(on);
+            }
             if (!on.equals(unit.location())) {
                 falls.add(new BoardScene.Movement(unit.id(), next.scene().boardId(), List.of(on, unit.location()),
                       EntityMovementType.MOVE_NONE, 0, 0, unit));
@@ -1548,9 +1558,9 @@ final class GpuBoardSource implements BoardSource {
         }
         if (loads.isEmpty()) { return transition; }
         return new BoardScene.TileTransition(transition.boardId(), transition.changes(), transition.collapses().stream()
-              .map(collapse -> !loads.containsKey(collapse.coords()) ? collapse : new BoardScene.TileTransition.Collapse(
-                    collapse.coords(), collapse.before(), collapse.strength(), collapse.from(),
-                    java.util.stream.Stream.concat(collapse.loads().stream(), loads.get(collapse.coords()).stream()).toList()))
+              .map(collapse -> !loads.containsKey(collapse.structure()) ? collapse : new BoardScene.TileTransition.Collapse(
+                    collapse.structure(), collapse.before(), collapse.strength(), collapse.from(),
+                    java.util.stream.Stream.concat(collapse.loads().stream(), loads.get(collapse.structure()).stream()).toList()))
               .toList());
     }
 
@@ -1566,7 +1576,8 @@ final class GpuBoardSource implements BoardSource {
         for (var unit : next.scene().units()) {
             var old = before.get(unit.id());
             if (old == null || old.part() != unit.part() || unit.sensorContact()
-                  || (transition == null || !transition.collapses(old.location().coords())) && !fallen.contains(old.location().coords())
+                  || (transition == null || !transition.collapses(old.location().coords()))
+                        && fallen.stream().noneMatch(structure -> structure.coords().equals(old.location().coords()))
                   || old.attachment() != null || unit.attachment() != null || !UnitMotion.forcedChange(old, unit)
                   || pendingEvents.stream().anyMatch(event -> event instanceof BoardScene.Movement move
                         && move.entityId() == unit.id())) { continue; }
@@ -2791,20 +2802,26 @@ final class GpuBoardSource implements BoardSource {
     }
 
     /**
-     * The elevation a unit is shown at: as the game has it, set in open water ({@link #afloat}), and down on the ground
-     * where an attack brought down the structure it stands on, which the game leaves it up on until the phase ends.
+     * The elevation a unit is shown at: as the game has it, set in open water ({@link #afloat}), and down where an attack
+     * brought down the structure it stands on, which the game leaves it up on until the phase ends.
      */
     private float shownElevation(Entity entity, Coords coords, float elevation) {
-        if (stranded(entity, coords, elevation)) {
-            Hex hex = board.getHex(coords);
-            elevation = hex == null || hex.containsTerrain(Terrains.ICE) ? 0 : -hex.depth();
-        }
+        elevation = fallenTo(entity, coords, elevation);
         return elevation + afloat(entity, coords, elevation);
     }
 
-    /** Whether the game still has the unit up on a structure that has come down under it ({@link #fallen}). */
-    private boolean stranded(Entity entity, Coords coords, float elevation) {
-        return elevation > 0 && fallen.contains(coords) && !airborne(entity);
+    /**
+     * What a unit has come down on whose structure has gone from under it ({@link #fallen}): the building's roof, where
+     * only the deck over it fell, else the ground. Its own elevation where what it stands on or in still stands.
+     */
+    private float fallenTo(Entity entity, Coords coords, float elevation) {
+        boolean building = fallen.contains(new HexStructure(coords, view.getBoardId(), false));
+        boolean deck = fallen.contains(new HexStructure(coords, view.getBoardId(), true));
+        Hex hex = board.getHex(coords);
+        if (elevation <= 0 || !building && !deck || hex == null || airborne(entity)
+              || !deck && hex.isOverDeck((int) elevation)) { return elevation; }
+        int roof = building ? 0 : Math.max(0, hex.terrainLevel(Terrains.BLDG_ELEV));
+        return roof > 0 ? Math.min(elevation, roof) : hex.containsTerrain(Terrains.ICE) ? 0 : -hex.depth();
     }
 
     /** Metres a floating hull lies under the drawn water, a hover skirt rides above it, a surfaced UMU lies under. */

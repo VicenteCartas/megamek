@@ -154,7 +154,7 @@ class NuclearDetonationServerTest {
             assertEquals(NuclearDetonation.Kind.EXPLOSION, explosion.kind());
             assertEquals(new Coords(1, 1), explosion.coords());
             assertEquals(4, explosion.baseDamage() / explosion.degradation(), "It reaches as far as its damage table");
-            assertEquals(List.of(megamek.common.board.BoardLocation.of(new Coords(1, 2), 0)), explosion.collapses());
+            assertEquals(List.of(new megamek.common.board.HexStructure(new Coords(1, 2), 0, false)), explosion.collapses());
         }
     }
 

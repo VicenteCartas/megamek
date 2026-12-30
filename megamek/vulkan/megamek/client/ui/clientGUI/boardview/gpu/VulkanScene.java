@@ -24,6 +24,7 @@ import megamek.common.board.BoardBillboard;
 import megamek.common.board.BoardDecoration;
 import megamek.common.board.Coords;
 import megamek.common.board.HexAppearance;
+import megamek.common.board.HexStructure;
 import org.megamek.render.FloatArray;
 import org.megamek.render.InstancePass;
 import org.megamek.render.IntArray;
@@ -342,9 +343,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
                 }
             } else if (tile.cover().collapsed() && !unpowered.get(i)) {
                 // Authored buildings retain the original membership of their collapsed slices.
-                for (var member : GpuAuthoredBuilding.members(scene, tile.cover().reference())) {
-                    unpowered.set(scene.index(member));
-                }
+                GpuAuthoredBuilding.hexes(scene, tile.cover().reference()).forEach(at -> unpowered.set(scene.index(at)));
             }
             if (tile.fireSmoke().fire() > 0) { lights.add(GpuLavaLighting.fire(i, tile), VulkanLocalLights.Kind.DISK); }
             if (tile.liquid().volcanic() && !tile.liquid().molten()) {
@@ -614,8 +613,8 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         final VulkanProps.Planting planting;
         final BoardPlanting roots;
         VulkanFalls.Source fallSource;
-        /** The hexes whose structures are to fall in place ({@link VulkanFalls#capture}). */
-        Set<Coords> armed = Set.of();
+        /** The structures that are to fall in place ({@link VulkanFalls#capture}). */
+        Set<HexStructure> armed = Set.of();
         Palettes palette = Palettes.EMPTY;
         final TerrainLod lod;
         final boolean classic, hasLimbs;
@@ -1626,7 +1625,8 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
                   && (winter || scene.tile(at).surface() == BoardScene.Surface.SNOW);
             output.items[first + 11] = (building && unpowered.get(scene.index(at)) ? -1 : 1) * (snow ? 2 : 1);
         }
-        if (falls.arms(at, currentFeature)) { output.items[first + 9] = 1; }
+        int falling = falls.tag(at, currentFeature);
+        if (falling != 0) { output.items[first + 9] = falling; }
         // Negative x marks structures for surface damage. White retains the original -1.
         output.items[first + 12] = buildingPaint - (1 << 24);
         output.items[first + 15] = placedGroup == null ? groups.size() : placedGroup.index;

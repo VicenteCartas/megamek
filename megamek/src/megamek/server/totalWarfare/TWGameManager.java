@@ -69,6 +69,7 @@ import megamek.common.board.BuildingEditSpec;
 import megamek.common.board.BuildingVolumes;
 import megamek.common.board.Coords;
 import megamek.common.board.HexEditSpec;
+import megamek.common.board.HexStructure;
 import megamek.common.board.RailRoute;
 import megamek.common.board.postprocess.TWBoardTransformer;
 import megamek.common.comparators.WeaponComparatorBV;
@@ -226,9 +227,8 @@ public class TWGameManager extends AbstractGameManager {
     /**
      * For the animation alone: the structure hex {@code coords} of {@code building} lost its last construction factor
      * to the detonation or the attack being resolved, if any, which its collapse then plays as their doing, with the
-     * hexes still up that now fall with it (BuildingCollapseHandler#fallingWithTheRest). What an earlier loss brought
-     * down that way is named already. The animation takes down all that stands in a named hex: one where a building or the
-     * deck over it stays up is left to the phase's end.
+     * hexes still up that now fall with it (BuildingCollapseHandler#fallingWithTheRest) and the building's surfaces that
+     * do (#surfacesLosingTheirBuilding). What an earlier loss brought down that way is named already.
      */
     private void noteCollapse(IBuilding building, Coords coords) {
         var capture = attackAnimationCapture.get();
@@ -240,15 +240,13 @@ public class TWGameManager extends AbstractGameManager {
         standing.remove(coords);
         Board board = game.getBoard(building.getBoardId());
         List<IBuilding> surfaces = named.isEmpty() ? BuildingCollapseHandler.surfacesLosingTheirBuilding(board, building) : List.of();
-        Stream.concat(Stream.concat(Stream.of(coords), BuildingCollapseHandler.fallingWithTheRest(building, standing).stream())
-                    .filter(hex -> !named.contains(hex)), surfaces.stream().flatMap(surface -> surface.getCoordsList().stream()))
-              .distinct()
-              .filter(hex -> {
-                  List<IBuilding> both = board.getStructuresAt(hex);
-                  return both.size() < 2 || both.stream().allMatch(structure -> structure.equals(building)
-                        || surfaces.contains(structure) || structure.getCurrentCF(hex, 0) <= 0);
-              })
-              .forEach(hex -> capture.collapse(BoardLocation.of(hex, building.getBoardId())));
+        Stream.concat(Stream.of(coords), BuildingCollapseHandler.fallingWithTheRest(building, standing).stream())
+              .filter(hex -> !named.contains(hex))
+              .forEach(hex -> capture.collapse(new HexStructure(hex, building.getBoardId(), building.getBldgClass() == IBuilding.BRIDGE)));
+        for (IBuilding surface : surfaces) {
+            surface.getCoordsList().stream().filter(hex -> surface.getCurrentCF(hex, 0) > 0)
+                  .forEach(hex -> capture.collapse(new HexStructure(hex, surface.getBoardId(), true)));
+        }
     }
 
     /**

@@ -12,13 +12,24 @@ import java.util.stream.Collectors;
 
 import megamek.common.NuclearDetonation;
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.board.RailRoute;
 import org.megamek.render.math.Vector2;
 
 /** Contact times belong to the playback, independent of which terrain revision the loader is preparing. */
 final class VulkanFallClock {
-    /** A null tree identifies the structure at this address. A grove can lose only some of its trees. */
-    record Key(Coords at, BoardScene.Feature tree) { }
+    /** A null tree identifies the structure at this address: the deck, or what stands beneath it. A grove can lose only some of its trees. */
+    record Key(Coords at, boolean deck, BoardScene.Feature tree) {
+        Key(HexStructure structure) { this(structure.coords(), structure.deck(), null); }
+        Key(Coords at, BoardScene.Feature tree) { this(at, false, tree); }
+    }
+
+    /** Whether the feature comes down with its hex's deck, else with the building or the fuel tank there. */
+    static boolean part(BoardScene.Feature feature, boolean deck) {
+        return deck ? "bridge".equals(feature.asset()) || GpuAuthoredBuilding.deck(feature)
+                    || BoardRail.route(feature) && RailRoute.onDeck(feature.decoration())
+              : feature.kind() == BoardScene.FeatureKind.BUILDING || feature.kind() == BoardScene.FeatureKind.FUEL_TANK;
+    }
 
     record Start(double time, BoardScene.TileTransition.Collapse collapse, Coords from, float strength,
           float slowness, boolean burst, double cleared) {
@@ -60,11 +71,11 @@ final class VulkanFallClock {
     }
 
     private final Map<Key, Start> started = new HashMap<>();
-    private final Set<Coords> condemned = new HashSet<>();
+    private final Set<HexStructure> condemned = new HashSet<>();
     private BoardScene.TileTransition transition;
-    /** The tiles of a scene without its structures at some hexes: one list, however often it is asked for. */
-    private record Cleared(List<BoardScene.Tile> source, Set<Coords> gone, List<BoardScene.Tile> tiles) {
-        boolean of(BoardScene scene, Set<Coords> hexes) { return source == scene.tiles() && gone.equals(hexes); }
+    /** The tiles of a scene without some of its structures: one list, however often it is asked for. */
+    private record Cleared(List<BoardScene.Tile> source, Set<HexStructure> gone, List<BoardScene.Tile> tiles) {
+        boolean of(BoardScene scene, Set<HexStructure> structures) { return source == scene.tiles() && gone.equals(structures); }
     }
     private Cleared shown, ahead;
     private double clock, prune;
@@ -96,7 +107,7 @@ final class VulkanFallClock {
         if (change == null || change.collapses().isEmpty()) { return; }
         var first = FallForm.first(change.collapses());
         for (var fall : change.collapses()) {
-            started.putIfAbsent(new Key(fall.coords(), null), collapse(first, fall, clock));
+            started.putIfAbsent(new Key(fall.structure()), collapse(first, fall, clock));
         }
     }
 
@@ -118,11 +129,11 @@ final class VulkanFallClock {
 
     /** The rules bring it down later, so the terrain loses it now and its debris lies there until then. */
     private void condemn(BoardScene.TileTransition.Collapse fall, Start start) {
-        if (condemned.add(fall.coords())) { started.putIfAbsent(new Key(fall.coords(), null), start); }
+        if (condemned.add(fall.structure())) { started.putIfAbsent(new Key(fall.structure()), start); }
     }
 
-    /** Whether an attack or a strike brought down the hex's structure, which the rules still have standing. */
-    boolean condemned(Coords at) { return condemned.contains(at); }
+    /** Whether an attack or a strike brought down the structure, which the rules still have standing. */
+    boolean condemned(HexStructure structure) { return condemned.contains(structure); }
 
     void broken(BoardScene.SceneUpdate hit) {
         if (hit.hit() == null || hit.hit().from() == null) { return; }
@@ -165,11 +176,11 @@ final class VulkanFallClock {
     BoardScene present(BoardScene scene) {
         if (condemned.isEmpty()) { return scene; }
         if (shown == null || !shown.of(scene, condemned)) {
-            condemned.removeIf(at -> {
-                var tile = scene.tile(at);
-                if (tile != null && BoardScene.TileTransition.structure(tile)) { return false; }
+            condemned.removeIf(structure -> {
+                var tile = scene.tile(structure.coords());
+                if (tile != null && BoardScene.TileTransition.structure(tile, structure.deck())) { return false; }
                 // Keep settled fragments at rest until the gameplay checkpoint supplies real rubble.
-                started.computeIfPresent(new Key(at, null), (key, start) -> start.clearedAt(clock));
+                started.computeIfPresent(new Key(structure), (key, start) -> start.clearedAt(clock));
                 return true;
             });
             shown = cleared(scene, condemned);
@@ -177,8 +188,8 @@ final class VulkanFallClock {
         return scene.withTerrain(shown.tiles(), scene.ground());
     }
 
-    /** A scene still to come as {@link #present} will show it, with the structures at {@code doomed} down as well. */
-    BoardScene forecast(BoardScene scene, Set<Coords> doomed) {
+    /** A scene still to come as {@link #present} will show it, with the {@code doomed} structures down as well. */
+    BoardScene forecast(BoardScene scene, Set<HexStructure> doomed) {
         var gone = new HashSet<>(condemned);
         gone.addAll(doomed);
         if (gone.isEmpty()) { return scene; }
@@ -187,24 +198,24 @@ final class VulkanFallClock {
     }
 
     /** What a board built with {@code scene} shows once those of its {@code armed} structures that are down have fallen. */
-    BoardScene fallen(BoardScene scene, Predicate<Coords> armed) {
+    BoardScene fallen(BoardScene scene, Predicate<HexStructure> armed) {
         var gone = condemned.stream().filter(armed).collect(Collectors.toSet());
         return gone.isEmpty() ? scene : scene.withTerrain(cleared(scene, gone).tiles(), scene.ground());
     }
 
     /** Without the structures, on their original footing. */
-    private static Cleared cleared(BoardScene scene, Set<Coords> gone) {
-        List<BoardScene.Tile> tiles = null;
-        for (var at : gone) {
-            var tile = scene.tile(at);
-            if (tile == null) { continue; }
-            var standing = tile.features().stream().filter(f -> f.kind() != BoardScene.FeatureKind.BUILDING
-                  && f.kind() != BoardScene.FeatureKind.FUEL_TANK && !"bridge".equals(f.asset()) && !GpuAuthoredBuilding.share(f)
-                  && !(BoardRail.route(f) && RailRoute.onDeck(f.decoration()))).toList();
+    private static Cleared cleared(BoardScene scene, Set<HexStructure> gone) {
+        List<BoardScene.Tile> tiles = new ArrayList<>(scene.tiles());
+        boolean changed = false;
+        for (var structure : gone) {
+            if (scene.tile(structure.coords()) == null) { continue; }
+            int index = scene.index(structure.coords());
+            var tile = tiles.get(index);
+            var standing = tile.features().stream().filter(feature -> !part(feature, structure.deck())).toList();
             if (standing.size() == tile.features().size()) { continue; }
-            if (tiles == null) { tiles = new ArrayList<>(scene.tiles()); }
-            tiles.set(VulkanScene.id(scene, at) - 1, tile.withStanding(standing));
+            tiles.set(index, tile.withStanding(standing));
+            changed = true;
         }
-        return new Cleared(scene.tiles(), Set.copyOf(gone), tiles == null ? scene.tiles() : List.copyOf(tiles));
+        return new Cleared(scene.tiles(), Set.copyOf(gone), changed ? List.copyOf(tiles) : scene.tiles());
     }
 }

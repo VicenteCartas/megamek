@@ -418,9 +418,9 @@ class BotClientTest {
         addHiddenMekAt(bot, 87, BOT_PLAYER_ID, REFUSED_HEX);
         Mek deployingUnit = addMek(bot, 86, BOT_PLAYER_ID);
 
-        assertTrue(bot.isBlockedByKnownUnit(deployingUnit, REFUSED_HEX),
+        assertTrue(bot.isBlockedByKnownUnit(deployingUnit, REFUSED_HEX, 0),
               "the bot knows where its own hidden unit is, and the server refuses to stack on it");
-        assertFalse(bot.isBlockedByKnownUnit(deployingUnit, FREE_HEX), "control: an empty hex is not blocked");
+        assertFalse(bot.isBlockedByKnownUnit(deployingUnit, FREE_HEX, 0), "control: an empty hex is not blocked");
         assertEquals(FREE_HEX, bot.getFirstValidCoords(deployingUnit, List.of(REFUSED_HEX, FREE_HEX)));
     }
 
@@ -431,12 +431,12 @@ class BotClientTest {
         Mek hiddenEnemy = addHiddenMekAt(bot, 87, ENEMY_PLAYER_ID, REFUSED_HEX);
         Mek deployingUnit = addMek(bot, 86, BOT_PLAYER_ID);
 
-        assertFalse(bot.isBlockedByKnownUnit(deployingUnit, REFUSED_HEX),
+        assertFalse(bot.isBlockedByKnownUnit(deployingUnit, REFUSED_HEX, 0),
               "a hidden enemy is not something the bot may know about");
 
         hiddenEnemy.setHidden(false);
 
-        assertTrue(bot.isBlockedByKnownUnit(deployingUnit, REFUSED_HEX),
+        assertTrue(bot.isBlockedByKnownUnit(deployingUnit, REFUSED_HEX, 0),
               "control: the same enemy in plain view blocks the hex");
     }
 

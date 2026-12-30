@@ -482,20 +482,20 @@ final class UnitPlayback {
     }
 
     /**
-     * The hexes of the structures the live queue is still to bring down with an attack or a detonation, or only those the
+     * The structures the live queue is still to bring down with an attack or a detonation, or only those the
      * shots under way do.
      */
-    Set<megamek.common.board.Coords> doomed(boolean underWay) {
+    Set<megamek.common.board.HexStructure> doomed(boolean underWay) {
         var queued = pending.stream().flatMap(event -> underWay ? Stream.empty()
               : event instanceof BoardScene.Combat combat ? combat.collapses().stream()
               : event instanceof BoardScene.Detonation strike ? strike.collapses().stream() : Stream.empty());
-        return hexes(Stream.concat(bringingDown().flatMap(shot -> shot.event.collapses().stream()), queued));
+        return structures(Stream.concat(bringingDown().flatMap(shot -> shot.event.collapses().stream()), queued));
     }
 
-    /** The hexes of the structures the shots under way bring down next. */
-    Set<megamek.common.board.Coords> falling() {
+    /** The structures the shots under way bring down next. */
+    Set<megamek.common.board.HexStructure> falling() {
         double next = nextFall();
-        return hexes(bringingDown().filter(shot -> shot.terrainSeconds() <= next).flatMap(shot -> shot.event.collapses().stream()));
+        return structures(bringingDown().filter(shot -> shot.terrainSeconds() <= next).flatMap(shot -> shot.event.collapses().stream()));
     }
 
     /** Whether those fall as their volley's terrain change shows ({@link #preparingTerrain}), not sooner. */
@@ -503,8 +503,8 @@ final class UnitPlayback {
 
     private double nextFall() { return bringingDown().mapToDouble(UnitAttack::terrainSeconds).min().orElse(Double.POSITIVE_INFINITY); }
 
-    private static Set<megamek.common.board.Coords> hexes(Stream<BoardScene.TileTransition.Collapse> falls) {
-        return falls.map(BoardScene.TileTransition.Collapse::coords).collect(Collectors.toSet());
+    private static Set<megamek.common.board.HexStructure> structures(Stream<BoardScene.TileTransition.Collapse> falls) {
+        return falls.map(BoardScene.TileTransition.Collapse::structure).collect(Collectors.toSet());
     }
 
     BoardScene.Detonation detonation() {
@@ -1237,11 +1237,15 @@ final class UnitPlayback {
     private double fallStart(BoardScene.Movement move) {
         var from = move.path().getFirst();
         if (move.path().getLast().elevation() >= from.elevation()) { return Double.POSITIVE_INFINITY; }
-        if (active instanceof BoardScene.Detonation strike && hexes(strike.collapses().stream()).contains(from.coords())) {
+        if (active instanceof BoardScene.Detonation strike && carried(strike.collapses(), from)) {
             return combatContact + arrival(strike.result(), from.coords());
         }
-        return attacks.stream().filter(shot -> hexes(shot.event.collapses().stream()).contains(from.coords()))
+        return attacks.stream().filter(shot -> carried(shot.event.collapses(), from))
               .mapToDouble(UnitAttack::terrainSeconds).min().orElse(Double.POSITIVE_INFINITY);
+    }
+
+    private static boolean carried(List<BoardScene.TileTransition.Collapse> falls, BoardScene.Waypoint unit) {
+        return falls.stream().anyMatch(fall -> fall.carried(unit));
     }
 
     /** Checkpoints after an action become visible at arrival/impact, before its recovery or completion hold. */

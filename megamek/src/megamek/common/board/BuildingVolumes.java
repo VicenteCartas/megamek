@@ -39,16 +39,16 @@ import megamek.common.Hex;
 import megamek.logging.MMLogger;
 
 /**
- * Authored, invisible GLB helpers: closed volumes and open walkable surfaces. Shared by placement, gameplay-height baking
- * and interior geometry; no GPU access.
+ * Authored, invisible GLB helpers: closed volumes, open walkable surfaces and the volumes that tell what of the model
+ * belongs to such a surface. Shared by placement, gameplay-height baking and interior geometry; no GPU access.
  */
 public final class BuildingVolumes {
     public static final double LEVEL = 18;
     private static final Pattern ROLE = Pattern.compile("(?:.*-)?(base|floor|level|top|roof)([0-9]+)$");
     private static final MMLogger LOGGER = MMLogger.create(BuildingVolumes.class);
     private static final Map<File, Definition> CACHE = new ConcurrentHashMap<>();
-    private static final Definition NONE = new Definition(Map.of(), List.of(), List.of());
-    private static final String VOLUME = "building_volume", SURFACE = "building_surface";
+    private static final Definition NONE = new Definition(Map.of(), List.of(), List.of(), List.of());
+    private static final String VOLUME = "building_volume", SURFACE = "building_surface", DECK = "building_deck", MAST = "building_mast";
 
     private BuildingVolumes() { }
 
@@ -122,14 +122,34 @@ public final class BuildingVolumes {
 
     public record Point(double x, double y, double z) { }
     public record Triangle(Point a, Point b, Point c) { }
-    public record Solid(String role, List<Triangle> triangles) { }
+
+    /**
+     * A helper mesh, closed but for a walkable surface. {@code foot}: where the mast in it stands on the surface, null for
+     * every other helper ({@link Definition#carried}).
+     */
+    public record Solid(String role, List<Triangle> triangles, @Nullable Point foot) {
+        public Solid(String role, List<Triangle> triangles) { this(role, triangles, null); }
+
+        /** Whether the point lies in this helper, a closed convex volume. */
+        public boolean contains(double x, double y, double z) {
+            for (Triangle t : triangles) {
+                Point a = t.a(), b = t.b(), c = t.c();
+                double ux = b.x() - a.x(), uy = b.y() - a.y(), uz = b.z() - a.z(), vx = c.x() - a.x(), vy = c.y() - a.y(), vz = c.z() - a.z();
+                if ((uy * vz - uz * vy) * (x - a.x()) + (uz * vx - ux * vz) * (y - a.y()) + (ux * vy - uy * vx) * (z - a.z()) > 0) { return false; }
+            }
+            return true;
+        }
+    }
+
     public record Module(String role, double lift) { }
 
     /**
      * Visible module ground heights and the helper meshes in the same authored coordinate frame: the closed volumes
-     * ({@code solids}) and the open sheets a unit can stand on with only air beneath ({@code surfaces}).
+     * ({@code solids}) and the open sheets a unit can stand on with only air beneath ({@code surfaces}). {@code carried}:
+     * closed convex volumes round what of the model goes with the surfaces, not with the building under them: first the
+     * masts, each of which stands whole in the hex of its foot, then the surfaces' own bodies, which their hexes share.
      */
-    public record Definition(Map<String, Double> grounds, List<Solid> solids, List<Solid> surfaces) {
+    public record Definition(Map<String, Double> grounds, List<Solid> solids, List<Solid> surfaces, List<Solid> carried) {
         public boolean present() { return !solids.isEmpty() || !surfaces.isEmpty(); }
         public boolean modular() {
             return List.of("base", "floor", "roof").stream().allMatch(prefix -> grounds.keySet().stream().anyMatch(k -> k.startsWith(prefix)));
@@ -204,8 +224,10 @@ public final class BuildingVolumes {
         return match.matches() ? (match.group(1).equals("level") ? "floor" : match.group(1)) + match.group(2) : "";
     }
 
-    /** Whether a node is one of the helpers or their group ({@code building_volumes}, {@code building_surfaces}): never drawn. */
-    public static boolean helper(String name) { return name != null && (name.startsWith(VOLUME) || name.startsWith(SURFACE)); }
+    /** Whether a node is one of the helpers or their group {@code building_volumes}: never drawn. */
+    public static boolean helper(String name) {
+        return name != null && Stream.of(VOLUME, SURFACE, DECK, MAST).anyMatch(name::startsWith);
+    }
 
     public static Definition of(String asset) {
         if (asset == null || !asset.startsWith("buildings/")) { return NONE; }
@@ -223,33 +245,37 @@ public final class BuildingVolumes {
             // These are authored meshes, not material textures. Headless conversion never opens image references.
             binary.getImageReferences().forEach(image -> image.getTarget().accept(ByteBuffer.allocate(0)));
             var model = GltfModelCreatorV2.create(binary);
-            List<Solid> solids = new ArrayList<>(), surfaces = new ArrayList<>();
+            List<Solid> solids = new ArrayList<>(), surfaces = new ArrayList<>(), decks = new ArrayList<>(), carried = new ArrayList<>();
             Map<String, Double> grounds = new LinkedHashMap<>();
             Integer scene = binary.getGltf().getScene();
             for (NodeModel root : model.getSceneModels().get(scene == null ? 0 : scene).getNodeModels()) {
-                read(root, "", null, grounds, solids, surfaces);
+                read(root, "", null, grounds, Map.of(VOLUME, solids, SURFACE, surfaces, DECK, decks, MAST, carried));
             }
-            return new Definition(Map.copyOf(grounds), List.copyOf(solids), List.copyOf(surfaces));
+            carried.addAll(decks);
+            return new Definition(Map.copyOf(grounds), List.copyOf(solids), List.copyOf(surfaces), List.copyOf(carried));
         } catch (Exception failure) {
             LOGGER.warn("Cannot read building volumes in {}: {}", file, failure.getMessage());
             return NONE;
         }
     }
 
-    /** {@code helpers}: the list the node's helper group fills, null outside one. */
-    private static void read(NodeModel node, String parentRole, List<Solid> helpers, Map<String, Double> grounds,
-          List<Solid> solids, List<Solid> surfaces) {
+    /** {@code group}: the kind of the node's helper group, null outside one; {@code helpers}: the list of each kind. */
+    private static void read(NodeModel node, String parentRole, String group, Map<String, Double> grounds, Map<String, List<Solid>> helpers) {
         String name = node.getName() == null ? "" : node.getName();
         if (name.matches(".*-lod[1-9][0-9]*")) { return; }
         String ownRole = role(name), role = ownRole.isEmpty() ? parentRole : ownRole;
-        List<Solid> target = name.startsWith(VOLUME) ? solids : name.startsWith(SURFACE) ? surfaces : helpers;
+        String kind = helpers.keySet().stream().filter(name::startsWith).findFirst().orElse(group);
         List<Triangle> triangles = triangles(node);
-        if (target != null && !triangles.isEmpty()) { target.add(new Solid(role, List.copyOf(triangles))); }
+        if (kind != null && !triangles.isEmpty()) {
+            float[] m = node.computeGlobalTransform(null);
+            // The node's own origin is where its mast stands.
+            helpers.get(kind).add(new Solid(role, List.copyOf(triangles), kind.equals(MAST) ? new Point(m[12], -m[14], m[13]) : null));
+        }
         else if (!role.isEmpty() && !triangles.isEmpty()) {
             double bottom = triangles.stream().flatMap(t -> List.of(t.a(), t.b(), t.c()).stream()).mapToDouble(Point::z).min().orElse(0);
             grounds.merge(role, bottom, Math::min);
         }
-        for (NodeModel child : node.getChildren()) { read(child, role, target, grounds, solids, surfaces); }
+        for (NodeModel child : node.getChildren()) { read(child, role, kind, grounds, helpers); }
     }
 
     private static List<Triangle> triangles(NodeModel node) {
@@ -282,18 +308,27 @@ public final class BuildingVolumes {
     }
 
     private static Solid transform(Solid solid, Function<Point, Point> frame) {
-        return new Solid(solid.role(), solid.triangles().stream().map(t -> new Triangle(frame.apply(t.a()), frame.apply(t.b()), frame.apply(t.c()))).toList());
+        return new Solid(solid.role(), solid.triangles().stream().map(t -> new Triangle(frame.apply(t.a()), frame.apply(t.b()), frame.apply(t.c()))).toList(),
+              solid.foot() == null ? null : frame.apply(solid.foot()));
     }
 
     public static List<Solid> placed(Coords anchor, BoardDecoration object, double base) {
-        return placed(of(object.asset()).assemble(object.levels(), seed(object)), anchor, object, base);
+        return placed(Definition::solids, anchor, object, base);
     }
 
     /** The placement's walkable surfaces, in the frame of its volumes ({@link #placed}). */
     public static List<Solid> surfaces(Coords anchor, BoardDecoration object, double base) {
+        return placed(Definition::surfaces, anchor, object, base);
+    }
+
+    /** The volumes round what goes with the placement's surfaces ({@link Definition#carried}), in the same frame. */
+    public static List<Solid> carried(Coords anchor, BoardDecoration object, double base) {
+        return placed(Definition::carried, anchor, object, base);
+    }
+
+    private static List<Solid> placed(Function<Definition, List<Solid>> helpers, Coords anchor, BoardDecoration object, double base) {
         var definition = of(object.asset());
-        return definition.surfaces().isEmpty() ? List.of()
-              : placed(definition.assemble(definition.surfaces(), object.levels(), seed(object)), anchor, object, base);
+        return placed(definition.assemble(helpers.apply(definition), object.levels(), seed(object)), anchor, object, base);
     }
 
     private static List<Solid> placed(List<Solid> helpers, Coords anchor, BoardDecoration object, double base) {
@@ -304,7 +339,7 @@ public final class BuildingVolumes {
                   p.y() * object.scale() * object.stretch().y(), p.z() * object.scale() * object.stretch().z());
             return new Point(x + v[0], y + v[1], base * LEVEL + v[2]);
         })).map(solid -> object.mirror() ? new Solid(solid.role(), solid.triangles().stream()
-              .map(t -> new Triangle(t.a(), t.c(), t.b())).toList()) : solid).toList();
+              .map(t -> new Triangle(t.a(), t.c(), t.b())).toList(), solid.foot()) : solid).toList();
     }
 
     /**

@@ -9,6 +9,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import megamek.common.board.BoardLocation;
+import megamek.common.board.HexStructure;
 import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.Mounted;
 import megamek.common.equipment.WeaponMounted;
@@ -20,13 +21,13 @@ import megamek.common.weapons.infantry.InfantryWeapon;
 
 /**
  * A transient, server-confirmed visual event. It is not an attack order or another damage/rules calculation.
- * {@code collapses}: the structure hexes whose construction factor this attack's damage took to zero, a miss's too, and
- * those that fall with them (the rest of a building past half of its hexes), which the rules bring down at the phase's
- * end; a hex is named once a phase. {@code cleared}: the hexes whose woods or jungle its damage thinned or cleared.
+ * {@code collapses}: the structures whose construction factor this attack's damage took to zero, a miss's too, and those
+ * that fall with them (the rest of a building past half of its hexes), which the rules bring down at the phase's end; each
+ * is named once a phase. {@code cleared}: the hexes whose woods or jungle its damage thinned or cleared.
  */
 public record ResolvedAttack(UUID id, Kind kind, UnitLocation attacker, UnitLocation target, int targetType,
       int equipmentIndex, String equipmentName, int limb, boolean hit, List<Mount> mounts, Shot shot,
-      List<Impact> impacts, boolean crewLoss, List<BoardLocation> collapses, List<BoardLocation> cleared,
+      List<Impact> impacts, boolean crewLoss, List<HexStructure> collapses, List<BoardLocation> cleared,
       InternalBlast internalBlast) implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
@@ -45,14 +46,14 @@ public record ResolvedAttack(UUID id, Kind kind, UnitLocation attacker, UnitLoca
 
     public ResolvedAttack(UUID id, Kind kind, UnitLocation attacker, UnitLocation target, int targetType,
           int equipmentIndex, String equipmentName, int limb, boolean hit, List<Mount> mounts, Shot shot,
-          List<Impact> impacts, boolean crewLoss, List<BoardLocation> collapses, List<BoardLocation> cleared) {
+          List<Impact> impacts, boolean crewLoss, List<HexStructure> collapses, List<BoardLocation> cleared) {
         this(id, kind, attacker, target, targetType, equipmentIndex, equipmentName, limb, hit, mounts, shot, impacts,
               crewLoss, collapses, cleared, null);
     }
 
     public ResolvedAttack(UUID id, Kind kind, UnitLocation attacker, UnitLocation target, int targetType,
           int equipmentIndex, String equipmentName, int limb, boolean hit, List<Mount> mounts, Shot shot,
-          List<Impact> impacts, boolean crewLoss, List<BoardLocation> collapses) {
+          List<Impact> impacts, boolean crewLoss, List<HexStructure> collapses) {
         this(id, kind, attacker, target, targetType, equipmentIndex, equipmentName, limb, hit, mounts, shot, impacts,
               crewLoss, collapses, List.of());
     }
@@ -94,10 +95,10 @@ public record ResolvedAttack(UUID id, Kind kind, UnitLocation attacker, UnitLoca
               mounts, shot, impacts, lost, collapses, cleared, internalBlast);
     }
 
-    /** The structure hexes this attack brought down ({@link #collapses}). */
-    public ResolvedAttack withCollapses(List<BoardLocation> hexes) {
+    /** The structures this attack brought down ({@link #collapses}). */
+    public ResolvedAttack withCollapses(List<HexStructure> structures) {
         return new ResolvedAttack(id, kind, attacker, target, targetType, equipmentIndex, equipmentName, limb, hit,
-              mounts, shot, impacts, crewLoss, hexes, cleared, internalBlast);
+              mounts, shot, impacts, crewLoss, structures, cleared, internalBlast);
     }
 
     /** The hexes whose woods or jungle this attack thinned or cleared ({@link #cleared}). */

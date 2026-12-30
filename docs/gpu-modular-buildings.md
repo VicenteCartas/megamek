@@ -162,11 +162,15 @@ level of the roof's game height. A unit on an authored building stands at the ga
 
 A unit on a walkable surface of an authored model (`docs/board2-format.md`) stands on the drawn sheet at its own place,
 not at the hex's level (`BoardBridge#surfaceLift`); outlines and the envelope lie at the level. No bridge, pylons or road
-of ours are drawn: the model draws the surface itself, each hex's share by the placement that owns the hex. When only the
-surface of a hex falls, the share above the roof goes; when only the building falls, the share below does. Both are cut a
-tenth of a level above the roof (`ROOF_CUT`) and the cut stays open, so a part that dips below that height stands on after
-its surface has fallen. The Tactical View shows the surface with its height, as it shows a bridge, instead of the roof
-beneath it.
+of ours are drawn: the model draws the surface itself, each hex's share by the placement that owns the hex. A hex with a building
+and a surface over it draws two shares, a feature each. The model's helper volumes say which triangle belongs to which
+(`BuildingVolumes.Definition#carried`, `GpuAuthoredBuilding#split`), so either falls without a trace on the other. The Tactical
+View shows the surface with its height, as it shows a bridge, instead of the roof beneath it.
+
+What falls is named by its hex and which of the two it is, the deck or what stands beneath it (`HexStructure`), from the
+server's attack and strike results to `VulkanFallClock.Key`; an ordinary bridge over a building is told from it in the same
+way. The pieces of a deck come down on what still stands beneath each of them: a roof, another hex's deck, or the ground
+(`VulkanFalls#beneath`). When that falls later in the same phase, the debris on it goes down with it.
 
 Industrial pointer selection passes through equipment to the underlying terrain in both camera presentations,
 as it does for foliage. Physical effects still hit the equipment's authored triangles. Industrial shells never

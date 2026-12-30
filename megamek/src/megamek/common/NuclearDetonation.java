@@ -5,20 +5,20 @@ import java.io.Serializable;
 import java.util.List;
 import java.util.UUID;
 
-import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
+import megamek.common.board.HexStructure;
 import megamek.common.weapons.handlers.NukeStats;
 
 /**
  * A server-confirmed blast, before its terrain and casualty updates: a scheduled nuclear strike, a Game Master's orbital
  * bombardment, or a conventional explosion that brought structures down ({@link Kind}). No shooter is invented.
  *
- * @param collapses animation metadata on the completion: every structure hex whose construction factor the blast took
+ * @param collapses animation metadata on the completion: every structure whose construction factor the blast took
  *                  to zero, chain explosions included, and those that fall with them (ResolvedAttack#collapses), which
  *                  the rules bring down at the phase's end
  */
 public record NuclearDetonation(UUID id, int boardId, Coords coords, int elevation, int baseDamage,
-      int degradation, int secondaryRadius, int craterDepth, List<BoardLocation> collapses, Kind kind)
+      int degradation, int secondaryRadius, int craterDepth, List<HexStructure> collapses, Kind kind)
       implements Serializable {
     /**
      * What went off: a nuclear strike (flash, mushroom, crater); an orbital bombardment (a lance of fire, no crater); a
@@ -57,9 +57,9 @@ public record NuclearDetonation(UUID id, int boardId, Coords coords, int elevati
               Kind.EXPLOSION);
     }
 
-    public NuclearDetonation withCollapses(List<BoardLocation> hexes) {
+    public NuclearDetonation withCollapses(List<HexStructure> structures) {
         return new NuclearDetonation(id, boardId, coords, elevation, baseDamage, degradation, secondaryRadius,
-              craterDepth, hexes, kind);
+              craterDepth, structures, kind);
     }
     /** The resolved rules values, including custom strikes, as a fresh local effects snapshot. */
     public NukeStats stats() {

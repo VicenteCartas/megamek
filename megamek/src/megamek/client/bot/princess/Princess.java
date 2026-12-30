@@ -275,6 +275,11 @@ public class Princess extends BotClient {
     private CoverageValidator coverageValidator;
     private SwarmCenterManager swarmCenterManager;
 
+    /** How far round a place to deploy its ways out are scored, in MP. */
+    private static final int DEPLOYMENT_RADIUS = 3;
+    /** For the unit whose place is being chosen. */
+    private WayDown wayDown;
+
     /**
      * Returns a new Princess Bot with the given behavior and name, configured for the given host and port. The new
      * Princess Bot outputs its settings to its own LOGGER.
@@ -1281,6 +1286,7 @@ public class Princess extends BotClient {
         if (entity == null) {
             return null;
         }
+        wayDown = null;
 
         if (getForcedWithdrawalTracker().isWithdrawing(entity)) {
             LOGGER.info("Declining to deploy withdrawing unit: {}.", entity.getChassis());
@@ -1343,6 +1349,61 @@ public class Princess extends BotClient {
         return decentFacing;
     }
 
+    /** A height in a hex to deploy at, and how hazardous it is there ({@link BasicPathRanker#checkPathForHazards}). */
+    private record DeploymentPlace(Coords hex, int height, double hazard) { }
+
+    /** Without the heights the unit could not leave again ({@link WayDown}). A train stands on the ground, as its trailers do. */
+    @Override
+    protected List<Integer> deploymentHeights(Entity unit, Coords dest) {
+        if ((wayDown == null) || !wayDown.isFor(unit)) {
+            wayDown = new WayDown(game, unit);
+        }
+        return super.deploymentHeights(unit, dest).stream()
+              .filter(height -> (height <= 0) || deploysFlying(unit)
+                    || (unit.getAllTowedUnits().isEmpty() && wayDown.from(dest, height))).toList();
+    }
+
+    /**
+     * Where in the hex the unit deploys: of the heights that take it the least hazardous, then the one it gets about from
+     * best, then the lowest. Null if none does.
+     */
+    private @Nullable DeploymentPlace deploymentPlace(Entity unit, Coords hex) {
+        List<Integer> heights = deploymentHeights(unit, hex);
+        DeploymentPlace best = null;
+        double bestRank = 0;
+        for (int height : heights) {
+            DeploymentPlace place = new DeploymentPlace(hex, height, deploymentHazard(unit, hex, height));
+            double rank = heights.size() == 1 ? 0 : rankKernel(unit, place);
+            if ((best == null) || (place.hazard() < best.hazard()) || ((place.hazard() == best.hazard()) && (rank < bestRank))) {
+                best = place;
+                bestRank = rank;
+            }
+        }
+        return best;
+    }
+
+    private double deploymentHazard(Entity unit, Coords hex, int height) {
+        double hazard = WayDown.stoodAt(unit, hex, height, () -> {
+            MovePath path = new MovePath(game, unit);
+            path.addStep(MoveStepType.NONE);
+            return ((BasicPathRanker) getPathRanker(unit)).checkPathForHazards(path, unit, game);
+        });
+        if ((unit instanceof BuildingEntity) && (getBoard() != null) && (getBoard().getHex(hex) != null)) {
+            // If there's anything in the hex, let's increase the hazard so we don't prefer it
+            hazard += getBoard().getHex(hex).getTerrainTypesSet().size();
+        }
+        return hazard;
+    }
+
+    /** {@link #rankKernelAroundCoords} from the place. A unit that cannot move takes none of the paths it scores. */
+    private double rankKernel(Entity unit, DeploymentPlace place) {
+        return cannotMove(unit) ? 0 : WayDown.stoodAt(unit, place.hex(), place.height(), () -> {
+            MovePath path = new MovePath(game, unit);
+            path.addStep((unit.getAnyTypeMaxJumpMP() == 0) ? MoveStepType.NONE : MoveStepType.START_JUMP);
+            return rankKernelAroundCoords(path, unit, DEPLOYMENT_RADIUS, (BasicPathRanker) getPathRanker(unit));
+        });
+    }
+
     private @Nullable Integer getDeploymentElevation(final Entity entity,
           final Board board,
           final Coords deployCoords,
@@ -1373,25 +1434,14 @@ public class Princess extends BotClient {
                 }
                 deployElevation = Math.max(entity.getAltitude(), Collections.min(allowedDeployment).elevation());
             }
-        } else {
-            deployElevation = getDeployElevation(entity, deployHex);
-            // Compensate for hex elevation where != 0...
-            deployElevation -= deployHex.getLevel();
+        } else if (entity instanceof GunEmplacement) {
+            // on the rooftop, for maximum visibility
+            deployElevation = Math.max(0, deployHex.terrainLevel(Terrains.BLDG_ELEV));
+        } else if (!deploysFlying(entity)) {
+            DeploymentPlace place = deploymentPlace(entity, deployCoords);
+            deployElevation = place == null ? entity.elevationOccupied(deployHex) - deployHex.getLevel() : place.height();
         }
         return deployElevation;
-    }
-
-    /**
-     * Calculate the deployment elevation for the given entity. Gun Emplacements should deploy on the rooftop of the
-     * building for maximum visibility.
-     */
-    private int getDeployElevation(Entity deployEntity, Hex deployHex) {
-        // Entity.elevationOccupied performs a null check on Hex
-        if (deployEntity instanceof GunEmplacement) {
-            return deployEntity.elevationOccupied(deployHex) + deployHex.terrainLevel(Terrains.BLDG_ELEV);
-        } else {
-            return deployEntity.elevationOccupied(deployHex);
-        }
     }
 
     /**
@@ -1673,31 +1723,6 @@ public class Princess extends BotClient {
         }
 
 
-        // Filter to coords where AllowedDeploymentHelper confirms at least one valid deployment elevation.
-        // This catches prohibited terrain, level-uniformity rules, etc. (e.g. grounded DropShips needing
-        // 7-hex clearance) that BotClient.getFirstValidCoords() does not check.
-        Board deployBoard = game.getBoard(deployedUnit);
-        if (!deployBoard.isSpace()) {
-            boolean groundedAero = deployedUnit.isAero() && !deployedUnit.isAirborne();
-            possibleDeployCoords = possibleDeployCoords.stream()
-                  .filter(c -> {
-                      Hex h = deployBoard.getHex(c);
-                      if (h == null) {
-                          return false;
-                      }
-                      List<ElevationOption> elevations = new AllowedDeploymentHelper(deployedUnit,
-                            c,
-                            deployBoard,
-                            h,
-                            game)
-                            .findAllowedElevations();
-                      return groundedAero
-                            ? elevations.stream().anyMatch(o -> o.elevation() == 0)
-                            : !elevations.isEmpty();
-                  })
-                  .toList();
-        }
-
         // a bot that follows unit orders never deploys where the unit is blocked from where its lance is going, such
         // as across water it cannot cross
         if (followsUnitOrders()) {
@@ -1720,42 +1745,25 @@ public class Princess extends BotClient {
             possibleDeployCoords = ordered.candidates();
         }
 
-        // Sample LIMIT number of valid starting hexes, check accessibility and hazards within RADIUS
+        // Sample LIMIT number of valid starting hexes, check accessibility and hazards within DEPLOYMENT_RADIUS
         int LIMIT = 20;
-        int RADIUS = 3;
 
-        // Shallow copy of refs list
-        ArrayList<Coords> localCopy = new ArrayList<>(possibleDeployCoords);
-
-        // Hacky, but really, "DEPLOY" should be a path step...
-        MovePath mp = new MovePath(game, deployedUnit);
-        mp.addStep(MoveStepType.NONE);
-        MoveStep deployStep = mp.getLastStep();
-        IPathRanker ranker = getPathRanker(deployedUnit);
-        HashMap<Double, ArrayList<Coords>> rankedCoords = new HashMap<>();
+        HashMap<Double, ArrayList<DeploymentPlace>> rankedPlaces = new HashMap<>();
 
         // Units that deploy airborne don't need to worry about all this
-        if (!(deployedUnit.isAirborne() ||
-              ((deployedUnit.getMovementMode().isVTOL() || deployedUnit.getMovementMode().isWiGE()) &&
-                    deployedUnit.getElevation() > 0))) {
+        if (!deploysFlying(deployedUnit)) {
             double hazard;
             int longest = 0;
             int size;
-            for (Coords dest : localCopy) {
-                deployStep.setPosition(dest);
-                if (super.getFirstValidCoords(deployedUnit, List.of(dest)) != null) {
-                    hazard = -((BasicPathRanker) ranker).checkPathForHazards(mp, deployedUnit, game);
-                    if (deployedUnit instanceof BuildingEntity
-                          && getBoard() != null
-                          && getBoard().getHex(dest) != null) {
-                        // If there's anything in the hex, let's increase the hazard so we don't prefer it
-                        hazard -= getBoard().getHex(dest).getTerrainTypesSet().size();
+            for (Coords dest : possibleDeployCoords) {
+                DeploymentPlace place = deploymentPlace(deployedUnit, dest);
+                if (place != null) {
+                    hazard = -place.hazard();
+                    if (!rankedPlaces.containsKey(hazard)) {
+                        rankedPlaces.put(hazard, new ArrayList<>());
                     }
-                    if (!rankedCoords.containsKey(hazard)) {
-                        rankedCoords.put(hazard, new ArrayList<>());
-                    }
-                    rankedCoords.get(hazard).add(dest);
-                    size = rankedCoords.get(hazard).size();
+                    rankedPlaces.get(hazard).add(place);
+                    size = rankedPlaces.get(hazard).size();
                     longest = Math.max(size, longest);
 
                     if (sb != null) {
@@ -1767,26 +1775,21 @@ public class Princess extends BotClient {
                 }
 
                 // Only get some subset
-                if (longest > LIMIT || rankedCoords.size() > LIMIT) {
+                if (longest > LIMIT || rankedPlaces.size() > LIMIT) {
                     break;
                 }
             }
-            if (!rankedCoords.isEmpty()) {
-                double bestRank = rankedCoords.keySet().stream().mapToDouble(d -> d).max().getAsDouble();
+            if (!rankedPlaces.isEmpty()) {
+                double bestRank = rankedPlaces.keySet().stream().mapToDouble(d -> d).max().getAsDouble();
                 Coords bestCandidate = null;
                 double scoreToBeat = -Double.MAX_VALUE;
                 double current;
-                ArrayList<Coords> candidates = rankedCoords.get(bestRank);
-                for (Coords c : candidates) {
-                    mp.clear();
-                    mp.addStep((deployedUnit.getAnyTypeMaxJumpMP() == 0) ? MoveStepType.NONE : MoveStepType.START_JUMP);
-                    mp.getLastStep().setPosition(c);
-                    // the kernel scores the paths out of a hex, and a unit that cannot move takes none of them
-                    current = bestRank - (cannotMove(deployedUnit) ? 0
-                          : rankKernelAroundCoords(mp, deployedUnit, RADIUS, (BasicPathRanker) ranker));
+                ArrayList<DeploymentPlace> candidates = rankedPlaces.get(bestRank);
+                for (DeploymentPlace place : candidates) {
+                    current = bestRank - rankKernel(deployedUnit, place);
                     if (current > scoreToBeat) {
                         scoreToBeat = current;
-                        bestCandidate = c;
+                        bestCandidate = place.hex();
                     }
                 }
                 if (bestCandidate != null) {
