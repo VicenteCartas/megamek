@@ -96,6 +96,7 @@ class InfantryActionResolutionHandlerTest {
         game.setBoard(new Board(16, 17));
         gameManager = Mockito.spy(new TWGameManager());
         Mockito.doNothing().when(gameManager).send(any(Packet.class));
+        Mockito.doNothing().when(gameManager).send(any(int.class), any(Packet.class));
         Mockito.doNothing().when(gameManager).entityUpdate(any(int.class));
         gameManager.setGame(game);
         tracker = new InfantryActionTracker();
