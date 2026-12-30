@@ -554,15 +554,15 @@ Graphics time per frame at rest, Medium, median, in ms:
 | `48x48.board`, whole board | 14.9 -> 13.3 | 54.4 -> 54.5 |
 | `16x17 Grassland 3`, close | 23.7 -> 20.3 | 82.5 -> 75.4 |
 | `16x17 Grassland 3`, whole board | 14.4 -> 11.9 | 65.6 -> 59.2 |
-| `32x17 Box Canyon`, close | 22.1 -> 15.7 | 143.9 -> 98.9 |
-| `32x34 Coastal A Bay`, close | 16.5 -> 16.6 | 113.7 -> 117.0 |
+| `32x17 Box Canyon`, close | 22.1 -> 15.7 | 129.7 -> 86.2 |
+| `32x34 Coastal A Bay`, close | 16.5 -> 16.6 | 109.1 -> 110.2 |
 | `32x34 Coastal A Bay`, whole board | 24.5 -> 20.6 | 161.5 -> 141.8 |
 
-Low gains the same way: Grassland 3 close 19.9 -> 17.1 ms on the RTX 4070 and 93.3 -> 82.5 on the Iris Xe. The Iris Xe varies by 3 % between two
-runs of the same build.
+Low gains the same way: Grassland 3 close 19.9 -> 17.1 ms on the RTX 4070 and 93.3 -> 82.5 on the Iris Xe, Box Canyon 112.6 -> 75.1 there. The Iris Xe
+varies by about 3 % between two runs of the same build, so its city and close coast count as level.
 
 A close view of the city loses a little at Medium, because the old pass already drew the buildings and nothing but ground is added: 0.1 ms on the
-RTX 4070, 1 to 3 % on the Iris Xe. High draws what it drew before.
+RTX 4070, 1 to 3 % on the Iris Xe. High draws what it drew before and takes as long on both cards.
 
 ## Full-screen passes in Vulkan (2026-12-28)
 
@@ -596,11 +596,11 @@ be used, because another program drew on the card meanwhile: there the spread of
 
 ## The ground's material kept per pixel (2026-12-28)
 
-At 3840x2160 and High the ground takes up to 15 of 22 ms, nearly all of it for its material: layers, blends, relief, wear. Under a parallel view
+At 3840x2160 the ground takes up to 15 of 22 ms, nearly all of it for its material: layers, blends, relief, wear. Under a parallel view
 that rests or pans none of that changes, only the light does. `VulkanGroundStore` keeps the result at each pixel (normal, pigment, roughness,
 occlusion, relief shade, turf, cover shares: 12 bytes, 95 MiB at 3840x2160; with lava crust on the board also its glow: 16 bytes, 127 MiB) and
-`mesh.frag` only lights it in the next frames. A pan wraps around the edges of the store and computes just what came into view. **Medium, the default preset, gains nothing from this, and neither does Low:** the
-store needs the depth High draws first for the ambient occlusion. Both allocate nothing.
+`mesh.frag` only lights it in the next frames. A pan wraps around the edges of the store and computes just what came into view. It needs the depth drawn first,
+or hidden ground would be stored too, so it came to Medium and Low with the depth pass of every preset (29 December).
 
 Graphics time per frame, High, median, in ms:
 
@@ -621,13 +621,34 @@ Graphics time per frame, High, median, in ms:
 | | Coastal A Bay whole | 126.3 | 68.9 | +0.0 to +5.5 |
 | | Lava Flow whole | 70.1 | 26.0 | +0.8 (-2.5 to +6.1) |
 
+Medium, in ms:
+
+| Card and size | View | Before | At rest and panning |
+| --- | --- | ---: | ---: |
+| RTX 4070 Laptop, 3840x2160 | Grassland 3 close | 19.0 | 7.3 |
+| | Grassland 3 whole | 11.0 | 4.2 |
+| | Box Canyon close | 15.6 | 7.6 |
+| | Coastal A Bay close | 16.9 | 15.3 |
+| | Coastal A Bay whole | 21.8 | 12.2 |
+| | Fire And Ice 2 close | 33.4 | 13.3 |
+| | Solaris Fire Mountain, crater at 330 m | 57.1 | 36.9 |
+| | 48x48 city, middle distance | 12.7 | 11.6 |
+| Iris Xe, 1920x1080 | Grassland 3 close | 87.0 | 26.0 |
+| | Grassland 3 whole | 62.5 | 19.5 |
+| | Box Canyon close | 86.6 | 31.9 |
+| | Coastal A Bay whole | 102.9 | 52.7 |
+| | 48x48 city, middle distance | 40.0 | 37.4 |
+
+A turning view takes as long as before: at most 0.2 ms more on the RTX 4070, as much as two copies of the same build differ. The close city
+neither gains nor loses. At Low it loses about 0.5 ms on the RTX 4070.
+
 - **Whether it still holds** is decided by `VulkanMaterials.groundStore` alone. The store starts anew when one of these changes: the view's
   direction or scale, the direction of the sun, normal maps, rock relief, ground layers, filtering, wave or blade detail, daylight, tints, wetness,
   snow and the other cover values, the grid's shade, the settings and uploads of the ground damage, the target's size, a jump of half a picture, a
   pan beyond three. It does not see how deep the view stands: a parallel camera belongs outside the board, as `BoardCamera` places it.
   A new board has a new store. A new input of the ground's material belongs in that list. A value that moves by itself sets `moving` in the
   shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails, on plain ground and on lava, when a changed
-  hex, a new crater or the scorch behind a blast's front is missed, and when a picture changes as it is read back.
+  hex, a new crater, rain or the scorch behind a blast's front is missed, and when a picture changes as it is read back. It runs at High and Medium.
 - **The camera** (`BoardProjectionCamera.hold`): a view that turns or zooms is drawn exactly where it is, and so is the shake of an impact. From there
   a pan moves it by whole pixels of the scene, otherwise no pixel would find its own material again. Picture, picks and labels use that one matrix,
   and the camera's own position stays exact, so nothing drifts. With the render resolution at 100 % the board stays exactly under the mouse, at 50 %
@@ -636,7 +657,10 @@ Graphics time per frame, High, median, in ms:
   ordinary pipelines take over (`restless`) until the view stops. The frames before that only compute (1.0 to 1.2 ms more on the RTX 4070 at
   3840x2160), and the first frame that repeats the one before it writes the store (2.0 to 2.6 ms more, once). The ordinary pipelines round the
   material to the same words, so the picture does not change when the store takes over, but for single pixels: the two compiled shaders differ in at
-  most 50 of 8.3 million, by 1 to 4 of 255.
+  most 50 of 8.3 million, by 1 to 4 of 255. That is High. **Medium and Low do not round while the view turns:** there the ground takes on the rounded
+  values in the one frame in which the view stops. On four boards that changed up to 1.2 % of the pixels by more than 1/255, single ones by up to 57.
+  No surface changes as a whole: over squares of 16 by 16 pixels the mean moves by at most 1.4 of 255. At High the rounding costs nothing measurable
+  and saves even that. Medium is the preset of the slowest cards, and there it took up to 3 ms a frame.
 - **Waiting is what a write costs.** The shader first read the old words, to find two surfaces in one pixel, and then wrote: 6.4 to 10.9 ms more a
   frame. It now exchanges one word and reads the others only when that one says so.
 - **Two surfaces in one plane** (the tops of quay extensions cross) share a pixel, and the one drawn last shows. Such a pixel is found as it is
@@ -651,12 +675,15 @@ Graphics time per frame, High, median, in ms:
 - **No gain:** rain and wet ground, perspective, the board editor, prints, field crops, walls a waterfall sprays. Shores gain less, because the
   reach of the waves is computed every frame, and so do cities, where little ground shows.
 - **Pipelines:** one more per board, two where lava crust and plain ground meet. They build in the background while the ordinary ones draw: with an
-  empty driver cache 6 to 16 s on the RTX 4070, 36 to 70 s on the Iris Xe, afterwards nothing. Leaving the board or changing the quality waits
-  for them, as it already did for the ones of dry ground in Medium.
+  empty driver cache 6 to 16 s on the RTX 4070, 36 to 70 s on the Iris Xe, afterwards nothing. Medium and Low build theirs for dry ground first and
+  then the same with the store. They are built one after another on a thread of the session (`VulkanBoardSession`). A changed hex or a new quality does
+  not wait for it: the job of the old board stops after the pipeline in hand and leaves it to the new board, whose job starts after that. Only the end of
+  the 3D view, back to the lobby or out of the game, waits for that one pipeline.
 - **Memory:** the store goes with the board or a change of quality. A card with less than four times its size to spare draws without it.
 - **Pictures:** of the pixels at 3840x2160 0.2 to 0.8 % differ by more than 1/255 from the picture before this change (0.0 to 0.1 % in the city), the
   most by 53, single pixels at the edges of leaves, stones and relief. Side by side at 1:1 and 4x no difference shows. Without the rounding every
-  picture is the one from before, bit for bit.
+  picture is the one from before, bit for bit. At Medium 0.2 to 0.8 % at rest and up to 1.4 % after a pan, the most by 65. Rain and perspective are the
+  same to the bit.
 
 ## Fires and smoke march only the pixels that need it (2026-12-29)
 

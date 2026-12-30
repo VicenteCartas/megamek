@@ -632,6 +632,8 @@ final class VulkanEditorCheck {
     }
 
     private void compareFrames(VulkanBoardSession view, VulkanBoardRenderer board) {
+        // A parallel view of a fresh build reads its ground back rounded (VulkanGroundStore), the editor computes it.
+        camera.setPerspective(true);
         try (var readback = new VulkanBuffer(view.gpu(), view.target().readbackBytes(),
               VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
             var pixels = VulkanBoardPreview.render(board, view.target(), view.commands(), readback, 0);
@@ -641,6 +643,7 @@ final class VulkanEditorCheck {
             edges = comparePixels(edges, pixels, "wireframe");
             board.eid(false);
         }
+        camera.setPerspective(false);
         if (step == 7) { editedUpload = board.uploadBytes(); }
         if (step == 8) { repeatedUpload = board.uploadBytes(); }
         if (step == 9) {

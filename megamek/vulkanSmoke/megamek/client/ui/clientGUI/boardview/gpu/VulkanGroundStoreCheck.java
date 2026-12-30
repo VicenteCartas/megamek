@@ -14,21 +14,25 @@ import megamek.common.board.Coords;
 import org.megamek.render.vulkan.VulkanBuffer;
 import org.megamek.render.vulkan.VulkanTarget;
 
-/** A view at rest reads its ground back (VulkanGroundStore). It must show a changed hex, a new crater, another look
- * and the scorch behind a blast's front at once. */
+/** A view at rest reads its ground back (VulkanGroundStore). It must show a changed hex, a new crater, another look,
+ * rain and the scorch behind a blast's front at once. */
 final class VulkanGroundStoreCheck {
     private static final int WIDTH = 960, HEIGHT = 540;
     private static final Coords AT = new Coords(4, 4), BESIDE = AT.translated(0);
 
     static void verify(String device, boolean offsets) throws IOException {
-        verify(device, offsets, new Hex(0), new Hex(1));
-        // A board with lava crust keeps more of each pixel.
-        verify(device, offsets, new Hex(0), new Hex(0, "magma:1", ""), new Hex(0), new Hex(1, "magma:1", ""));
-        System.out.println("Verified changed hexes, craters, both looks and a blast's scorch, on lava too, under a view that reads its ground back");
+        // Medium stores the ground with the shader for simple light, High with the full one.
+        for (var preset : new BoardSwitches.Preset[] { BoardSwitches.Preset.HIGH, BoardSwitches.Preset.MEDIUM }) {
+            var switches = BoardSwitches.of(preset);
+            verify(device, offsets, switches, new Hex(0), new Hex(1));
+            // A board with lava crust keeps more of each pixel.
+            verify(device, offsets, switches, new Hex(0), new Hex(0, "magma:1", ""), new Hex(0), new Hex(1, "magma:1", ""));
+        }
+        System.out.println("Verified changed hexes, craters, both looks, rain and a blast's scorch, on lava too, under a view that reads its ground back");
     }
 
     /** One hex becomes the next of these. Craters strike beside it, because crust shows none, and then a blast on it. */
-    private static void verify(String device, boolean offsets, Hex... hexes) throws IOException {
+    private static void verify(String device, boolean offsets, BoardSwitches switches, Hex... hexes) throws IOException {
         var scenes = new BoardScene[hexes.length];
         for (int i = 0; i < scenes.length; i++) {
             var board = Board.createEmptyBoard(9, 9);
@@ -42,10 +46,12 @@ final class VulkanGroundStoreCheck {
         camera.camera.zoom = 3 * BoardGeometry.width() / WIDTH;
         camera.center(BoardGeometry.center(AT, 0));
         var light = new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0);
+        var rain = new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0, new BoardAtmosphere.Effects(.8f, 0, 0, 0, 0, 0, 0));
         int[][] shown = new int[1][];
         int[] at = { 0 };
         VulkanBoardSession.run(device, null, VulkanTarget.Mode.READBACK, camera,
-              ignored -> new VulkanScene.Load(scenes[at[0]], camera, light).build(), false, offsets,
+              ignored -> new VulkanScene.Load(BoardScene.Landscape.of(scenes[at[0]], light, null), camera,
+                    light, null, false, switches, false).build(), false, offsets,
               UnitDisplayMode.DEFAULT, view -> {
                   try (var buffer = new VulkanBuffer(view.gpu(), view.target().readbackBytes(),
                         VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
@@ -63,6 +69,12 @@ final class VulkanGroundStoreCheck {
                               view.board().look(BoardLook.CINEMATIC);
                               shown[0] = compare(view, buffer, camera, shown[0], "change of the look");
                           }
+                      }
+                      view.board().atmosphere(rain);
+                      int[] wet = compare(view, buffer, camera, shown[0], "shower");
+                      view.board().atmosphere(light);
+                      if (differences(shown[0], compare(view, buffer, camera, wet, "dry spell")) > 0) {
+                          throw new AssertionError("The ground did not dry as it was");
                       }
                       // The scorch is in the layers from the start and shows once the front has passed.
                       var board = view.board();

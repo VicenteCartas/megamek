@@ -1684,8 +1684,14 @@ void main() {
 #endif
     }
 #ifdef SOIL_PASS
-    // Every frame that could use the store rounds the material to its words, or the first use would show.
-    bool storing = !dryLight && u_store.x != 0 && projected && (mixed || tint.r >= 0.0), own = false, stored = false;
+#ifdef GROUND_STORE
+    const bool rounds = true;
+#else
+    // Every frame that could use the store rounds the material to its words, or the first use would show. Under the simple
+    // light of Medium and Low the ordinary shader does not: rounding costs a turning view time, and little shows when it stops.
+    const bool rounds = !dryLight;
+#endif
+    bool storing = rounds && u_store.x != 0 && projected && (mixed || tint.r >= 0.0), own = false, stored = false;
     uvec3 kept = uvec3(~0u);
     uint tag = 0u;
 #ifdef CRUST_PASS

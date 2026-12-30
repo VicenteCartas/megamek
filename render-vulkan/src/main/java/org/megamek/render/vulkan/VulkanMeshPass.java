@@ -125,10 +125,29 @@ public final class VulkanMeshPass implements AutoCloseable {
         return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, false, 0, Input.MESH, constants);
     }
 
-    /** Rigid meshes skip the deformation column. Optional 32-bit fragment constants are in constant ID order. */
-    public static VulkanMeshPass rigid(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
+    /**
+     * Rigid meshes skip the deformation column. Optional 32-bit fragment constants are in constant ID order. The pass
+     * takes over a layout from {@link #rigidLayout}, so another thread can build it, even after the materials have closed.
+     */
+    public static VulkanMeshPass rigid(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures, long layout,
           ByteBuffer vertex, ByteBuffer fragment, int... constants) {
-        return new VulkanMeshPass(gpu, cache, renderPass, textures, vertex, fragment, false, 0, Input.RIGID, constants);
+        return new VulkanMeshPass(gpu, cache, renderPass, textures, layout, vertex, fragment, false, 0, Input.RIGID,
+              constants);
+    }
+
+    public static long rigidLayout(VulkanDevice gpu, VulkanMaterials textures) {
+        return createLayout(gpu.handle(), textures, textures.occlusionLayout());
+    }
+
+    private static long createLayout(VkDevice device, VulkanMaterials textures, long set1Layout) {
+        try (var stack = MemoryStack.stackPush()) {
+            var result = stack.mallocLong(1);
+            var range = VkPushConstantRange.calloc(1, stack).stageFlags(PUSH_STAGES).size(CAMERA_BYTES);
+            var sets = set1Layout == 0 ? stack.longs(textures.layout()) : stack.longs(textures.layout(), set1Layout);
+            check(vkCreatePipelineLayout(device, VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
+                  .pSetLayouts(sets).pPushConstantRanges(range), null, result), "Create mesh layout");
+            return result.get(0);
+        }
     }
 
     /**
@@ -222,6 +241,12 @@ public final class VulkanMeshPass implements AutoCloseable {
 
     private VulkanMeshPass(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
           ByteBuffer vertex, ByteBuffer fragment, boolean depthOnly, long set1Layout, Input input, int... constants) {
+        this(gpu, cache, renderPass, textures, 0, vertex, fragment, depthOnly, set1Layout, input, constants);
+    }
+
+    /** Without a finished layout the materials must still be open. */
+    private VulkanMeshPass(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures, long finishedLayout,
+          ByteBuffer vertex, ByteBuffer fragment, boolean depthOnly, long set1Layout, Input input, int... constants) {
         units = input == Input.UNIT || input == Input.FRAGMENTS;
         fragments = input == Input.FRAGMENTS ? new IdentityHashMap<>() : null;
         wireframe = input == Input.WIREFRAME;
@@ -241,19 +266,14 @@ public final class VulkanMeshPass implements AutoCloseable {
         if (pipelineTarget != null) {
             reusable = take(renderPass, input, constants, vertex, fragment);
             if (reusable != null) {
+                vkDestroyPipelineLayout(device, finishedLayout, null);
                 layout = reusable.layout;
                 pipeline = reusable.pipeline;
                 return;
             }
         }
+        layout = finishedLayout == 0 ? createLayout(device, textures, set1Layout) : finishedLayout;
         try (var stack = MemoryStack.stackPush()) {
-            var result = stack.mallocLong(1);
-            var range = VkPushConstantRange.calloc(1, stack).stageFlags(PUSH_STAGES).size(CAMERA_BYTES);
-            var sets = set1Layout == 0 ? stack.longs(textures.layout()) : stack.longs(textures.layout(), set1Layout);
-            check(vkCreatePipelineLayout(device, VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
-                  .pSetLayouts(sets).pPushConstantRanges(range), null, result), "Create mesh layout");
-            layout = result.get(0);
-
             boolean solidDepth = depthOnly && input == Input.UNIT;
             var bindings = VkVertexInputBindingDescription.calloc(2, stack);
             bindings.get(0).binding(0).stride(wireframe ? Integer.BYTES : 16 * Float.BYTES)

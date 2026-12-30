@@ -887,7 +887,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
             materials.waterWind(ocean.windX(), ocean.windY(), ocean.strength(), ocean.storm(),
                   ocean.gustX(), ocean.gustY());
         }
-        if (!eid && section == null && cover != null && cover.storable() && screenOcclusion(target.height())) {
+        if (!eid && section == null && cover != null && cover.storable() && depthFirst()) {
             // The editor cuts its sections with these passes. Without the depth of the pre-pass hidden ground would be stored too.
             cover.store(materials.groundStore(cmd, target, cover.hasCrust(), camera.camera, board.camera.held, board.camera.panX, board.camera.panY,
                   cover.rounds() && !board.perspective() && printTile == null, cover.stores() && !board.camera.restless));

@@ -4,11 +4,14 @@ package megamek.client.ui.clientGUI.boardview.gpu;
 import static megamek.client.ui.clientGUI.boardview.gpu.VulkanSpirv.shader;
 import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+import static org.lwjgl.vulkan.VK10.vkDestroyPipelineLayout;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.BitSet;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.function.IntConsumer;
 
 import megamek.logging.MMLogger;
@@ -34,10 +37,17 @@ final class VulkanCover implements AutoCloseable {
     private final int structureDraws, paintDraws;
     private final int[] plainGround;
     private VulkanMeshPass ground, structures;
-    private final VulkanMeshPass[] soil = new VulkanMeshPass[3], plain = new VulkanMeshPass[3];
-    /** Pipelines beside the general ones: 1 for dry ground under simple light, 2 with VulkanGroundStore, 0 for none. */
-    private int special, mode;
+    private final VulkanMeshPass[] soil = new VulkanMeshPass[4], plain = new VulkanMeshPass[4];
+    /** The pipelines in use: 0 the general ones, 1 for dry ground under simple light, 2 and 3 the same with VulkanGroundStore. */
+    private int mode;
+    private boolean simple;
+    private volatile boolean closing;
     private CompletableFuture<Boolean> specialized;
+    /** Builds the pipelines of one board after another. It ends before the render pass and the cache. */
+    private final ExecutorService builder;
+    /** For {@link #soil} and {@link #plain}, made while the materials are open. */
+    private final ArrayDeque<Long> layouts = new ArrayDeque<>();
+    private final VulkanDevice gpu;
     private boolean rounds;
     private final boolean crust;
     private VulkanReeds reeds;
@@ -48,7 +58,9 @@ final class VulkanCover implements AutoCloseable {
     private int redraws;
 
     VulkanCover(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials materials,
-          VulkanScene.Revision revision, boolean offsets) throws IOException {
+          VulkanScene.Revision revision, boolean offsets, ExecutorService builder) throws IOException {
+        this.gpu = gpu;
+        this.builder = builder;
         plan = revision.planting();
         var roots = revision.reeds();
         structureDraws = revision.trees().firstDraw() - revision.afterRoad();
@@ -81,31 +93,33 @@ final class VulkanCover implements AutoCloseable {
                 int altitude = revision.altitudeLayers();
                 int metals = revision.terrainMetalMaps() ? 1 : 0;
                 int projected = revision.projectedOnly() ? 1 : 0;
+                simple = simpleLighting(revision.picking().settings().switches());
+                for (int i = (simple ? 3 : 2) * (plainGround.length > 0 ? 2 : 1); i > 0; i--) {
+                    layouts.add(VulkanMeshPass.rigidLayout(gpu, materials));
+                }
                 // Do not capture the revision or its upload buffers in the background job.
                 IntConsumer install = index -> {
-                    soil[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, vertex,
-                          index == 2 ? storing : fragment, detail, level ? 1 : 0, arid, index & 1, metals, altitude, projected);
-                    if (plainGround.length > 0) {
-                        plain[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, vertex,
-                              index == 2 ? storingTop : top, detail, 1, arid, index & 1, metals, altitude);
+                    if (closing) { return; }
+                    soil[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, layouts.remove(), vertex,
+                          index >= 2 ? storing : fragment, detail, level ? 1 : 0, arid, index & 1, metals, altitude, projected);
+                    if (plainGround.length > 0 && !closing) {
+                        plain[index] = VulkanMeshPass.rigid(gpu, cache, renderPass, materials, layouts.remove(), vertex,
+                              index >= 2 ? storingTop : top, detail, 1, arid, index & 1, metals, altitude);
                     }
                 };
                 // Weather and tuning may change on any frame. Make the general pipelines available
                 // immediately, then specialize the same shader bytes without stalling the first switch.
                 install.accept(0);
-                var switches = revision.picking().settings().switches();
-                special = switches.on(BoardSwitch.AMBIENT_OCCLUSION) ? 2 : simpleLighting(switches) ? 1 : 0;
-                if (special > 0) {
-                    specialized = CompletableFuture.supplyAsync(() -> {
-                        try {
-                            install.accept(special);
-                            return true;
-                        } catch (RuntimeException failure) {
-                            LOGGER.warn(failure, "Could not specialize the ground. Keeping the general terrain shader.");
-                            return false;
-                        }
-                    });
-                }
+                specialized = CompletableFuture.supplyAsync(() -> {
+                    try {
+                        if (simple) { install.accept(1); }
+                        install.accept(simple ? 3 : 2);
+                        return !closing;
+                    } catch (RuntimeException failure) {
+                        LOGGER.warn(failure, "Could not specialize the ground. Keeping the general terrain shader.");
+                        return false;
+                    }
+                }, builder);
             } else if (crust) {
                 soil[0] = new VulkanMeshPass(gpu, cache, renderPass, materials, shader("mesh.vert"),
                       shader("crust.frag"), false);
@@ -252,12 +266,13 @@ final class VulkanCover implements AutoCloseable {
     }
 
     void lighting(BoardSwitches switches, boolean normals, float wetness) {
-        rounds = special == 2 && wetness == 0;
-        mode = special == 1 && specialized.getNow(false) && normals && wetness == 0 && simpleLighting(switches) ? 1 : 0;
+        boolean dry = storable() && wetness == 0, plainLight = dry && simple && normals && simpleLighting(switches);
+        rounds = dry && (plainLight || !simple);
+        mode = plainLight && specialized.getNow(false) ? 1 : 0;
     }
 
     /** Whether it has pipelines for the store. Without a ground profile there are none, and no words for its place. */
-    boolean storable() { return special == 2; }
+    boolean storable() { return specialized != null; }
 
     /** Whether the store also keeps how the ground glows. */
     boolean hasCrust() { return crust; }
@@ -266,11 +281,11 @@ final class VulkanCover implements AutoCloseable {
     boolean rounds() { return rounds; }
 
     /** Whether the pipelines of the store are ready. */
-    boolean stores() { return special == 2 && specialized.getNow(false); }
+    boolean stores() { return storable() && specialized.getNow(false); }
 
-    boolean storing() { return mode == 2; }
+    boolean storing() { return mode >= 2; }
 
-    void store(boolean use) { if (use) { mode = 2; } }
+    void store(boolean use) { if (use) { mode = simple ? 3 : 2; } }
 
     /** Wait for the pipelines built in the background, so that all pictures of a check are drawn with the same ones. */
     void await() { if (specialized != null) { specialized.join(); } }
@@ -320,15 +335,23 @@ final class VulkanCover implements AutoCloseable {
         draws.close();
         if (templates != null) { templates.close(); }
         for (var pass : passes) { if (pass != null) { pass.close(); } }
-        // Both variants borrow the material layouts, render pass and cache until creation finishes.
-        try {
-            await();
-        } finally {
-            for (var pass : plain) { if (pass != null) { pass.close(); } }
-            for (var pass : soil) { if (pass != null) { pass.close(); } }
-            if (structures != null) { structures.close(); }
-            if (ground != null) { ground.close(); }
-            if (map != null) { map.close(); }
+        release(0, 1);
+        if (structures != null) { structures.close(); }
+        if (ground != null) { ground.close(); }
+        if (map != null) { map.close(); }
+        // Without a driver cache one pipeline can take a minute. The board does not wait for it: the job stops after
+        // the pipeline in hand, and what it built goes to the next board, whose own job starts after this.
+        closing = true;
+        builder.execute(() -> {
+            release(1, soil.length);
+            for (long layout : layouts) { vkDestroyPipelineLayout(gpu.handle(), layout, null); }
+        });
+    }
+
+    private void release(int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (plain[i] != null) { plain[i].close(); }
+            if (soil[i] != null) { soil[i].close(); }
         }
     }
 }
