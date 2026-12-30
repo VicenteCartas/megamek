@@ -311,7 +311,7 @@ class BoardRailTest {
 
     /**
      * A N-S line through {@link #AT}: its north neighbour {@code rise} levels up, as roads or as rails, with a branch
-     * to the SE neighbour (a turnout) on level ground.
+     * to the SE neighbour (a turnout) on level ground. The hexes around it are open ground either way.
      */
     private static BoardScene line(boolean road, int rise) {
         Coords north = AT.translated(0), south = AT.translated(3), east = AT.translated(2);
@@ -319,7 +319,7 @@ class BoardRailTest {
               : at.equals(north) ? tile(at, rise, 8, road, List.of())
               : at.equals(south) ? tile(at, 0, 1, road, List.of())
               : at.equals(east) ? tile(at, 0, RailRoute.side(5), road, List.of())
-              : tile(at, at.getX() == north.getX() && at.getY() < north.getY() ? rise : 0, 0, road, List.of()));
+              : tile(at, at.getX() == north.getX() && at.getY() < north.getY() ? rise : 0, 0, false, List.of()));
     }
 
     @Test
