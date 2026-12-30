@@ -758,6 +758,59 @@ the pass with the smoke counts there.
   pixels in place of the curve (three to six times as many pixels to march again for the same error); sharing the mechanism with the clouds of dust,
   which march blocks of 3 to 6 pixels with jitter and a wide filter and so keep no pixel exact.
 
+## Where that leaves a frame (2026-12-30)
+
+Graphics time in ms, aa34250786 -> 9b352efd02, orthogonal isometric camera, medians of runs that alternate. "(=)" marks a change inside the spread of
+the runs or of one build against its own copy. Three changes count: the smoke (above), the ground shader on slopes (9dc2a26492) and the ground's
+material kept at Medium and Low.
+
+RTX 4070 Laptop, 3840x2160, High:
+
+| View | At rest | Panning | Turning |
+| --- | ---: | ---: | ---: |
+| Fire Mountain, crater | 36.5 -> 15.6 | 37.3 -> 16.2 | 64.8 -> 40.8 |
+| Fire Mountain, near the lava | 44.3 -> 15.8 | 47.0 -> 14.9 | 75.8 -> 39.2 |
+| Fire Mountain, whole board | 6.2 -> 5.8 | 6.2 -> 5.8 | 19.4 -> 17.1 |
+| Grassland 3 close | 10.2 -> 9.9 | 11.2 -> 10.8 (=) | 29.8 -> 26.6 |
+| Grassland 3, whole board | 6.3 -> 6.0 | 6.0 -> 5.8 (=) | 17.8 -> 15.6 |
+| 48x48 city close | 6.8 -> 6.9 | 6.8 -> 6.8 (=) | 6.9 -> 6.9 (=) |
+| 48x48 city, middle distance | 13.1 -> 13.3 (=) | 13.2 -> 13.5 (=) | 15.2 -> 15.0 |
+| 48x48 city, whole board | 12.5 -> 12.5 (=) | 12.3 -> 12.4 (=) | 14.6 -> 14.6 (=) |
+
+RTX 4070 Laptop, 3840x2160, Medium:
+
+| View | At rest | Panning | Turning |
+| --- | ---: | ---: | ---: |
+| Fire Mountain, crater | 59.0 -> 16.3 | 62.8 -> 20.0 | 58.3 -> 35.7 |
+| Fire Mountain, near the lava | 69.3 -> 16.0 | 67.4 -> 14.0 | 70.0 -> 40.1 |
+| Fire Mountain, whole board | 15.3 -> 4.7 | 15.2 -> 4.6 | 15.2 -> 14.5 |
+| Grassland 3 close | 28.3 -> 11.4 | 27.4 -> 11.9 | 26.5 -> 22.7 |
+| Grassland 3, whole board | 18.8 -> 6.6 | 14.2 -> 4.2 | 14.0 -> 12.3 |
+| 48x48 city close | 5.3 -> 5.4 | 5.3 -> 5.4 | 5.4 -> 5.4 (=) |
+| 48x48 city, middle distance | 12.7 -> 11.7 | 12.8 -> 11.8 | 12.8 -> 13.0 |
+| 48x48 city, whole board | 12.7 -> 10.8 | 13.6 -> 11.5 | 12.7 -> 12.7 (=) |
+
+Iris Xe, 1920x1080, Medium:
+
+| View | At rest | Panning | Turning |
+| --- | ---: | ---: | ---: |
+| Fire Mountain, crater | 133.4 -> 31.2 | 134.8 -> 33.3 | 133.4 -> 103.3 |
+| Fire Mountain, near the lava | 160.2 -> 27.1 | 160.1 -> 28.8 | 160.8 -> 98.7 |
+| Fire Mountain, whole board | 66.5 -> 15.9 | 71.2 -> 16.4 | 65.7 -> 57.9 |
+| Grassland 3 close | 79.2 -> 21.1 | 78.1 -> 21.9 | 76.4 -> 71.1 |
+| Grassland 3, whole board | 55.9 -> 15.9 | 58.6 -> 16.0 | 61.2 -> 54.5 |
+| 48x48 city close | 12.7 -> 12.9 | 12.8 -> 13.1 (=) | 12.5 -> 12.7 (=) |
+| 48x48 city, middle distance | 40.5 -> 36.4 | 41.7 -> 37.2 | 41.5 -> 41.6 (=) |
+| 48x48 city, whole board | 52.9 -> 46.1 | 52.6 -> 46.2 | 53.2 -> 52.8 (=) |
+
+- **The city** loses 0.1 to 0.2 ms at close and middle distance on the RTX 4070. The cause is not known.
+- **A turning view** computes the ground of every pixel anew. At the crater, 4K and High, that is 29 of 41 ms, smoke, water and other transparent
+  things take 8. Leaving out patch views that have no share in a pixel saved 2.4 ms on Grassland 3 close before the change for slopes and nothing
+  certain after it, so it was dropped.
+- **Compare within a row only.** The rows come from different runs: at Medium, Grassland 3 close took 28.3 -> 11.4 ms here and 19.0 -> 7.3 the day
+  before, and more at rest than at High. Probably the card ran at a lower clock.
+- Measured on one dedicated and one integrated card without a game window, never on an AMD card.
+
 ## Preparation and replacement
 
 `BoardSource` publishes immutable scene/frame data. `GpuTerrain` captures that
