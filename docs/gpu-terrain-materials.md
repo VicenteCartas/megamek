@@ -76,8 +76,9 @@ chamfers perturb the lighting normal when normal maps are enabled. All of these
 details use the same maps and draw pass as the surrounding concrete.
 
 A dry slope of one or two levels is loose ground that rain has worked on. `BoardRelief.transition` mixes an evenly
-rolled bank with a hollow one, steep under its rim and running out at its foot (`scarp`), and `gullies` cuts it into
-gullies and spurs with fans of earth below them. Both vary in world space, bend on their way down and leave the rim, the
+rolled bank with a hollow one, steep under its rim and running out at its foot (`scarp`). A gully is where the slope is
+hollowest, so it starts under the turf and ends in a fan of earth; cut into the finished face, its upper end overhung.
+`gullies` adds the spurs and slips between them. Both vary in world space, bend on their way down and leave the rim, the
 foot and the game's elevations alone. Slopes beside water or paving and explicitly marked cliffs keep their own profiles
 (`worn`, `Corner.open`), and snow lies in smooth drifts.
 
@@ -139,8 +140,8 @@ Both GPU views omit the legacy `quay_fluff` sprites (`fluff:100`, used by
 wedges outside the actual quay. Tactical columns and water use the same fitted corners.
 
 Natural tops stay exactly at their board level. An ordinary flat hex, including map
-edges, uses six triangles at every detail level. Cliffs and rain-cut slopes use twelve
-columns, other slopes six, with six absolute-height rows per level. Concave road cuts retain twelve slope boundary
+edges, uses six triangles at every detail level. Cliffs use twelve
+columns, slopes six, with six absolute-height rows per level. Concave road cuts retain twelve slope boundary
 samples and twenty-four cliff samples on both sides of the join. Their planar tops keep
 those boundary vertices. Rounded cliff tops also refine interior shading samples,
 including tops whose shape permits a centre fan. Their boundary normals and

@@ -115,9 +115,12 @@ class BoardTransitionsTest {
                     heights[i] = UnitLandingSupports.ground(scene, p.x, p.y);
                     if (i > 0) { assertTrue(heights[i] < heights[i - 1], "The bank must descend toward LOW"); }
                 }
-                float middleDrop = heights[2] - heights[4];
-                float shoulderDrop = (heights[0] - heights[2] + heights[4] - heights[6]) / 2;
-                assertTrue(middleDrop > shoulderDrop, "The steepest part belongs between the rounded ends");
+                for (int i = 2; i < heights.length - 1; i++) {
+                    float above = heights[i - 2] - heights[i - 1], fall = heights[i - 1] - heights[i];
+                    float below = heights[i] - heights[i + 1];
+                    assertTrue(fall > Math.min(above, below), "No stretch is flatter than the ones above and below it");
+                }
+                assertTrue(heights[0] - heights[3] > heights[3] - heights[6], "Rain steepens the rim and fills the foot");
             }
         });
     }
