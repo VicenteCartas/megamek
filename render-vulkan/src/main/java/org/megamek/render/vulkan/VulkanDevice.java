@@ -10,7 +10,7 @@ import static org.lwjgl.vulkan.KHRPortabilityEnumeration.*;
 import static org.lwjgl.vulkan.KHRPortabilitySubset.VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRSurface.*;
 import static org.lwjgl.vulkan.KHRSwapchain.VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-import static org.lwjgl.vulkan.VK11.*;
+import static org.lwjgl.vulkan.VK12.*;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -137,9 +137,9 @@ public final class VulkanDevice implements AutoCloseable {
     private void createInstance(String[] required, boolean windowed) {
         try (var stack = MemoryStack.stackPush()) {
             int version = VK.getInstanceVersionSupported();
-            if (version < VK_API_VERSION_1_1) { throw new IllegalStateException("Vulkan 1.1 or newer is required"); }
+            if (version < VK_API_VERSION_1_2) { throw new IllegalStateException("Vulkan 1.2 or newer is required"); }
             var app = VkApplicationInfo.calloc(stack).sType$Default()
-                  .pApplicationName(stack.UTF8("Board renderer")).apiVersion(VK_API_VERSION_1_1);
+                  .pApplicationName(stack.UTF8("Board renderer")).apiVersion(VK_API_VERSION_1_2);
             var info = VkInstanceCreateInfo.calloc(stack).sType$Default().pApplicationInfo(app);
             // A loader can hide portability devices (including MoltenVK) without both the extension and flag.
             var available = extensions(null);
@@ -233,7 +233,7 @@ public final class VulkanDevice implements AutoCloseable {
                 if (rank <= best) { continue; }
                 var limits = properties.limits();
                 if (!properties.deviceNameString().toLowerCase(Locale.ROOT).contains(preference)
-                      || properties.apiVersion() < VK_API_VERSION_1_1
+                      || properties.apiVersion() < VK_API_VERSION_1_2
                       || !supportsStorageBuffers(limits.maxPerStageDescriptorStorageBuffers())
                       || !supportsStorageBuffers(limits.maxDescriptorSetStorageBuffers())) { continue; }
                 int index = queueIndex(candidate);
@@ -260,7 +260,7 @@ public final class VulkanDevice implements AutoCloseable {
             }
             if (physical == null) {
                 throw new IllegalStateException("No compatible Vulkan device matching '" + preference
-                      + "' with six storage buffers and a graphics/compute queue"
+                      + "' with Vulkan 1.2, six storage buffers and a graphics/compute queue"
                       + (surface == 0 ? "" : " supporting present and swapchain blits"));
             }
         }

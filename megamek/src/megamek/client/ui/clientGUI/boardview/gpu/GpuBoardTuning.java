@@ -337,7 +337,7 @@ final class GpuBoardTuning {
         });
         Label graphics = new Label("Graphics: Vulkan " + vulkanVersion, skin, "small");
         graphics.setName("tuning-graphics");
-        descriptions.put(graphics, "The selected device supports this Vulkan version. The renderer targets Vulkan 1.1.");
+        descriptions.put(graphics, "The selected device supports this Vulkan version. The renderer targets Vulkan 1.2.");
         rows.add(graphics).colspan(3).left().height(18).row();
         if (!GpuGraphicsCard.vulkanDeviceOverride() && !GpuGraphicsCard.cards().isEmpty()) {
             graphicsCard = choice(skin, "Graphics card", "tuning-graphics-card", GpuGraphicsCard.values(),

@@ -34,8 +34,8 @@ public final class SpirvCompiler implements AutoCloseable {
             shaderc_compiler_release(compiler);
             throw new IllegalStateException("Cannot initialize shaderc options");
         }
-        shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_1);
-        shaderc_compile_options_set_target_spirv(options, shaderc_spirv_version_1_3);
+        shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
+        shaderc_compile_options_set_target_spirv(options, shaderc_spirv_version_1_5);
         shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_performance);
         shaderc_compile_options_set_warnings_as_errors(options);
     }
