@@ -626,6 +626,44 @@ class BoardWaterSlopeTest {
     }
 
     @Test
+    void poolsOfOneLevelStartDownhillTogetherWithoutACrease() {
+        var low = new Coords(3, 3);
+        float metre = BoardRelief.metres(1);
+        for (int direction = 0; direction < 6; direction++) {
+            Coords left = low.translated(direction), right = low.translated((direction + 1) % 6);
+            var scene = scene(Map.of(left, 1, right, 1, low, 0), Map.of(left, 2, right, 2, low, 2));
+            List<Map<Vector3, Vector3>> normals = new ArrayList<>();
+            for (Coords coords : List.of(left, right, low)) {
+                var pool = new BoardSurface(scene, scene.tile(coords));
+                normals.add(pool.streamNormals(pool.waterFaces, 0));
+                if (coords == low) { continue; }
+                float sharpest = 0;
+                for (var face : pool.waterFaces) {
+                    var a = normals.getLast().get(face.a());
+                    var b = normals.getLast().get(face.b());
+                    float length = face.a().dst(face.b()) / metre;
+                    if (length > .3f) { sharpest = Math.max(sharpest, new Vector3(a).sub(b).len() / length); }
+                }
+                assertTrue(sharpest < .3f, "The descent starts in a crease: " + sharpest + ", direction " + direction);
+            }
+            var shared = new ArrayList<>(normals.get(0).keySet());
+            shared.retainAll(normals.get(1).keySet());
+            assertEquals(BoardSurface.SHORE_SEGMENTS + 1, shared.size(), "Both pools share their mouth's points");
+            int tilted = 0;
+            for (var point : shared) {
+                var normal = normals.get(0).get(point);
+                assertTrue(normal.epsilonEquals(normals.get(1).get(point), .001f), "Shared tangent at " + point);
+                if (normal.z < .98f) { tilted++; }
+                var below = normals.get(2).get(point);
+                if (below != null) {
+                    assertTrue(normal.z < .95f && normal.epsilonEquals(below, .001f), "All three pools tilt alike at " + point);
+                }
+            }
+            assertTrue(tilted >= 3, "The mouth follows the grade toward the lower pool, direction " + direction);
+        }
+    }
+
+    @Test
     void koziceFeederNarrowsBetweenDryShouldersBeforeTheFirstDrop() throws Exception {
         var scene = BoardScenes.installedScene("Battle of Tukayyid Pack/32x17 Kozice Valley (CDS).board");
         var upper = new Coords(8, 12);
