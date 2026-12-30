@@ -86,8 +86,8 @@ final class BoardBankClip {
             if (banks.intersects(path.getBounds2D())) { overlap.intersect(banks); } else { overlap.reset(); }
             if (overlap.isEmpty()) {
                 if (rise) {
-                    fan(result, high, face.part());
-                    fan(result, low, face.part());
+                    fan(result, high, face);
+                    fan(result, low, face);
                 } else {
                     emit(result, face, cuts);
                 }
@@ -117,12 +117,8 @@ final class BoardBankClip {
                 // Area leaves out a point lying on a straight stretch of the outline it keeps, such as a cut on an edge
                 // the bank does not reach: the faces beside that edge have it, so each side of a piece lying on that
                 // edge takes back the edge's points between its ends.
-                // Taking the polygon's own point a third of a millimetre away can turn a sliver over: it is dropped.
-                var divided = new ArrayList<Facet>();
-                divide(divided, clipped.a(), clipped.b(), clipped.c(), dividing(face, cuts, clipped.a(), clipped.b()),
-                      dividing(face, cuts, clipped.b(), clipped.c()), dividing(face, cuts, clipped.c(), clipped.a()),
-                      face.part());
-                divided.stream().filter(facet -> facet.normal().dot(face.normal()) > 0).forEach(result::add);
+                divide(result, clipped.a(), clipped.b(), clipped.c(), dividing(face, cuts, clipped.a(), clipped.b()),
+                      dividing(face, cuts, clipped.b(), clipped.c()), dividing(face, cuts, clipped.c(), clipped.a()), face);
             }
             if (rise) {
                 // The rise runs from one point on the level round its higher corners to the other; the dividing line
@@ -134,7 +130,7 @@ final class BoardBankClip {
                 }
                 var last = closed.getLast();
                 along.stream().sorted(Comparator.comparingDouble(last::dst2)).forEach(closed::add);
-                fan(result, closed, face.part());
+                fan(result, closed, face);
             }
         }
         return result;
@@ -458,7 +454,7 @@ final class BoardBankClip {
         if (ab.isEmpty() && bc.isEmpty() && ca.isEmpty()) {
             result.add(face);
         } else {
-            divide(result, face.a(), face.b(), face.c(), ab, bc, ca, face.part());
+            divide(result, face.a(), face.b(), face.c(), ab, bc, ca, face);
         }
     }
 
@@ -471,14 +467,14 @@ final class BoardBankClip {
      * A triangle's pieces keeping each point on its sides ({@code ab} from a to b, and so on) as a corner: fanned from
      * the corner opposite one side over that side's points, the pieces at its ends dividing the other sides alike. No
      * point lies inside, so a long thin triangle's pieces stay as stable as the triangle; a fan from its centre would
-     * fall apart into needles the facet filter drops.
+     * fall apart into needles.
      */
     private static void divide(List<Facet> result, Vector3 a, Vector3 b, Vector3 c, List<Vector3> ab, List<Vector3> bc,
-          List<Vector3> ca, Part part) {
+          List<Vector3> ca, Facet face) {
         if (ab.isEmpty() && bc.isEmpty() && ca.isEmpty()) {
-            triangle(result, a, b, c, part);
+            piece(result, a, b, c, face);
         } else if (ab.isEmpty()) {
-            divide(result, b, c, a, bc, ca, ab, part);
+            divide(result, b, c, a, bc, ca, ab, face);
         } else {
             var chain = new ArrayList<Vector3>(ab.size() + 2);
             chain.add(a);
@@ -486,22 +482,34 @@ final class BoardBankClip {
             chain.add(b);
             for (int i = 0; i + 1 < chain.size(); i++) {
                 divide(result, chain.get(i), chain.get(i + 1), c, List.of(), i + 2 == chain.size() ? bc : List.of(),
-                      i == 0 ? ca : List.of(), part);
+                      i == 0 ? ca : List.of(), face);
             }
         }
     }
 
+    /**
+     * Adds a piece of a face. However small, it lies in the face's plane: dropped as too small for a plane of its own
+     * ({@link BoardBridge#stable}), it would leave a hole in the shell. One no wider than float rounding
+     * ({@link #ON_EDGE}) is none, nor one that taking a point a third of a millimetre away turned over.
+     */
+    private static void piece(List<Facet> result, Vector3 a, Vector3 b, Vector3 c, Facet face) {
+        float longest = Math.max(a.dst(b), Math.max(b.dst(c), c.dst(a)));
+        if (new Vector3(b).sub(a).crs(new Vector3(c).sub(a)).dot(face.normal()) > ON_EDGE * same() * longest) {
+            result.add(new Facet(a, b, c, face.normal(), face.part()));
+        }
+    }
+
     /** A convex polygon's triangles, fanned from its centre so that no points on one of its edges form a sliver. */
-    private static void fan(List<Facet> result, List<Vector3> polygon, Part part) {
+    private static void fan(List<Facet> result, List<Vector3> polygon, Facet face) {
         if (polygon.size() == 3) {
-            triangle(result, polygon.get(0), polygon.get(1), polygon.get(2), part);
+            piece(result, polygon.get(0), polygon.get(1), polygon.get(2), face);
             return;
         }
         var middle = new Vector3();
         polygon.forEach(middle::add);
         middle.scl(1f / polygon.size());
         for (int i = 0; i < polygon.size(); i++) {
-            triangle(result, middle, polygon.get(i), polygon.get((i + 1) % polygon.size()), part);
+            piece(result, middle, polygon.get(i), polygon.get((i + 1) % polygon.size()), face);
         }
     }
 
