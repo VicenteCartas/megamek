@@ -130,14 +130,17 @@ class BuildingConstructionTest {
         source.setGame(game);
         source.setPosition(from, false);
         source.getDesign().setHeavyMetal(true);
-        board.getBuildingsVector().add(source);
+        source.setId(1);
+        board.addBuildingToBoard(source);
         BuildingEntity distant = building(1);
         distant.setPosition(new Coords(15, 7));
         distant.getDesign().setHeavyMetal(true);
-        board.getBuildingsVector().add(distant);
+        distant.setId(2);
+        board.addBuildingToBoard(distant);
         BuildingEntity nearby = building(1);
         nearby.setPosition(new Coords(6, 7));
-        board.getBuildingsVector().add(nearby);
+        nearby.setId(3);
+        board.addBuildingToBoard(nearby);
 
         assertFalse(BuildingConstruction.hasHeavyMetalInterference(source, from, to));
         nearby.getDesign().setHeavyMetal(true);
