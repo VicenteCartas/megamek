@@ -2439,8 +2439,7 @@ final class BoardRelief {
         // Level land needs one shared segment, including across detail levels and at the board's cut edge.
         // Curved cliff and water contacts retain the samples needed by their actual outline.
         if (!edge.profiled && flatDry(edge.a) && flatDry(edge.b)) { return 1; }
-        boolean fine = edge.profiled && (wall(edge.upper, edge.lower) || edge.room > 0 && edge.worn);
-        int count = fine ? 2 * steps : steps;
+        int count = edge.profiled && wall(edge.upper, edge.lower) ? 2 * steps : steps;
         if (edge.a.layered() || edge.b.layered()) { return Math.max(count, 36); }
         if (edge.a.stream != null || edge.b.stream != null) { return Math.max(count, 18); }
         // Road cut/fill corners can be concave. Preserve the outline resolution their graded carrier needs,
@@ -3859,7 +3858,7 @@ final class BoardRelief {
         }
         float shoulder = noise(x / metres(35) + 11.7f, y / metres(35) - 5.2f);
         float t = transition(Math.clamp(z, bottom, top), bottom, top, drop(upper, lower), upper.family(), x, y, shoulder,
-              worn ? scarp(x, y) : 0);
+              worn ? scarp(x / metres(1), y / metres(1), (z - bottom) / metres(1)) : 0);
         if (upper.pad() != null && wall) {
             // A graded headland spreads the rock down the full height, with some scree left at the foot.
             t = lerp(t, 1 - 2 * height, .75f);
@@ -3906,27 +3905,34 @@ final class BoardRelief {
         return lerp(slope, cliff, prominence(drop));
     }
 
-    /** How far rain has cut a slope back into a scarp here (see {@link #transition}); it changes along the slope. */
-    private static float scarp(float x, float y) {
-        return lerp(.12f, .62f, smooth((noise(x / metres(12) + 4.4f, y / metres(12) - 9.1f) - .30f) / .40f));
+    /**
+     * How far rain has cut a slope back into a scarp here (see {@link #transition}), most of all in its gullies. A gully is
+     * a hollower slope and nothing else: it starts under the turf and lays its earth in a fan at the foot. Cut into the
+     * finished face instead, its upper end leaned out over it. ({@code x}, {@code y} and {@code h}, the height above the
+     * foot, in metres.)
+     */
+    private static float scarp(float x, float y, float h) {
+        float broad = lerp(.12f, .62f, smooth((noise(x / 12 + 4.4f, y / 12 - 9.1f) - .30f) / .40f));
+        return Math.min(1, broad + .40f * (1 - smooth(Math.abs(course(x, y, h)) / .38f)));
+    }
+
+    /** 0 along the gullies of a slope. They wander a little on their way down; faster, and one side would hang over. */
+    private static float course(float x, float y, float h) {
+        float bend = 2 * gradient(x / 11 - 3.3f, y / 11 + 6.9f, h / 10);
+        return gradient((x + bend) / 6.5f + 8.1f, (y - bend) / 6.5f - 2.7f, h / 45);
     }
 
     /**
-     * What rain does to a slope of loose ground, in metres out from its face: gullies between spurs, which begin under the
-     * turf and lay their earth in fans at the foot, and wider slips where the rim has gone down with them. ({@code h} and
-     * {@code d}: metres above the foot and below the rim.)
+     * What stands out between the gullies of a slope of loose ground, in metres out from its face: spurs, and wider slips
+     * where the rim has gone down with them. ({@code h} and {@code d}: metres above the foot and below the rim.)
      */
     private static float gullies(float x, float y, float h, float d) {
         float span = h + d, size = lerp(.7f, 1, smooth(span * metres(1) / BoardGeometry.level() - 1));
-        // They wander on their way down: a straight spur would throw a shadow like a wall's.
-        float bend = 2 * gradient(x / 11 - 3.3f, y / 11 + 6.9f, h / 3.4f);
-        float course = gradient((x + bend) / 6.5f + 8.1f, (y - bend) / 6.5f - 2.7f, h / 15);
-        float gully = 1 - smooth(Math.abs(course) / .38f), spur = smooth((Math.abs(course) - .12f) / .40f);
+        float spur = smooth((Math.abs(course(x, y, h)) - .12f) / .40f);
         float slip = smooth((noise(x / 13 - 6.3f, y / 13 + 2.9f) - .50f) / .22f);
         float foot = Math.max(0, 1 - h / (.40f * span));
         float body = smooth(h / (.45f * span));
-        return size * (body * (smooth(d / (.25f * span)) * (.40f * spur - .90f * gully) - .85f * slip)
-              + foot * foot * (.45f * gully + .45f * slip));
+        return size * (body * (.40f * spur * smooth(d / (.25f * span)) - .85f * slip) + .45f * foot * foot * slip);
     }
 
     /**

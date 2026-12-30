@@ -2079,10 +2079,15 @@ final class BoardSurface {
     /** The shared mouth/crest profile is exact at the rim; its correction eases away inside the channel. */
     private float waterGrade(float x, float y, Vector3 rim, float inward) {
         float base = BoardGeometry.waterZ(form);
-        float level = waterGrade(x, y) + (rim.z - waterGrade(rim.x, rim.y)) * ease(inward);
+        float change = waterGrade(x, y) - base, whole = waterGrade(rim.x, rim.y) - base, part = rim.z - base;
+        if (part * whole >= 0 && Math.abs(part) < Math.abs(whole)) {
+            // Beside a level mouth less of the descent is left. Scale it: a difference cut off at the pool's level began
+            // in a crease along one of the mesh's rays, and the current broke on that straight line.
+            return base + change * BoardRelief.lerp(1, part / whole, ease(inward));
+        }
         // A neighbouring chute can pull the uncorrected profile well below a level lip.
         // Its correction must never build a ridge above the feeding pool or a trough below the mouth.
-        return Math.clamp(level, Math.min(base, rim.z), Math.max(base, rim.z));
+        return Math.clamp(base + change + (part - whole) * ease(inward), Math.min(base, rim.z), Math.max(base, rim.z));
     }
 
     /** Rings between a descending transparent stream's rim and its level centre. */
@@ -2160,15 +2165,35 @@ final class BoardSurface {
                 Vector3 p = waterline[(edge * SHORE_SEGMENTS + i) % waterline.length];
                 var normal = normals.get(lift == 0 ? p : new Vector3(p).add(0, 0, lift));
                 if (normal != null) {
-                    // Three grades can meet at a single corner. Ease the displacement to zero there. Beside a bank only
-                    // this mouth's two hexes meet, and their grade runs on to its end.
-                    var third = i == 0 ? neighbor(scene, edge + 5) : i == SHORE_SEGMENTS ? neighbor(scene, edge + 1) : null;
+                    // Three grades can meet at a single corner. Beside a bank only this mouth's two hexes meet, and
+                    // their grade runs on to its end.
+                    boolean end = i == 0 || i == SHORE_SEGMENTS;
+                    var third = !end ? null : neighbor(scene, edge + (i == 0 ? 5 : 1));
                     boolean junction = third != null && (tile.joins(third) || next.joins(third));
-                    normal.set(junction || slope == null ? Vector3.Z : slope.normal(p.x, p.y));
+                    normal.set(junction ? junctionNormal(edge + i / SHORE_SEGMENTS) : slope != null ? slope.normal(p.x, p.y)
+                          : end ? Vector3.Z : rimNormal(edge * SHORE_SEGMENTS + i));
                 }
             }
         }
         return normals;
+    }
+
+    /** The tilt of a mouth between two pools of one level, where it drops toward a corner they share with a lower one. */
+    private Vector3 rimNormal(int index) {
+        Vector3 a = waterline[index - 1], b = waterline[(index + 1) % waterline.length];
+        float dx = b.x - a.x, dy = b.y - a.y, grade = (b.z - a.z) / (dx * dx + dy * dy);
+        return new Vector3(-dx * grade, -dy * grade, 1).nor();
+    }
+
+    /** The tilt all three hexes share at a corner: that of the plane through their levels, as steep as a descent's middle. */
+    private Vector3 junctionNormal(int corner) {
+        List<BoardScene.Tile> joined = cornerWater(scene, corner % 6);
+        if (joined.size() < 3) { return Vector3.Z; }
+        Vector3[] pools = joined.stream().map(t -> new Vector3(BoardGeometry.centerX(t.coords()),
+              BoardGeometry.centerY(t.coords()), BoardGeometry.waterZ(t))).toArray(Vector3[]::new);
+        Vector3 normal = pools[1].sub(pools[0]).crs(pools[2].sub(pools[0]));
+        normal.z *= PLATEAU / 1.5f;
+        return normal.scl(Math.signum(normal.z)).nor();
     }
 
     Map<Vector3, FrozenStream> frozenStream() {

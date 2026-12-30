@@ -135,12 +135,18 @@ RiverDetail riverDetail(vec2 position, vec2 current, LiquidFlow flow, float runn
             rapidDetail.rg += bed.rg * crossing * (.42 * descent);
             // Accelerating water draws bubbles into long ropes, then tears them apart.
             if (descent > 0.0) {
-                float air = descent * (.62 + .38 * smoothstep(.0, .53, agitation));
+                // They gather over the first metre of the drop and thin out over the last. Pools lie at whole levels. A
+                // steep drop of two levels keeps its foam between them.
+                float level = (restHeight + WATER_WIDTH / BOARD_HEX.x) / WATER_LEVEL;
+                float fallen = max(smoothstep(0.0, .2, abs(level - round(level))),
+                      smoothstep(.45, .7, length(normalize(direction).xy)));
+                float air = descent * fallen * (.62 + .38 * smoothstep(.0, .53, agitation));
                 // The bed heaps the water into rolls with dark tongues between them. The small flecks alone would
                 // cover the whole drop as evenly as scales.
                 float roll = riverSample(bedUV * .27 + .61, bedDx * .27, bedDy * .27).b;
                 vec2 threads = 1.2 * vec2(first.b, second.b) + .32 * vec2(first.a, second.a) + 1.2 * lace;
-                vec2 white = smoothstep(vec2(-.13), vec2(.15), threads + .7 * bed.b + 1.0 * roll + .30 * air - .17);
+                vec2 white = smoothstep(vec2(-.13), vec2(.15),
+                      threads + .7 * bed.b + 1.0 * roll + .30 * air - .17 - .6 * (1.0 - fallen));
                 rapids = max(rapids, dot(white, flow.weight) * air);
                 milk = max(milk, air * (.53 + .47 * rapids));
             }

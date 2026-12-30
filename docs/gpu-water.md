@@ -311,9 +311,15 @@ the first metre and a half (`apron`). The water fades out over the gravel there 
 without a step. Along the banks this shelf gives way over 9 m to each hex's own bed: bars and beaches in the stream, the
 steep side of the pool below. Without it the beach ended in a straight line from the mouth to the stream's centre, and
 the pool's bank began beside it as a dark cut.
-The water's normals follow the same grade up to the end of a mouth beside a bank. They stand upright only at a corner
-that three pools share, and round the level middle of a pool (`BoardSurface.streamNormals`). There the tilt of a coarse
-mesh's last ring ran on to the centre and drew the foam of a rapid out to a point with one straight side.
+The water's normals follow the same grade up to the end of a mouth beside a bank. At a corner that three pools share, all
+three take the tilt of the plane through their levels, and a mouth between two pools of one level tilts where it drops
+toward such a corner. Upright normals there left dark strips without foam along the hex lines. The normals stand upright
+round the level middle of a pool (`BoardSurface.streamNormals`). There the tilt of a coarse mesh's last ring ran on to
+the centre and drew the foam of a rapid out to a point with one straight side.
+Beside a level mouth less of a descent is left. `BoardSurface.waterGrade` scales the grade to what is left. A difference
+cut off at the pool's level began in a crease along a ray of the mesh, and the foam in a straight line on it. The foam of
+a rapid also gathers over the first fifth of a level and thins out over the last (`fallen` in `water-river.glsl`), but
+on a steep drop, which keeps its foam all the way.
 The bank changes over that line too. A current running downhill bares a strip of soil and gravel along it, so on a grade
 the turf of a depth-zero hex no longer grows down to the water (`quiet` in `mesh.frag`). `BoardSurface.bankWaterHeight`
 keeps the true height over the water for half a metre beside the stream and lifts the ground out of its splash over the
