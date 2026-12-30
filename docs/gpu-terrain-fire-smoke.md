@@ -9,9 +9,11 @@
 | `BoardFireSmoke / GpuBoardSource / GpuMapSource` | Capture existing fire terrain and smoke facts into immutable scene data. |
 | `BoardPlumes` | Maintain emitters, wind response, culling, sorting and projected detail for both renderers. |
 | `GpuTerrainEffects / GpuEffectDepth` | Draw the OpenGL layer against a depth copy shared with combat effects. |
-| `VulkanPlumes / VulkanCombat` | Pack the same volumes into the Vulkan effects stream and read depth from the scene subpass. |
+| `VulkanPlumes / VulkanCombat` | Pack the same volumes into the Vulkan effects stream. |
+| `VulkanEffects.drawTerrain` | March them at every fourth pixel, then every second, then all, each time only where the pixels marched before disagree. |
 | `terrain-effects.vert / terrain-effects.frag` | Bound and integrate persistent terrain volumes, including density, flame and smoke light. |
 | `terrain-effects-composite.frag` | Upsample and composite the half-resolution OpenGL result against scene depth. |
+| `plume-ground.frag / plume-spread.vert / plume-spread.frag` | Take the scene's colours to where the Vulkan march starts and back; spread its result. |
 
 Persistent fire and smoke use a volumetric shader in the GPU board view. They retain the original ground below them.
 
@@ -56,7 +58,9 @@ above the fuel (3.75 for inferno). Smoke can rise eight levels. The next board s
 - Both orthographic and perspective cameras reconstruct rays from the actual inverse projection, clipped at the near
   plane, far plane and opaque scene depth. This also supports a camera inside the volume.
 - Premultiplied alpha lets smoke darken the background and fire emit light. Depth-aware upsampling preserves foreground
-  silhouettes. The pass runs before the board atmosphere composite and tactical overlays.
+  silhouettes in OpenGL. Vulkan marches every pixel in full whose neighbours differ, so flames, units and trees keep their
+  edges ([how](gpu-board-performance.md#fires-and-smoke-march-only-the-pixels-that-need-it-2026-12-29)). The pass runs
+  before the board atmosphere composite and tactical overlays.
 - The atmosphere composite continuously replaces uncovered sky color and grades partial coverage. Faint smoke against
   the sky therefore fades cleanly instead of switching the entire pixel to the opaque-scene sky color.
 
@@ -64,7 +68,7 @@ The existing unit-outline pass also uses this frame's clipped effect opacity. De
 team-colored outline and faint fill as a terrain obstruction, at the outline's one strength. Only units/contacts already eligible for the normal outline capture are considered; this adds no visibility rules
 or hidden-unit models. A depth-matched opacity sample prevents smoky background beside a thin limb from falsely
 outlining a foreground unit. Removing or culling every effect exposes no stale mask, and no extra unit geometry capture
-or full-resolution effect buffer is added.
+or full-resolution effect buffer is added in OpenGL. Vulkan writes the opacity beside the colour at the scene's resolution.
 
 `GpuEffectDepth` provides one lazy depth copy shared with combat explosion volumes in a production frame. The copy is
 safe to sample while drawing into the scene framebuffer. A frame without visible volumes does not allocate or copy depth.

@@ -103,7 +103,8 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
 
     void installTerrain(long cache, VulkanTarget target, VulkanScene.Picking picking) throws IOException {
         if (!quads.terrainReady()) {
-            quads.prepareTerrain(cache, target, shader("terrain-effects.vert"), shader("terrain-effects.frag"));
+            quads.prepareTerrain(cache, target, shader("terrain-effects.vert"), shader("terrain-effects.frag"),
+                  shader("plume-spread.vert"), shader("plume-ground.frag"), shader("plume-spread.frag"));
         }
         if (terrain == null) { terrain = new VulkanPlumes(); }
         try (var ignored = TerrainSettings.use(picking.settings())) {
@@ -252,6 +253,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
 
     private int effects(VkCommandBuffer cmd, VulkanTarget target, BoardCamera camera, float[] projection, int flares) {
         int droplets = spray == null ? 0 : spray.size();
+        if (plumeCount == 0 && quads != null) { quads.rest(); }
         if (!active && plumeCount == 0 && sceneryCount == 0
               && linkCount + designationCount + jetQuads + pilotQuads + flares + droplets == 0) {
             return 0;
@@ -272,7 +274,11 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         try (var pass = quads.begin(cmd, target, count, models(), projection)) {
             int calls = pass.draw(missile, plain.items, plain.size / 12);
             calls += pass.draw(arrow, large.items, large.size / 12);
-            if (plumeCount > 0) { calls += pass.drawTerrain(terrain.instances, plumeCount, pixelToWorld.val); }
+            if (plumeCount > 0) {
+                terrain.findAreas(camera.camera, target.width(), target.height());
+                calls += pass.drawTerrain(terrain.instances, plumeCount, pixelToWorld.val, terrain.areas.copies, terrain.areas.count,
+                      terrain.small);
+            }
             if (sceneryCount > 0) { calls += scenery.draw(pass); }
             if (droplets > 0) {
                 pass.light(light.r * exposure, light.g * exposure, light.b * exposure);

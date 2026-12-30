@@ -162,7 +162,7 @@ public final class VulkanVolumes implements AutoCloseable {
     }
 
     /** Depth rests as a transfer source. The focus and the shafts sample it before the full pass reads it as its input. */
-    private void readDepth(VkCommandBuffer cmd, MemoryStack stack, boolean read) {
+    static void readDepth(VkCommandBuffer cmd, MemoryStack stack, VulkanImage depth, boolean read) {
         int rest = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sampled = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         var image = VkImageMemoryBarrier.calloc(1, stack).sType$Default().image(depth.handle())
               .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
@@ -266,10 +266,10 @@ public final class VulkanVolumes implements AutoCloseable {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0,
                   stack.longs(descriptor, shaftSet), null);
             vkCmdBindVertexBuffers(cmd, 0, stack.longs(slot.handle()), stack.longs(0));
-            readDepth(cmd, stack, true);
+            readDepth(cmd, stack, depth, true);
             if (measureFocus) { measure(cmd, stack); }
             shafts(cmd, stack, data[RAYS] > 0);
-            readDepth(cmd, stack, false);
+            readDepth(cmd, stack, depth, false);
             target.beginLines(cmd);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             VulkanGraphicsPipeline.viewport(cmd, target.width(), target.height(), stack);

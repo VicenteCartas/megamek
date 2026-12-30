@@ -529,6 +529,9 @@ public final class VulkanShaders {
                       .replace("// LIGHT_MODEL", read("color-space.glsl"));
                 compiler.compile(name, stage, source);
             }
+            compiler.compile("plume-spread.vert", shaderc_vertex_shader, read("plume-spread.vert"));
+            compiler.compile("plume-ground.frag", shaderc_fragment_shader, read("plume-ground.frag"));
+            compiler.compile("plume-spread.frag", shaderc_fragment_shader, read("plume-spread.frag"));
             compiler.compile("lava-heat.vert", shaderc_vertex_shader, read("lava-heat.vert"));
             compiler.compile("lava-heat.frag", shaderc_fragment_shader, read("lava-heat.frag")
                   .replace("// LIGHT_MODEL", read("color-space.glsl")));

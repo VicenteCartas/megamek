@@ -3,8 +3,11 @@ layout(location = 0) out vec4 fragColor;
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 layout(location=1) out vec4 opacity;
 layout(location=0) flat in vec4 volume[7];
-layout(input_attachment_index=0, set=0, binding=0) uniform subpassInput u_depth;
 layout(set=0, binding=1) uniform sampler2D u_noise;
+layout(set=0, binding=2) uniform sampler2D u_scene;
+// The distance in pixels between two rays: 2 for the sparse march.
+layout(constant_id=0) const int stride = 1;
+layout(early_fragment_tests) in;
 layout(push_constant) uniform Ray { layout(offset=64) mat4 u_pixelToWorld; };
 #define v_origin volume[0]
 #define v_shape volume[1]
@@ -125,9 +128,11 @@ bool clipPlane(vec3 normal, float limit, vec3 origin, vec3 direction, inout vec2
 }
 
 void main() {
-    vec4 nearPoint = u_pixelToWorld * vec4(gl_FragCoord.xy, 1.0, 1.0);
-    float depth = subpassLoad(u_depth).r;
-    vec4 endPoint = u_pixelToWorld * vec4(gl_FragCoord.xy, depth, 1.0);
+    ivec2 pixel = stride * ivec2(gl_FragCoord.xy);
+    vec2 at = vec2(pixel) + 0.5;
+    float depth = texelFetch(u_scene, stride == 1 ? pixel : min(pixel, textureSize(u_scene, 0) - 1), 0).r;
+    vec4 nearPoint = u_pixelToWorld * vec4(at, 1.0, 1.0);
+    vec4 endPoint = u_pixelToWorld * vec4(at, depth, 1.0);
     vec3 nearWorld = nearPoint.xyz / nearPoint.w;
     vec3 worldRay = endPoint.xyz / endPoint.w - nearWorld;
     float distance = length(worldRay);

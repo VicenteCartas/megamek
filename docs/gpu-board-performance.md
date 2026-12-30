@@ -658,6 +658,78 @@ Graphics time per frame, High, median, in ms:
   most by 53, single pixels at the edges of leaves, stones and relief. Side by side at 1:1 and 4x no difference shows. Without the rounding every
   picture is the one from before, bit for bit.
 
+## Fires and smoke march only the pixels that need it (2026-12-29)
+
+Boards with much fire or smoke were the slowest case left. On Solaris Fire Mountain the smoke lies on 62 % of the picture at play zoom, 3 volumes behind
+each other on average and up to 13, and each pixel took 68 steps through them, each step up to 14 reads of the noise. Most of the smoke is soft, so most
+rays give what their neighbours give.
+
+`VulkanEffects.drawTerrain` now works in three levels: every fourth pixel of every fourth row, every second of every second, then all.
+
+1. The first level marches all of its pixels, into two small images. Both start from the scene's colours (`plume-ground.frag`). The volumes cover them in the
+   first with their own colour, in the second with white. Volumes that take fewer steps because they are small on the screen, as with the whole board in
+   view, are too fine for this and start at every second pixel.
+2. Each further level first spreads what the level before has found (`plume-spread.frag`). A new pixel takes the cubic curve through the nearest marched
+   pixels on its row, its column or its two diagonals if three things hold: the inner ones differ by less than 0.08 of the display's range (0.04 where it is
+   bright), the curve leaves their straight line by less than 0.006 (0.002), and its own ray ends between theirs or within 0.02 of the fire's radius of that.
+   A ray that ends farther back may miss them by more, the denser the smoke in front.
+3. The other pixels are marched in full: the edges of flames, the outlines of units, trees and rock against the smoke. A depth image of the pass keeps
+   the finished ones from being marched.
+
+The last level works at the scene's size and writes the smoke's opacity beside the colour, for the unit outline. The scene then takes its colours
+(`finish`) and keeps its own alpha, which marks lamps and lava for the camera's glow. Only the parts of the picture that hold volumes are drawn
+(`VulkanPlumes.findAreas`). Dust and explosions still march every pixel, straight into the scene.
+
+All of these images hold 16 bits a channel in fixed point. The scene's 8 bits cut off what is brighter than white after each volume, and what is cut off
+depends on the ground behind it. Starting from that ground and cutting off alike makes a marched pixel the same at every level. The difference between
+the two images is what the volumes add, and only that is spread, so the ground behind the smoke stays as sharp as it was. The 8 bits also rounded thin
+smoke over dark ground away: at night up to 13/255 of the ground still showed through dense smoke. It no longer does.
+
+The images take 17 bytes a pixel, 128 MiB more at 3840x2160 and 34 MiB at 1920x1080, while fire or smoke is in view. After 600 frames without any they are
+released. On a card with less than four times that to spare, or when it refuses them, `drawTerrain` marches every pixel straight into the scene as before,
+without the opacity: the unit outline then shows through smoke undimmed.
+
+Graphics time per frame, median, in ms:
+
+| View | Whole frame before | now | Pass with the smoke before | now |
+|---|---|---|---|---|
+| Fire Mountain, crater at play zoom, at rest, RTX 4070 3840x2160 High | 37.2 | 16.2 | 27.5 | 6.9 |
+| The same, panning | 38.3 | 17.0 | 27.6 | 7.0 |
+| The same, turning | 67.1 | 45.3 | 26.1 | 6.9 |
+| Lava close, at rest | 40.8 | 16.0 | 29.9 | 6.1 |
+| Crater from above | 37.9 | 17.0 | 25.5 | 6.9 |
+| Whole board | 6.2 | 6.0 | 2.0 | 1.8 |
+| Five large fires at night | 40.3 | 26.3 | 28.6 | 15.3 |
+| Crater at rest, Medium | 62.4 | 37.3 | 27.5 | 6.8 |
+| Crater panning, Medium | 62.7 | 37.4 | 27.8 | 6.8 |
+| Crater turning, Medium | 62.6 | 37.9 | 27.6 | 6.8 |
+| Lava close, Medium | 61.8 | 34.8 | 28.1 | 5.7 |
+| Five large fires at night, Medium | 60.1 | 46.0 | 26.4 | 13.7 |
+| Crater at rest, Iris Xe 1920x1080 High | 212.7 | 166.8 | 53.0 | 17.1 |
+| Crater panning, Iris Xe | 214.2 | 181.2 | 56.7 | 18.6 |
+| Crater turning, Iris Xe | 172.8 | 152.6 | 42.9 | 15.2 |
+| Lava close, Iris Xe | 80.4 | 37.6 | 54.1 | 11.5 |
+| Five large fires at night, Iris Xe | 121.9 | 86.3 | 76.5 | 43.3 |
+
+Water, dust and sparks share the pass with the smoke, 0.8 ms of it on the RTX at the crater. What is left while turning, and in Medium, is the ground
+(27 to 35 ms). On the Iris the kept ground was not ready yet during the three views of the crater (its pass took 124 to 156 ms, 17 ms afterwards): only
+the pass with the smoke counts there.
+
+- **Where the time goes** at the crater: 2.6 ms for every fourth pixel, 1.8 for every second, 2.5 for the rest and 0.9 for the scene's colours and the
+  spreading.
+- **Pictures:** 1 to 4 % of the pixels differ from before by more than 1/255 and 0.02 to 0.09 % by more than 4/255, single pixels scattered over flames,
+  lava and thin blades. Against a reference that marches every pixel in 16 bits it is 0.02 to 0.09 % over 4/255 at play zoom and
+  closer, and 0.01 to 0.05 % for the 8-bit picture drawn before. The worst places look the same enlarged three times.
+- **In motion** (28 frames at rest, panning and turning, by day and at night) those shares are the same in every frame. Where the old picture
+  stood still from one frame to the next, 0.01 to 0.02 % of the pixels now change by more than 4/255.
+- **Look:** the glow of the Cinematic look reads the scene's alpha, which stays as it was.
+- **Tried and dropped:** skipping the noise reads that cannot count (same picture bit for bit, no gain); one reading of the sun for four pixels (no gain
+  beside the levels, and the shaded folds of the smoke changed); the sun's light from a grid per volume (even no light steps at all only took 29 ms to
+  23); half the steps (29 to 17 ms, the levels do better without touching the look); one march through all volumes of a pixel (at most 2.7 times fewer
+  steps, and the lists of volumes per tile cost 7 ms of processor time in a prototype that never drew a right picture); the mean of the nearest marched
+  pixels in place of the curve (three to six times as many pixels to march again for the same error); sharing the mechanism with the clouds of dust,
+  which march blocks of 3 to 6 pixels with jitter and a wide filter and so keep no pixel exact.
+
 ## Preparation and replacement
 
 `BoardSource` publishes immutable scene/frame data. `GpuTerrain` captures that

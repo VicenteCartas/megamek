@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later */
 package megamek.client.ui.clientGUI.boardview.gpu;
 
+import org.megamek.render.math.BoundingBox;
 import org.megamek.render.math.Color;
 import org.megamek.render.math.Vector3;
 
@@ -8,6 +9,12 @@ import org.megamek.render.math.Vector3;
 final class VulkanPlumes {
     private static final int STRIDE = 32;
     private final BoardPlumes field = new BoardPlumes();
+    private final VulkanCamera projector = new VulkanCamera();
+    private final BoundingBox[] box = { new BoundingBox() };
+    /** Where the packed volumes can show. */
+    final VulkanWaterRegions areas = new VulkanWaterRegions();
+    /** Whether the nearest of them is drawn with less detail for its size. */
+    boolean small;
     private final Vector3 sun = new Vector3();
     private Color light;
     float[] instances = new float[0];
@@ -56,6 +63,23 @@ final class VulkanPlumes {
             put(at + 24, sun.x, sun.y, sun.z, 0);
         }
         return count;
+    }
+
+    void findAreas(Camera camera, int width, int height) {
+        areas.reset();
+        small = field.visible.getLast().lod > 0;
+        var wind = field.motion.wind;
+        var drift = field.motion.drift;
+        for (var volume : field.visible) {
+            // The box of terrain-effects.vert: the foot widens towards the top and leans with the drift.
+            float bend = volume.height * .25f, wide = volume.radius * (1 + BoardPlumes.SPREAD);
+            float x = wide + Math.abs(wind.x - drift.x) * bend, y = wide + Math.abs(wind.y - drift.y) * bend;
+            float leanX = drift.x * volume.height, leanY = drift.y * volume.height;
+            var origin = volume.origin;
+            box[0].min.set(origin.x - x + Math.min(0, leanX), origin.y - y + Math.min(0, leanY), origin.z);
+            box[0].max.set(origin.x + x + Math.max(0, leanX), origin.y + y + Math.max(0, leanY), origin.z + volume.height);
+            areas.include(box, projector, camera, width, height, 0);
+        }
     }
 
     private void put(int offset, float x, float y, float z, float w) {
