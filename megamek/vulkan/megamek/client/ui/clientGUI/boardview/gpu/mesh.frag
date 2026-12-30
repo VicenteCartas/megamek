@@ -333,14 +333,15 @@ void settledSnow(vec3 face, inout vec3 pigment, inout float rough, inout vec3 no
 #endif
 
 #if defined(THIN_LIGHTING) && !defined(IMPOSTOR_PASS)
-// Some rooms are dim and some are bright, and most of them amber.
-vec3 roomLight(vec3 face) {
+// Some rooms are dim and some are bright, and most of them amber. Teal and blue light keeps its colour.
+vec3 roomLight(vec3 face, vec3 light) {
     vec2 p = vec2(dot(world.xy, vec2(-face.y, face.x)), world.z) / u_boardScale.z;
     vec2 room = textureLod(u_surfaceNoise, rainNoiseAt(p / 60.0), 0.0).rg;
     // Whole buildings differ too, or a city seen from afar has one light.
     room.g += textureLod(u_surfaceNoise, rainNoiseAt(world.xy / u_boardScale.z / 700.0), 0.0).b - .5;
     room = smoothstep(vec2(.38, .5), vec2(.62, .72), room);
-    return mix(.95, 1.6, room.r) * mix(vec3(1.05, .8, .6), vec3(1.05, 1.0, 1.3), room.g);
+    vec3 hue = light.r < .5 * light.g ? vec3(1.0) : mix(vec3(1.05, .8, .6), vec3(1.05, 1.0, 1.3), room.g);
+    return mix(.95, 1.6, room.r) * hue;
 }
 #endif
 
@@ -368,7 +369,7 @@ vec3 materialEmission(int at, vec2 uv, float lod, vec3 face, float facing, inout
     if (pigment.w >= 0.0) { glow.rgb += pigment.rgb * modelSample(albedoMap, vec3(uv, pigment.w), lod).rgb; }
 #if defined(THIN_LIGHTING) && !defined(IMPOSTOR_PASS)
     if (glow.w == 1.0) {
-        glow.rgb *= u_lamps * roomLight(face);
+        glow.rgb *= u_lamps * roomLight(face, glow.rgb);
         glowMark = 2.0;
     }
 #endif
