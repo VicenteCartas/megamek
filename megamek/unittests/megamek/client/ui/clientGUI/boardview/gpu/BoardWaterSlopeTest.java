@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -609,6 +610,22 @@ class BoardWaterSlopeTest {
     }
 
     @Test
+    void rapidsLeaveTheMiddleOfTheirPoolLevelAtEveryDetail() throws Exception {
+        var scene = BoardScenes.installedScene("Battle of Tukayyid Pack/32x17 Kozice Valley (CDS).board");
+        for (var lod : List.of(TerrainLod.FULL, TerrainLod.MEDIUM, TerrainLod.COARSE)) {
+            var pool = new BoardSurface(scene, scene.tile(new Coords(8, 12)), lod);
+            var normals = pool.streamNormals(pool.waterFaces, 0);
+            var middle = BoardGeometry.center(pool.tile.coords(), 0);
+            middle.z = BoardGeometry.waterZ(pool.tile);
+            var round = pool.waterFaces.stream().filter(face -> face.a().equals(middle)).toList();
+            assertEquals(6 * BoardSurface.SHORE_SEGMENTS, round.size());
+            for (var face : round) {
+                assertTrue(normals.get(face.b()).z > .9999f, "Foam would run on to the centre at " + face.b() + " / " + lod);
+            }
+        }
+    }
+
+    @Test
     void koziceFeederNarrowsBetweenDryShouldersBeforeTheFirstDrop() throws Exception {
         var scene = BoardScenes.installedScene("Battle of Tukayyid Pack/32x17 Kozice Valley (CDS).board");
         var upper = new Coords(8, 12);
@@ -1024,17 +1041,56 @@ class BoardWaterSlopeTest {
             var bed = pool.waterGeometry().bedOutline();
             for (Coords stream : List.of(left, right)) {
                 int edge = Math.floorMod(1 - (stream == left ? direction : direction + 1), 6);
+                var upper = new BoardSurface(scene, scene.tile(stream));
+                var upperBed = upper.waterGeometry().bedOutline();
                 float[] depth = new float[n + 1];
                 for (int i = 0; i <= n; i++) {
-                    int at = (edge * n + i) % (6 * n);
+                    int at = (edge * n + i) % (6 * n), across = ((edge + 3) * n + n - i) % (6 * n);
                     depth[i] = (pool.outline.get(at).z - bed[at].z) / BoardRelief.metres(1);
+                    assertEquals(upper.outline.get(across), pool.outline.get(at), "Both hexes share the mouth's points");
+                    assertEquals(upperBed[across], bed[at], "Both hexes share the mouth's bed");
                 }
                 boolean bankFirst = depth[0] == 0;
                 assertTrue(bankFirst != (depth[n] == 0), "One end is a bank and the other open water");
-                assertTrue(depth[bankFirst ? 1 : n - 1] > .25f, "The water covers the bed right beside its bank");
+                int bank = edge * n + (bankFirst ? 0 : n);
+                assertTrue(depth[bankFirst ? 1 : n - 1] > .35f, "The water covers the bed close to its bank");
+                var end = pool.outline.get(bank % (6 * n));
+                var tangent = pool.streamNormals(pool.waterFaces, 0).get(end);
+                assertTrue(tangent.z < .95f && tangent.epsilonEquals(upper.streamNormals(upper.waterFaces, 0).get(end), .001f),
+                      "The surface keeps its grade up to the bank, the same from both hexes");
                 float channel = Math.min(depth[n / 2], depth[bankFirst ? n : 0]);
                 for (int i = n / 2; bankFirst ? i <= n : i >= 0; i += bankFirst ? 1 : -1) {
                     assertTrue(depth[i] > .95f * channel, "No bar stands between the arms, direction " + direction);
+                }
+            }
+        }
+    }
+
+    @Test
+    void bedShelvesOffTheBankAlikeOnBothSidesOfADescentsMouth() {
+        Coords high = new Coords(3, 3);
+        int n = BoardSurface.SHORE_SEGMENTS;
+        float metre = BoardRelief.metres(1);
+        for (int direction = 0; direction < 6; direction++) {
+            Coords low = high.translated(direction);
+            var scene = scene(Map.of(high, 1, low, 0), Map.of(high, 0, low, 2));
+            for (Coords coords : List.of(high, low)) {
+                var water = new BoardSurface(scene, scene.tile(coords));
+                var bed = water.faces.stream().filter(face -> face.finish() == BoardSurface.Finish.BED).toList();
+                int mouth = Math.floorMod((coords == high ? 1 : 4) - direction, 6);
+                var centre = BoardGeometry.center(coords, 0);
+                for (int beside : new int[] { mouth * n - 1, (mouth + 1) * n + 1 }) {
+                    // The first point of the bank past the mouth's end.
+                    var shore = water.outline.get(Math.floorMod(beside, 6 * n));
+                    var in = new Vector3(centre.x - shore.x, centre.y - shore.y, 0).nor();
+                    float[] depth = new float[2];
+                    for (int k = 0; k < 2; k++) {
+                        var p = new Vector3(shore).mulAdd(in, (k == 0 ? .4f : 1.6f) * metre);
+                        depth[k] = (water.waterHeight(p.x, p.y) - BoardSurface.sampleHeight(bed, p.x, p.y, Float.NaN)) / metre;
+                    }
+                    String at = (coords == high ? "stream" : "pool") + ", direction " + direction + ": " + Arrays.toString(depth);
+                    assertTrue(depth[0] > 0 && depth[0] < .3f, "The water thins out over the bed towards its bank, " + at);
+                    assertTrue(depth[1] > .25f, "No beach crosses the current beside the mouth, " + at);
                 }
             }
         }

@@ -262,6 +262,8 @@ final class BoardSurface {
     static final float PLATEAU = .75f;
     /** Contours of a bed with bars: about two metres apart, for swells of twelve (#meander). */
     private static final int SHOAL_RINGS = 6;
+    /** Metres along the banks from the mouth of a narrow descending stream over which its shelving bed fades out. */
+    private static final float APRON = 9;
     /**
      * Water depth over a fall's lip, in hex-scale units: the bed rises to a ledge the water pours over, so the wall
      * beneath the fall closes up to just under the sheet. No pool is shallower, so both sides of a corner agree.
@@ -2142,6 +2144,14 @@ final class BoardSurface {
     Map<Vector3, Vector3> streamNormals(List<Face> faces, float lift) {
         var normals = vertexNormals(faces);
         if (!gradedWater) { return normals; }
+        // The descent ends level round the centre. The tilt of a coarse mesh's last ring would run on across the long
+        // triangles there and draw a rapid's foam out to a point, cut off along a straight line.
+        var middle = new Vector3(center.x, center.y, BoardGeometry.waterZ(tile) + lift);
+        for (Face face : faces) {
+            if (!face.a().equals(middle)) { continue; }
+            normals.get(face.b()).set(Vector3.Z);
+            normals.get(face.c()).set(Vector3.Z);
+        }
         for (int edge = 0; edge < 6; edge++) {
             var next = neighbor(scene, edge);
             if (!mouth(edge) || !waterSlope(tile, next)) { continue; }
@@ -2149,9 +2159,12 @@ final class BoardSurface {
             for (int i = 0; i <= SHORE_SEGMENTS; i++) {
                 Vector3 p = waterline[(edge * SHORE_SEGMENTS + i) % waterline.length];
                 var normal = normals.get(lift == 0 ? p : new Vector3(p).add(0, 0, lift));
-                // Three grades can meet at a single corner. Ease the displacement to zero there.
                 if (normal != null) {
-                    normal.set(i == 0 || i == SHORE_SEGMENTS || slope == null ? Vector3.Z : slope.normal(p.x, p.y));
+                    // Three grades can meet at a single corner. Ease the displacement to zero there. Beside a bank only
+                    // this mouth's two hexes meet, and their grade runs on to its end.
+                    var third = i == 0 ? neighbor(scene, edge + 5) : i == SHORE_SEGMENTS ? neighbor(scene, edge + 1) : null;
+                    boolean junction = third != null && (tile.joins(third) || next.joins(third));
+                    normal.set(junction || slope == null ? Vector3.Z : slope.normal(p.x, p.y));
                 }
             }
         }
@@ -2289,6 +2302,13 @@ final class BoardSurface {
         // shallow ridges across the bed between the deep centre and the two retaining walls.
         return upper.surface() == BoardScene.Surface.CONCRETE || upper.ground().fieldUnderWater()
               || upper.liquid().molten() ? whole : flowing(upper.waterDepth(), whole);
+    }
+
+    /** The upper pool of a descent to or from {@code other} whose stream fills only the middle of their mouth, or null. */
+    private BoardScene.Tile narrowStream(BoardScene.Tile other) {
+        if (!waterSlope(form, other) || form.elevation() == other.elevation()) { return null; }
+        var upper = form.elevation() > other.elevation() ? form : other;
+        return streamWidth(upper) < BoardGeometry.width() * .5f ? upper : null;
     }
 
     static float streamAgitation(float width, int drop) {
@@ -2459,21 +2479,21 @@ final class BoardSurface {
                 int next = (edge + 1) % 6;
                 Vector3 a = waterline[edge * SHORE_SEGMENTS], b = waterline[next * SHORE_SEGMENTS];
                 float shallows = Float.POSITIVE_INFINITY;
-                if (gradedWater && waterSlope(form, other) && form.elevation() != other.elevation()) {
-                    // The same section from either bank. A deep receiving pool cannot widen the incoming stream.
-                    var upper = form.elevation() > other.elevation() ? form : other;
-                    float width = streamWidth(upper);
-                    if (width < BoardGeometry.width() * .5f) {
-                        if (upper.waterDepth() == 0) { middle = Math.min(middle, BoardRelief.metres(2.6f)); }
-                        // Shallows line the banks, deep enough to be seen as water: a thinner film reads as dry ground,
-                        // cut off along the hex's edge. Toward a corner in open water they would stand as a bar between
-                        // two arms of the same current.
-                        if (ends[i % SHORE_SEGMENTS < SHORE_SEGMENTS / 2 ? edge : next] == 0) {
-                            shallows = BoardRelief.lerp(BoardRelief.metres(.4f), middle, streamCore(edge, width, waterline[i]));
-                        }
+                float least = 0;
+                // The same section from either bank. A deep receiving pool cannot widen the incoming stream.
+                BoardScene.Tile stream = narrowStream(other);
+                if (stream != null) {
+                    if (stream.waterDepth() == 0) { middle = Math.min(middle, BoardRelief.metres(2.6f)); }
+                    // Shallows line the banks from their first point on, deep enough to be seen as water: a thinner film
+                    // reads as dry ground, cut off along the hex's edge. Toward a corner in open water they would stand
+                    // as a bar between two arms of the same current.
+                    if (ends[i % SHORE_SEGMENTS < SHORE_SEGMENTS / 2 ? edge : next] == 0) {
+                        least = BoardRelief.metres(.4f);
+                        shallows = BoardRelief.lerp(least, middle, streamCore(edge, streamWidth(stream), waterline[i]));
                     }
                 }
-                rim[i] = Math.min(shallows, mouthDepth(waterline[i], a, ends[edge], b, ends[next], middle));
+                rim[i] = Math.min(shallows,
+                      Math.max(least, mouthDepth(waterline[i], a, ends[edge], b, ends[next], middle)));
                 if (spills[edge] && !form.frozen() && !form.liquid().molten()) {
                     // The crest is also the top of the cliff. Raise the bed itself on either
                     // side of the channel, keeping shared corners and the low central sill.
@@ -2542,8 +2562,11 @@ final class BoardSurface {
             }
             return;
         }
+        float[] apron = apron(ends);
+        // Two rings alone leave the first five metres of a bank as one straight slope.
+        int close = apron != null && !shallow && !steppedWater() ? 1 : 0;
         // The optical-depth field samples this bed across chunk boundaries, independently of their render LoDs.
-        int rings = steppedWater() ? 10 : shallow ? SHOAL_RINGS : 2;
+        int rings = (steppedWater() ? 10 : shallow ? SHOAL_RINGS : 2) + close;
         // Preserve exposed bars and the varying water-height attribute beneath descending streams.
         boolean simplify = !shallow && !gradedWater && !form.frozen() && !form.liquid().molten() && lod != TerrainLod.FULL;
         Vector3[][] bedRings = new Vector3[rings + 1][];
@@ -2551,7 +2574,7 @@ final class BoardSurface {
         bedRings[0] = ring;
         bandEnds[0] = faces.size();
         for (int k = 1; k <= rings; k++) {
-            float x = k / (float) rings, scale = 1 - PLATEAU * x;
+            float x = k == close ? .13f : (k - close) / (float) (rings - close), scale = 1 - PLATEAU * x;
             // Falling from the rim with some slope, steepest halfway, and easing into the plateau.
             float descent = .25f * x + .75f * x * x * (3 - 2 * x);
             Vector3[] inner = new Vector3[count];
@@ -2568,6 +2591,10 @@ final class BoardSurface {
                     // and the centre plateau keep their bed depth; neither acquires a step or a raised unit anchor.
                     bed = shallowBed(bed, px, py, (1 - channel[i]) * BoardRelief.lerp(4 * x * (1 - x), 1 - x * x, bank[i]));
                 }
+                if (apron != null) {
+                    float shelf = Math.max(rim[i], BoardRelief.metres(.4f));
+                    bed = BoardRelief.lerp(bed, k == 1 ? shelf : Math.max(bed, shelf), apron[i]);
+                }
                 float level = gradedWater ? waterGrade(px, py, outer[i], x) : surface;
                 inner[i] = new Vector3(px, py, level - bed);
             }
@@ -2578,13 +2605,35 @@ final class BoardSurface {
             ring = inner;
             bedRings[k] = ring;
             bandEnds[k] = faces.size();
-            if (k == 1) { interiorFrom = faces.size(); }
+            if (k == 1 + close) { interiorFrom = faces.size(); }
         }
         for (int i = 0; i < count; i++) {
             triangle(anchor, ring[i], ring[(i + 1) % count], Finish.BED, i / SHORE_SEGMENTS);
         }
         interiorTo = faces.size();
         if (simplify) { simplifyBed(bedRings, bandEnds, anchor); }
+    }
+
+    /**
+     * How far the bed shelves off gently from each point of the waterline, 1 to 0: at the ends of a narrow descending
+     * stream's mouth and on along the banks. The hexes on both sides of the mouth shape it alike, so the water fades
+     * out over the same gravel on either side of their edge. Null without such a mouth.
+     */
+    private float[] apron(float[] ends) {
+        float[] result = null;
+        for (int edge = 0; edge < 6; edge++) {
+            if (!mouth(edge) || narrowStream(neighbor(scene, edge)) == null) { continue; }
+            for (int corner = edge; corner <= edge + 1; corner++) {
+                if (ends[corner % 6] != 0) { continue; }
+                if (result == null) { result = new float[waterline.length]; }
+                int from = corner % 6 * SHORE_SEGMENTS;
+                for (int i = from - SHORE_SEGMENTS; i <= from + SHORE_SEGMENTS; i++) {
+                    int at = Math.floorMod(i, result.length);
+                    result[at] = Math.max(result[at], ease(waterline[from].dst(waterline[at]) / BoardRelief.metres(APRON)));
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -3164,12 +3213,13 @@ final class BoardSurface {
             Vector3 cliffB = cliffA == null ? null : relief.seam(edge, next, 0);
             boolean quench = bank != null && quenches(edge);
             for (int segment = 0; segment < SHORE_SEGMENTS; segment++) {
-                Vector3 point = bank != null ? bank[segment] : !lined || segment == 0 ? mouthPoint(anchors[edge], anchors[next], segment)
-                      : canalMouthPoint(edge, segment);
+                Vector3 point = bank != null ? bank[segment]
+                      : segment > 0 && lined ? canalMouthPoint(edge, segment)
+                      : mouthPoint(anchors[edge], anchors[next], segment, SHORE_SEGMENTS);
                 if (cliffA != null) {
                     // Follow the rock's curve, retaining the common mouth ends where a cliff changes into a bank.
                     point.add(relief.seam(edge, edge, segment / (float) SHORE_SEGMENTS)
-                          .sub(mouthPoint(cliffA, cliffB, segment)));
+                          .sub(mouthPoint(cliffA, cliffB, segment, SHORE_SEGMENTS)));
                 }
                 if (quench && segment > 0) {
                     var seam = relief.quenchRim(edge, segment);
@@ -3305,23 +3355,21 @@ final class BoardSurface {
         return new Vector3(center.x + dx * nearest, center.y + dy * nearest, center.z);
     }
 
-    /**
-     * Point {@code segment} of an open mouth from {@code a} to {@code b}, laid out from the end both hexes of the mouth
-     * order first, so they compute the bit-identical point.
-     */
     /** A canal mouth's points past its first end: on the floor, from one lining's foot to the other's. */
     private Vector3 canalMouthPoint(int edge, int segment) {
         float floor = canalFloor() / BoardGeometry.hexScale();
-        Vector3 a = canalMouth(edge, edge, floor), b = canalMouth(edge, (edge + 1) % 6, floor);
-        boolean forward = a.x < b.x || a.x == b.x && a.y < b.y;
-        float t = (segment - 1) / (float) (SHORE_SEGMENTS - 2);
-        return forward ? new Vector3(a).lerp(b, t) : new Vector3(b).lerp(a, 1 - t);
+        return mouthPoint(canalMouth(edge, edge, floor), canalMouth(edge, (edge + 1) % 6, floor), segment - 1,
+              SHORE_SEGMENTS - 2);
     }
 
-    private static Vector3 mouthPoint(Vector3 a, Vector3 b, int segment) {
+    /**
+     * Point {@code step} of {@code steps} on an open mouth from {@code a} to {@code b}, laid out from the end both hexes
+     * of the mouth order first, so they compute the bit-identical point.
+     */
+    private static Vector3 mouthPoint(Vector3 a, Vector3 b, int step, int steps) {
         boolean forward = a.x < b.x || a.x == b.x && a.y < b.y;
-        return forward ? new Vector3(a).lerp(b, segment / (float) SHORE_SEGMENTS)
-              : new Vector3(b).lerp(a, (SHORE_SEGMENTS - segment) / (float) SHORE_SEGMENTS);
+        return forward ? new Vector3(a).lerp(b, step / (float) steps)
+              : new Vector3(b).lerp(a, (steps - step) / (float) steps);
     }
 
     /**

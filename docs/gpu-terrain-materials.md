@@ -90,6 +90,11 @@ squares of their lattice. The heights of the scans have no say in it, as they ju
 close the turf of a slope has the same fine blades as level ground, laid on from three sides (`grassSurface`). The soil is
 `temperate-bank`.
 
+`erodeSlope` works out its tuft noise only where turf breaks up. Without those conditions the ground pass was slower even
+where no grass grows: on Mountain Lake (Savannah) at 4K it took 6.2 instead of 5.0 ms from afar and 5.4 instead of 4.5 ms
+up close (RTX 4070 Laptop, High), for the same picture. Whether turf or earth shows is settled once per pixel, before any
+texture is read (`prepareCliffPair`).
+
 Dry ground carried up beside a road's ramp follows the step it runs into: its turf opens as that step's does (`wornSoil`,
 `openedTurf`), and it bares rock (`cutBank`) only beside a step that is itself a cliff, so the two meet without a seam.
 Behind a beach a bank's bared soil is sand (`beachCover`, see [water](gpu-water.md)). From 100 projected pixels per hex the

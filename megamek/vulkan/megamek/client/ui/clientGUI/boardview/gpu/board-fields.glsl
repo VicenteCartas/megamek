@@ -330,6 +330,14 @@ void prepareCliffPair(ivec4 ids, vec3 n, vec3 p, vec4 raw) {
               || second + 1.52 * second * (1.0 - second) > first - materialBlendWidth() - .0001)) {
             paletteCoverage[j + 1] = second;
         }
+        if (cliff.thins[i] > 0.0) {
+            // The sward alone decides between the two, so where only one of them is left the other is never read. The same
+            // tufts hold on whichever of the two leads.
+            bool earthLeads = pair.x == 1;
+            float earth = openedSod((earthLeads ? first : paletteCoverage[j + 1]) / max(first + paletteCoverage[j + 1], .00001));
+            paletteCoverage[j] = earthLeads ? earth : 1.0 - earth;
+            paletteCoverage[j + 1] = 1.0 - paletteCoverage[j];
+        }
     }
 }
 
@@ -369,7 +377,7 @@ void prepareCliff(ivec4 ids, vec3 n, vec4 raw) {
     bool crowded = dot(step(vec4(.0001), raw), vec4(1.0)) > 2.0;
     groundFields = groundPatches(p);
     if (cliffExposure() < 1.0 && (any(equal(ids, ivec4(0))) || any(equal(ids, ivec4(int(TROPICAL_FAMILY)))))) {
-        erodeSlope(p, n, bankProfile.z, bankProfile.x);
+        erodeSlope(p, n, bankProfile.z, bankProfile.x, cliffExposure());
     }
     prepareCliffPair(ids, n, p, raw);
     vec4 shares = raw / max(dot(raw, vec4(1.0)), .00001);
@@ -405,10 +413,7 @@ vec4 cliffWeights(vec4 height, float axisWeight) {
     vec4 weights = max(score - max(score.xxzz, score.yyww) + materialBlendWidth(), vec4(0.0))
           * step(vec4(.0001), raw);
     weights /= max(weights.xxzz + weights.yyww, vec4(.00001));
-    if (cliff.thins.x + cliff.thins.y > 0.0) {
-        vec2 thin = openedSod(raw.yw / max(raw.xz + raw.yw, vec2(.00001)));
-        weights = mix(weights, vec4(1.0 - thin.x, thin.x, 1.0 - thin.y, thin.y), cliff.thins.xxyy);
-    }
+    weights = mix(weights, raw, cliff.thins.xxyy);
     if (dot(cliff.snowed, vec4(1.0)) > 0.0) {
         bool frost = cliff.frosted.x + cliff.frosted.y > 0.0;
         vec4 lies, relief = vec4(.5);

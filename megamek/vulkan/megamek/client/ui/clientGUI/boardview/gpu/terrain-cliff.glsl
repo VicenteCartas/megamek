@@ -113,7 +113,7 @@ vec3 rillField(vec2 p, vec2 across, float waves) {
 // Grass does not end on a line: it thins out into tufts and single blades with the soil between them. The sward says which
 // pixel still has some, so from further away the same share reads as an even blend. The heights of the scans have no say,
 // for they jump where two of their patches meet.
-vec2 openedSod(vec2 bare) {
+float openedSod(float bare) {
     float soft = mix(.10, .90, smoothstep(.07, .35, pixelMetres));
     return smoothstep(-soft, soft, bare * (1.0 + 2.0 * soft) - soft - clamp(slope.sward, 0.0, 1.0));
 }
@@ -130,7 +130,7 @@ float strippedTurf(vec3 p, float above, float below, float up, float rill) {
     return smoothstep(.10, .86, worn);
 }
 
-void erodeSlope(vec3 p, vec3 n, float above, float below) {
+void erodeSlope(vec3 p, vec3 n, float above, float below, float rock) {
     slope = Slope(0.0, .5, 0.0, .5, vec3(0.0));
     float fall = length(n.xy);
     if (fall < .08) { return; }
@@ -138,12 +138,17 @@ void erodeSlope(vec3 p, vec3 n, float above, float below) {
     float face = smoothstep(.12, .45, fall) * smoothstep(0.0, 1.2, above);
     vec2 bend = 1.1 * vec2(biomeNoise(p.xy / 2.9 + 7.7) - .5, biomeNoise(p.xy / 2.9 - 4.1) - .5);
     vec3 wide = rillField(p.xy / 3.1 + bend, across, 1.1);
-    vec3 thin = rillField(p.xy / 1.3 + 2.4 * bend, across, 1.0);
     float detail = 1.0 - smoothstep(.05, .20, pixelMetres);
+    vec3 thin = detail > 0.0 ? rillField(p.xy / 1.3 + 2.4 * bend, across, 1.0) : vec3(0.0);
     slope.rill = clamp(.5 - .5 * (.78 * wide.x + .22 * thin.x * detail), 0.0, 1.0);
     slope.bare = strippedTurf(p, above, below, n.z, slope.rill);
-    slope.sward = .5 + 1.15 * (solidNoise(p / .52 + 5.9) - .5) + .80 * detail * (solidNoise(p / .19 - 2.3) - .5);
-    if (pixelMetres < .05) { slope.sward += .85 * (1.0 - smoothstep(.02, .05, pixelMetres)) * (solidNoise(p / .065 + 1.9) - .5); }
+    // Whole turf and open earth have no edge to break up; beside a cliff its own cover counts as well. Without these
+    // conditions the noise slows the entire ground shader, even on boards without grass (docs/gpu-terrain-materials.md).
+    if ((slope.bare > 0.0 && slope.bare < 1.0) || rock > 0.0) {
+        slope.sward += 1.15 * (solidNoise(p / .52 + 5.9) - .5);
+        if (detail > 0.0) { slope.sward += .80 * detail * (solidNoise(p / .19 - 2.3) - .5); }
+        if (pixelMetres < .05) { slope.sward += .85 * (1.0 - smoothstep(.02, .05, pixelMetres)) * (solidNoise(p / .065 + 1.9) - .5); }
+    }
     // Grass on a slope grows in clumps with shade between them.
     vec2 q = acrossSlope(p);
     vec3 clump = biomeNoiseGradient(q / 1.7 + 4.4), stand = biomeNoiseGradient(q / .74 - 6.2);

@@ -324,7 +324,8 @@ void main() {
         }
         color = mix(bed, scatter, alpha);
     } else {
-        if (dot(N, face) < 0.0) N = -N;
+        // Only a fall can be seen from behind. A steep sliver of a pool would turn dark, lit from below.
+        if (fall && dot(N, face) < 0.0) N = -N;
         float edge = pool ? max(max(wetBank, wall), smoothstep(0.0, .02, shore)) : 1.0;
         float foam = 0.0;
         float rough = .16;
