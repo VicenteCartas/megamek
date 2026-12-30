@@ -1,9 +1,12 @@
 #version 450
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 layout(local_size_x=8, local_size_y=8) in;
+// A cell: the hex's height, then its ink as the whole part of a number whose fraction is the brightness of its ground.
 layout(std430, set=0, binding=0) buffer History { vec4 board; vec4 thresholds; vec2 cells[]; };
 layout(set=0, binding=1) uniform sampler2D u_scene;
-layout(push_constant) uniform View { mat4 u_projection; vec4 bounds; };
+// This frame's effects (effect-cover.glsl), read if there are any.
+layout(set=1, binding=0) uniform sampler2D u_cover;
+layout(push_constant) uniform View { mat4 u_projection; vec4 bounds; float u_covered; };
 #define u_hexSize vec3(board.zw, 1.0)
 #define u_thresholds thresholds.xyz
 const vec3 u_spaceClear = vec3(0.0);
@@ -14,6 +17,8 @@ vec4 filteredScene(vec2 uv) { return vec4(toLinear(textureLod(u_scene, vec2(uv.x
 const vec2 corners[6] = vec2[6](vec2(.5, 0), vec2(.25, .5), vec2(-.25, .5),
       vec2(-.5, 0), vec2(-.25, -.5), vec2(.25, -.5));
 
+vec4 learned = vec4(0.0);
+
 vec4 source(vec3 world, bool edge) {
     vec4 clip = u_projection * vec4(world, 1.0);
     if (clip.w <= 0.0) return vec4(0.0);
@@ -22,7 +27,14 @@ vec4 source(vec3 world, bool edge) {
     if (!edge && (any(lessThan(ndc.xy, vec2(-1.0))) || any(greaterThan(ndc.xy, vec2(1.0))))) return vec4(0.0);
     vec2 uv = clamp(ndc.xy * .5 + .5, vec2(0.0), vec2(1.0));
     vec4 sampled = filteredScene(uv);
-    return vec4(max(sampled.rgb - u_spaceClear * (1.0 - sampled.a), vec3(0.0)), 1.0);
+    vec3 color = max(sampled.rgb - u_spaceClear * (1.0 - sampled.a), vec3(0.0));
+    if (u_covered > 0.0) {
+        // The ground itself decides the ink. Where effects hide it or are half of the light, it is as bright as before.
+        vec2 cover = textureLod(u_cover, vec2(uv.x, 1.0 - uv.y), 0.0).rg;
+        if (cover.y > .75 || 2.0 * cover.x > max(color.r, max(color.g, color.b))) return learned;
+        color = max(color - cover.x, vec3(0.0)) / (1.0 - cover.y);
+    }
+    return vec4(color, 1.0);
 }
 
 // Only needed to initialize a sliver with no inset tap. Test the full convex hex against the viewport:
@@ -55,9 +67,10 @@ void main() {
     vec2 hex = bounds.xy + offset;
     int index = int(hex.y) * int(board.x) + int(hex.x);
     vec2 cell = cells[index];
-    if (cell.y > 1.0) return; // Always white on the space backdrop.
+    if (cell.y >= 2.0) return; // Always white on the space backdrop.
+    if (cell.y >= 0.0) learned = vec4(vec3(fract(cell.y)), 1.0);
     vec3 a_hex = vec3(hex, cell.x);
-    vec2 v_ink = vec2(cell.y, step(0.0, cell.y));
+    vec2 v_ink = vec2(floor(cell.y), step(0.0, cell.y));
     vec3 center = vec3(a_hex.x * .75 + .5, -(a_hex.y + mod(a_hex.x, 2.0) * .5 + .5), a_hex.z) * u_hexSize;
     vec4 samples = source(center, false);
     for (int corner = 0; corner < 6; corner++) {
@@ -79,5 +92,5 @@ void main() {
         ink = v_ink.r > .5 ? (luminance > u_thresholds.z ? 0.0 : 1.0)
               : (luminance < u_thresholds.y ? 1.0 : 0.0);
     }
-    cells[index].y = visible ? ink : -1.0;
+    cells[index].y = visible ? ink + min(luminance, .999) : -1.0;
 }

@@ -12,7 +12,8 @@ import org.lwjgl.vulkan.*;
 
 /**
  * Fullscreen triangle over a completed scene. Fragment set 0 provides an optional table of 32-bit words at binding 0,
- * reversed depth at binding 1 (input attachment 0) and the encoded UNORM scene color at binding 2.
+ * reversed depth at binding 1 (input attachment 0), the encoded UNORM scene color at binding 2 and, with a scene's
+ * samples, this frame's effect cover at binding 3 if it has one.
  * For a mask overlay, bindings 1 through 5 sample scene depth, mask IDs, mask depth, plume opacity and opaque depth.
  * For a glowing scene, bindings 3 and 4 are the sampled depth and the quarter-resolution radiance.
  * Output linear color to the sRGB view. Depth and IDs are preserved.
@@ -57,7 +58,7 @@ public final class VulkanComposite implements AutoCloseable {
             types = new int[] { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
                   SAMPLE, SAMPLE, SAMPLE };
         } else {
-            types = new int[] { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, SAMPLE };
+            types = new int[] { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, SAMPLE, SAMPLE };
         }
         this.gpu = gpu;
         device = gpu.handle();
@@ -138,7 +139,7 @@ public final class VulkanComposite implements AutoCloseable {
                 slots.put(cmd, slot);
             }
             var color = mask == null ? target.copyColor(cmd) : mask.mask();
-            var overlay = scene == null ? null : scene.plumeOpacity();
+            var overlay = scene != null ? scene.plumeOpacity() : shared != null ? target.cover() : null;
             if (heat != null) { overlay = heat.prepare(stack, target); }
             slot.update(stack, target.depth(), color, data, revision, shared, overlay,
                   scene == null ? null : scene.refractionDepth());
@@ -234,6 +235,10 @@ public final class VulkanComposite implements AutoCloseable {
                       .sampler(sampler).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
                 writes.get(4).pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(overlay.view())
                       .sampler(heat.sampler()).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+            } else {
+                writes.get(3).pImageInfo(VkDescriptorImageInfo.calloc(1, stack)
+                      .imageView((overlay == null ? color : overlay).view())
+                      .sampler(sampler).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             }
             vkUpdateDescriptorSets(device, writes, null);
             words = data.length;

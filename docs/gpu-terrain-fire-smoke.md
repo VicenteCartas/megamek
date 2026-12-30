@@ -13,7 +13,7 @@
 | `VulkanEffects.drawTerrain` | March them at every fourth pixel, then every second, then all, each time only where the pixels marched before disagree. |
 | `terrain-effects.vert / terrain-effects.frag` | Bound and integrate persistent terrain volumes, including density, flame and smoke light. |
 | `terrain-effects-composite.frag` | Upsample and composite the half-resolution OpenGL result against scene depth. |
-| `plume-ground.frag / plume-spread.vert / plume-spread.frag` | Take the scene's colours to where the Vulkan march starts and back; spread its result. |
+| `plume-ground.frag / plume-spread.vert / plume-spread.frag / plume-finish.frag` | Take the scene's colours to where the Vulkan march starts, spread its result, take it back. |
 
 Persistent fire and smoke use a volumetric shader in the GPU board view. They retain the original ground below them.
 

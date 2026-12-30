@@ -22,6 +22,7 @@ final class VulkanHexInk implements AutoCloseable {
     private final float[] parameters = new float[32];
     private final Matrix4 inverse = new Matrix4();
     private VulkanSceneSamples samples;
+    private VulkanTarget source;
     private BoardScene installed;
     private boolean surface, labels, projected;
 
@@ -46,6 +47,9 @@ final class VulkanHexInk implements AutoCloseable {
 
     float[] inverse() { return projected ? inverse.val : null; }
 
+    /** This frame's effects over the labels. */
+    long cover() { return projected ? source.effectCover() : 0; }
+
     /** The immutable installed terrain changes only after the previous board's last submission has retired. */
     private void install(BoardScene scene) {
         var cells = samples.reset((8 + 2 * scene.width() * scene.height()) * Float.BYTES).asFloatBuffer();
@@ -64,9 +68,11 @@ final class VulkanHexInk implements AutoCloseable {
 
     int draw(VkCommandBuffer cmd, VulkanTarget target, VulkanTarget output, BoardCamera board, float[] projection,
           BoardScene scene, boolean wireframe) {
-        boolean lines = grid != null && !wireframe && board.isTopDown() && BoardGeometry.gridShade() < 1;
-        projected = labels && !board.tactical();
-        if (board.tactical() || !lines && !projected) { return 0; }
+        boolean fixed = wireframe || board.tactical();
+        boolean lines = grid != null && !fixed && board.isTopDown() && BoardGeometry.gridShade() < 1;
+        projected = labels;
+        source = target;
+        if (!lines && !projected) { return 0; }
         if (installed != scene) {
             try {
                 samples();
@@ -76,8 +82,9 @@ final class VulkanHexInk implements AutoCloseable {
             install(scene);
         }
         inverse.set(projection).inv();
-        if (wireframe) {
-            // Keep depth occlusion, but leave the ground's learned ink untouched by the bright green edges.
+        if (fixed) {
+            // Keep depth occlusion, but leave the ground's learned ink untouched by the bright green edges. The tactical
+            // view has its own colours.
             samples.bind(target, output);
             return 0;
         }
@@ -91,11 +98,14 @@ final class VulkanHexInk implements AutoCloseable {
         parameters[17] = y;
         parameters[18] = width;
         parameters[19] = height;
+        float covered = target.effectCover() == 0 ? 0 : 1;
+        parameters[20] = covered;
         samples.sample(cmd, target, output, parameters, Math.ceilDiv(width, 8), Math.ceilDiv(height, 8));
         if (!lines) { return 1; }
         System.arraycopy(inverse.val, 0, parameters, 0, 16);
         parameters[16] = BoardGeometry.width();
         parameters[17] = BoardGeometry.gridShade();
+        parameters[18] = covered;
         grid.draw(cmd, target, parameters, samples);
         return 2;
     }

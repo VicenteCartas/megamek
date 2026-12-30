@@ -12,7 +12,11 @@ import java.util.IdentityHashMap;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
-/** World-space effects. One mapped upload per frame slot, read-only scene depth, no picking writes. */
+/**
+ * World-space effects. One mapped upload per frame slot, read-only scene depth, no picking writes. Every fragment shader
+ * writes a second output for the light and the opacity it lays over the hex labels (effect-cover.glsl), blended like its
+ * colour.
+ */
 public final class VulkanEffects implements AutoCloseable {
     public enum Style {
         /** FLARE blends premultiplied colour: alpha 0 adds light, alpha 1 covers. */
@@ -30,13 +34,13 @@ public final class VulkanEffects implements AutoCloseable {
     private final IdentityHashMap<VkCommandBuffer, VulkanBuffer> slots = new IdentityHashMap<>();
     private final VulkanVolumes volumes;
     private long layout, models, volumePipeline;
-    private long sparseLayout, sparsePool, finish, direct;
-    private int sparseFormat, opacityFormat, idle;
+    private long sparseLayout, sparsePool, finish, direct, flash;
+    private int sparseFormat, lightFormat, idle;
     private VulkanImage ground;
     /** Terrain volumes are marched for every fourth pixel first, then every second, then every one. */
     private final Level[] levels = { new Level(4), new Level(2), new Level(1) };
 
-    /** Images: the volumes over the scene's colours, then over them in white or, in the last level, their opacity, and a mask. */
+    /** Images: the volumes over the scene's colours, then over them in white or, in the last level, their light, and a mask. */
     private static final class Level {
         final int stride;
         final VulkanImage[] images = new VulkanImage[3];
@@ -95,14 +99,17 @@ public final class VulkanEffects implements AutoCloseable {
                   .pVertexBindingDescriptions(binding).pVertexAttributeDescriptions(attributes);
             var depth = VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default().depthTestEnable(true)
                   .depthCompareOp(VK_COMPARE_OP_GREATER_OR_EQUAL);
-            var blend = VulkanGraphicsPipeline.premultiplied(stack);
-            if (style != Style.FLARE) { blend.srcColorBlendFactor(VK_BLEND_FACTOR_SRC_ALPHA); }
-            if (style.additive()) {
-                blend.dstColorBlendFactor(VK_BLEND_FACTOR_ONE).srcAlphaBlendFactor(VK_BLEND_FACTOR_ZERO)
-                      .dstAlphaBlendFactor(VK_BLEND_FACTOR_ONE);
+            // The same blend on both attachments also works without independentBlend.
+            var blends = VulkanGraphicsPipeline.premultiplied(stack, 2);
+            for (var blend : blends) {
+                if (style != Style.FLARE) { blend.srcColorBlendFactor(VK_BLEND_FACTOR_SRC_ALPHA); }
+                if (style.additive()) {
+                    blend.dstColorBlendFactor(VK_BLEND_FACTOR_ONE).srcAlphaBlendFactor(VK_BLEND_FACTOR_ZERO)
+                          .dstAlphaBlendFactor(VK_BLEND_FACTOR_ONE);
+                }
             }
-            pipelines[style.ordinal()] = VulkanGraphicsPipeline.create(gpu, cache, target.linePass(), layout,
-                  vertex, fragment, input, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, depth, blend);
+            pipelines[style.ordinal()] = VulkanGraphicsPipeline.create(gpu, cache, target.effectPass(), layout,
+                  vertex, fragment, input, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, depth, blends);
         }
     }
 
@@ -112,7 +119,7 @@ public final class VulkanEffects implements AutoCloseable {
           ByteBuffer volumeVertex, ByteBuffer volumeFragment) {
         if (modelsReady()) { return; }
         if (volumePipeline == 0) {
-            volumePipeline = createVolumePipeline(cache, target.linePass(), volumeVertex, volumeFragment, 8, 1, 1);
+            volumePipeline = createVolumePipeline(cache, target.effectPass(), volumeVertex, volumeFragment, 8, false, 1);
         }
         try (var stack = MemoryStack.stackPush()) {
             var bindings = VkVertexInputBindingDescription.calloc(2, stack);
@@ -128,17 +135,27 @@ public final class VulkanEffects implements AutoCloseable {
                   .pVertexBindingDescriptions(bindings).pVertexAttributeDescriptions(body);
             var depth = VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default().depthTestEnable(true)
                   .depthCompareOp(VK_COMPARE_OP_GREATER_OR_EQUAL);
-            models = VulkanGraphicsPipeline.create(gpu, cache, target.linePass(), layout, modelVertex, modelFragment,
-                  input, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, depth,
-                  VkPipelineColorBlendAttachmentState.calloc(1, stack).colorWriteMask(15));
+            models = VulkanGraphicsPipeline.create(gpu, cache, target.effectPass(), layout, modelVertex, modelFragment,
+                  input, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, depth, VulkanGraphicsPipeline.opaque(stack));
+        }
+    }
+
+    /** A blinding flash is added to the finished picture. Here it only covers what is written on the ground. */
+    public void prepareFlash(long cache, VulkanTarget target, ByteBuffer screen, ByteBuffer fragment) {
+        if (flash != 0) { return; }
+        try (var stack = MemoryStack.stackPush()) {
+            flash = VulkanGraphicsPipeline.create(gpu, cache, target.effectPass(), layout, screen, fragment,
+                  VkPipelineVertexInputStateCreateInfo.calloc(stack).sType$Default(), VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                  VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default(),
+                  VulkanGraphicsPipeline.premultiplied(stack, 2));
         }
     }
 
     public boolean terrainReady() { return levels[2].march != 0; }
 
-    /** Only fire and hex smoke contribute to the second output, which the unit outline shader samples. */
+    /** The last level keeps the opacity of fire and hex smoke alone, which the unit outline shader samples. */
     public void prepareTerrain(long cache, VulkanTarget target, ByteBuffer vertex, ByteBuffer fragment,
-          ByteBuffer screen, ByteBuffer behind, ByteBuffer spread) {
+          ByteBuffer screen, ByteBuffer behind, ByteBuffer spread, ByteBuffer over) {
         if (terrainReady()) { return; }
         var device = gpu.handle();
         try (var stack = MemoryStack.stackPush()) {
@@ -150,7 +167,7 @@ public final class VulkanEffects implements AutoCloseable {
             int use = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
             // Fixed point cuts off what is brighter than white, volume by volume, as the scene's own format does.
             sparseFormat = gpu.imageFormat(stack, use, VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT);
-            opacityFormat = gpu.imageFormat(stack, use, VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8B8A8_UNORM);
+            lightFormat = gpu.imageFormat(stack, use, VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8B8A8_UNORM);
             var blend = VulkanGraphicsPipeline.premultiplied(stack, 2);
             // The spread takes the common radius of the volumes from the first of them.
             var binding = VkVertexInputBindingDescription.calloc(1, stack).stride(QUAD).inputRate(VK_VERTEX_INPUT_RATE_INSTANCE);
@@ -163,18 +180,20 @@ public final class VulkanEffects implements AutoCloseable {
                 check(vkAllocateDescriptorSets(device, VkDescriptorSetAllocateInfo.calloc(stack).sType$Default()
                       .descriptorPool(sparsePool).pSetLayouts(stack.longs(sparseLayout)), result), "Allocate sparse volume set");
                 level.set = result.get(0);
-                level.pass = createSparsePass(stack, level.stride == 1 ? opacityFormat : sparseFormat);
+                level.pass = createSparsePass(stack, level.stride == 1 ? lightFormat : sparseFormat);
                 level.ground = VulkanGraphicsPipeline.create(gpu, cache, level.pass, layout, screen, behind, first,
                       VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, free, blend, VK_CULL_MODE_NONE, level.stride);
                 if (level.stride < 4) {
                     level.spread = VulkanGraphicsPipeline.create(gpu, cache, level.pass, layout, screen, spread, first,
                           VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, mask, blend, VK_CULL_MODE_NONE, level.stride);
                 }
-                level.march = createVolumePipeline(cache, level.pass, vertex, fragment, 7, 2, level.stride);
+                level.march = createVolumePipeline(cache, level.pass, vertex, fragment, 7, true, level.stride);
             }
-            direct = createVolumePipeline(cache, target.linePass(), vertex, fragment, 7, 1, 1);
-            finish = VulkanGraphicsPipeline.create(gpu, cache, target.linePass(), layout, screen, behind, first,
-                  VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, free, VkPipelineColorBlendAttachmentState.calloc(1, stack).colorWriteMask(7));
+            direct = createVolumePipeline(cache, target.effectPass(), vertex, fragment, 7, false, 1);
+            // The scene keeps its own alpha.
+            for (var output : blend) { output.colorWriteMask(7); }
+            finish = VulkanGraphicsPipeline.create(gpu, cache, target.effectPass(), layout, screen, over, first,
+                  VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, free, blend);
         }
     }
 
@@ -244,7 +263,7 @@ public final class VulkanEffects implements AutoCloseable {
             level.height = target.height() / level.stride + level.stride / 2;
             for (int i = 0; i < 3; i++) {
                 level.images[i] = i < 2 ? new VulkanImage(gpu, level.width, level.height,
-                      i == 1 && level.stride == 1 ? opacityFormat : sparseFormat,
+                      i == 1 && level.stride == 1 ? lightFormat : sparseFormat,
                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT)
                       : new VulkanImage(gpu, level.width, level.height, VK_FORMAT_D16_UNORM,
                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -254,9 +273,7 @@ public final class VulkanEffects implements AutoCloseable {
                   .width(level.width).height(level.height).layers(1).pAttachments(stack.longs(level.images[0].view(),
                         level.images[1].view(), level.images[2].view())), null, result), "Create sparse volume framebuffer");
             level.frame = result.get(0);
-            // The scene takes the last level's colours as each level took the scene's.
-            long[] views = { level.images[0].view(), level.images[1].view(),
-                  level.stride == 1 ? level.images[0].view() : ground.alternateView() };
+            long[] views = { level.images[0].view(), level.images[1].view(), ground.alternateView() };
             var writes = VkWriteDescriptorSet.calloc(3, stack);
             for (int i = 0; i < 3; i++) {
                 writes.get(i).sType$Default().dstSet(level.set).dstBinding(i)
@@ -269,7 +286,7 @@ public final class VulkanEffects implements AutoCloseable {
     }
 
     private long createVolumePipeline(long cache, long pass, ByteBuffer vertex, ByteBuffer fragment,
-          int vectors, int outputs, int stride) {
+          int vectors, boolean masked, int stride) {
         // Both volume types occupy one quad slot. Terrain leaves the final vec4 unbound.
         try (var stack = MemoryStack.stackPush()) {
             var binding = VkVertexInputBindingDescription.calloc(1, stack).stride(QUAD)
@@ -279,8 +296,8 @@ public final class VulkanEffects implements AutoCloseable {
                   .pVertexBindingDescriptions(binding).pVertexAttributeDescriptions(attributes);
             return VulkanGraphicsPipeline.create(gpu, cache, pass, layout, vertex, fragment, input,
                   VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default()
-                        .depthTestEnable(outputs == 2).depthCompareOp(VK_COMPARE_OP_GREATER_OR_EQUAL),
-                  VulkanGraphicsPipeline.premultiplied(stack, outputs), VK_CULL_MODE_FRONT_BIT, stride);
+                        .depthTestEnable(masked).depthCompareOp(VK_COMPARE_OP_GREATER_OR_EQUAL),
+                  VulkanGraphicsPipeline.premultiplied(stack, 2), VK_CULL_MODE_FRONT_BIT, stride);
         }
     }
 
@@ -331,7 +348,7 @@ public final class VulkanEffects implements AutoCloseable {
         /** Start lazily: hex smoke alone needs only its own passes. The instance stream spans them all. */
         private void begin() {
             if (begun) { return; }
-            target.beginLines(cmd);
+            target.beginEffects(cmd);
             try (var stack = MemoryStack.stackPush()) { bindScene(stack); }
             begun = true;
         }
@@ -400,7 +417,7 @@ public final class VulkanEffects implements AutoCloseable {
                 for (int i = first; i < levels.length; i++) { march(levels[i], i > first, count, areas, areaCount, stack); }
                 VulkanVolumes.readDepth(cmd, stack, target.depth(), false);
                 target.filterColor(stack, cmd, false);
-                target.plumes(levels[2].images[1]);
+                target.plumes(levels[2].images[0]);
                 begin();
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, stack.longs(levels[2].set), null);
                 VulkanGraphicsPipeline.viewport(cmd, target.width(), target.height(), stack);
@@ -462,6 +479,17 @@ public final class VulkanEffects implements AutoCloseable {
             return 1;
         }
 
+        /** The flash as {@code flash-cover.frag} takes it, then the picture's size. The last of the pass. */
+        public int drawFlash(float[] parameters) {
+            begin();
+            try (var stack = MemoryStack.stackPush()) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, flash);
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 64, stack.floats(parameters));
+                vkCmdDraw(cmd, 3, 1, 0, 0);
+            }
+            return 1;
+        }
+
         public int draw(Style style, float[] source, int first, int count) {
             if (count == 0) { return 0; }
             if (!ready(style)) { throw new IllegalStateException("Unprepared quad style " + style); }
@@ -495,6 +523,8 @@ public final class VulkanEffects implements AutoCloseable {
         }
         vkDestroyPipeline(gpu.handle(), finish, null);
         vkDestroyPipeline(gpu.handle(), direct, null);
+        vkDestroyPipeline(gpu.handle(), flash, null);
+        flash = 0;
         vkDestroyDescriptorPool(gpu.handle(), sparsePool, null);
         vkDestroyPipeline(gpu.handle(), volumePipeline, null);
         volumePipeline = 0;

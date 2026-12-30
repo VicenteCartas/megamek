@@ -3,6 +3,7 @@
 layout(location=0) noperspective in vec2 local;
 layout(location=1) flat in vec4 shape;
 layout(location=0) out vec4 outColor;
+// EFFECT_COVER
 void main() {
     float cap = max(max(-local.x, local.x - shape.x), 0.0);
     float d = length(vec2(cap, local.y)) / shape.y;
@@ -20,4 +21,5 @@ void main() {
     }
     float radius = shape.w < 0.0 ? 5.0 : 22.0;
     outColor = vec4(color * shape.z * (1.0 - smoothstep(.56 * radius, radius, d)), 1.0);
+    cover = hides(outColor.rgb, 0.0);
 }

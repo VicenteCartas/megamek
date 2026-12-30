@@ -19,6 +19,7 @@ public final class VulkanSceneSamples implements AutoCloseable {
     private VulkanBuffer table;
     private VulkanImage color, depth;
     private long descriptors, pool, set, sampler, layout, pipeline;
+    private long coverDescriptors, uncovered;
 
     public VulkanSceneSamples(VulkanDevice gpu, long cache, ByteBuffer compute) {
         this.gpu = gpu;
@@ -37,12 +38,20 @@ public final class VulkanSceneSamples implements AutoCloseable {
             check(vkCreateDescriptorSetLayout(device, VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default()
                   .pBindings(bindings), null, result), "Create scene sample descriptors");
             descriptors = result.get(0);
+            var cover = VkDescriptorSetLayoutBinding.calloc(1, stack).descriptorCount(1).descriptorType(TYPES[1])
+                  .stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT);
+            check(vkCreateDescriptorSetLayout(device, VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default()
+                  .pBindings(cover), null, result), "Create effect cover descriptors");
+            coverDescriptors = result.get(0);
+            sizes.get(1).descriptorCount(2);
             check(vkCreateDescriptorPool(device, VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
-                  .maxSets(1).pPoolSizes(sizes), null, result), "Create scene sample pool");
+                  .maxSets(2).pPoolSizes(sizes), null, result), "Create scene sample pool");
             pool = result.get(0);
+            var sets = stack.mallocLong(2);
             check(vkAllocateDescriptorSets(device, VkDescriptorSetAllocateInfo.calloc(stack).sType$Default()
-                  .descriptorPool(pool).pSetLayouts(stack.longs(descriptors)), result), "Allocate scene sample set");
-            set = result.get(0);
+                  .descriptorPool(pool).pSetLayouts(stack.longs(descriptors, coverDescriptors)), sets), "Allocate scene sample set");
+            set = sets.get(0);
+            uncovered = sets.get(1);
             check(vkCreateSampler(device, VkSamplerCreateInfo.calloc(stack).sType$Default()
                   .minFilter(VK_FILTER_LINEAR).magFilter(VK_FILTER_LINEAR)
                   .addressModeU(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
@@ -50,7 +59,8 @@ public final class VulkanSceneSamples implements AutoCloseable {
             sampler = result.get(0);
             var range = VkPushConstantRange.calloc(1, stack).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT).size(128);
             check(vkCreatePipelineLayout(device, VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
-                  .pSetLayouts(stack.longs(descriptors)).pPushConstantRanges(range), null, result), "Create scene sample layout");
+                  .pSetLayouts(stack.longs(descriptors, coverDescriptors)).pPushConstantRanges(range), null, result),
+                  "Create scene sample layout");
             layout = result.get(0);
             pipeline = VulkanDevice.computePipeline(device, cache, layout, compute);
         } catch (RuntimeException | Error failure) {
@@ -69,6 +79,9 @@ public final class VulkanSceneSamples implements AutoCloseable {
     VulkanBuffer table() { return table; }
     long descriptors() { return descriptors; }
     long set() { return set; }
+    long coverDescriptors() { return coverDescriptors; }
+    /** Without effects in the frame the scene stands in for their cover: nothing reads it. */
+    long cover(long effects) { return effects == 0 ? uncovered : effects; }
 
     /** Projected UI still needs the table and output depth when its ink is fixed and no sampling runs. */
     public void bind(VulkanTarget source, VulkanTarget output) {
@@ -79,7 +92,7 @@ public final class VulkanSceneSamples implements AutoCloseable {
     }
 
     private void bind(MemoryStack stack, VulkanImage source, VulkanImage outputDepth) {
-        var writes = VkWriteDescriptorSet.calloc(TYPES.length, stack);
+        var writes = VkWriteDescriptorSet.calloc(TYPES.length + 1, stack);
         for (int i = 0; i < TYPES.length; i++) {
             writes.get(i).sType$Default().dstSet(set).dstBinding(i).descriptorCount(1).descriptorType(TYPES[i]);
         }
@@ -88,6 +101,7 @@ public final class VulkanSceneSamples implements AutoCloseable {
               .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
         writes.get(2).pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(outputDepth.view())
               .imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL));
+        writes.get(3).set(writes.get(1)).dstSet(uncovered).dstBinding(0);
         vkUpdateDescriptorSets(device, writes, null);
         color = source;
         depth = outputDepth;
@@ -106,11 +120,13 @@ public final class VulkanSceneSamples implements AutoCloseable {
             // One history survives frame slots. Finish the preceding graphics reads before writing it again.
             int graphics = GRAPHICS | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
             int compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-            var memory = VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
+            var memory = VkMemoryBarrier.calloc(1, stack).sType$Default()
+                  .srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
                   .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
             vkCmdPipelineBarrier(cmd, graphics | compute, compute, 0, memory, null, image);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, stack.longs(set), null);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0,
+                  stack.longs(set, cover(source.effectCover())), null);
             vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, stack.floats(parameters));
             vkCmdDispatch(cmd, x, y, 1);
             image.oldLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL).newLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
@@ -127,6 +143,7 @@ public final class VulkanSceneSamples implements AutoCloseable {
         vkDestroyDescriptorPool(device, pool, null);
         vkDestroySampler(device, sampler, null);
         vkDestroyDescriptorSetLayout(device, descriptors, null);
+        vkDestroyDescriptorSetLayout(device, coverDescriptors, null);
         if (table != null) { table.close(); }
     }
 }

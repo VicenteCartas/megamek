@@ -4,14 +4,17 @@
 layout(std430, set=0, binding=0) readonly buffer History { vec4 board; vec4 thresholds; vec2 cells[]; };
 layout(input_attachment_index=0, set=0, binding=1) uniform subpassInput u_depth;
 layout(set=0, binding=2) uniform sampler2D u_color;
+layout(set=0, binding=3) uniform sampler2D u_cover;
 layout(push_constant) uniform Grid {
     mat4 u_inverseView;
     float u_hexWidth;
     float u_gridShade;
+    float u_covered;
 };
 layout(location=0) out vec4 outColor;
 
 // GRID_PATTERN
+// EFFECT_BENEATH
 
 void main() {
     float depth = subpassLoad(u_depth).r;
@@ -23,9 +26,16 @@ void main() {
     if (depth <= 0.0 || ink <= 0.0) { discard; }
     vec4 scene = texelFetch(u_color, ivec2(gl_FragCoord.xy), 0);
     vec2 owner = boardHex(point.xy * vec2(1.0, -1.0) / (point.w * board.zw));
-    float tint = 0.0;
+    float tint = 0.0, ground = .2;
     if (all(greaterThanEqual(owner, vec2(0.0))) && all(lessThan(owner, board.xy))) {
-        tint = clamp(cells[int(owner.y) * int(board.x) + int(owner.x)].y, 0.0, 1.0);
+        float cell = cells[int(owner.y) * int(board.x) + int(owner.x)].y;
+        tint = clamp(floor(cell), 0.0, 1.0);
+        if (cell >= 0.0) ground = fract(cell);
+    }
+    if (u_covered > 0.0) {
+        // The lines lie on the ground, under this frame's effects.
+        vec2 left = beneath(texelFetch(u_cover, ivec2(gl_FragCoord.xy), 0).rg, ground);
+        ink *= mix(left.y, left.x, tint);
     }
     outColor = vec4(toLinear(mix(scene.rgb, vec3(tint), ink)), scene.a);
 }

@@ -6,6 +6,7 @@ layout(location=0) in vec2 uv;
 layout(location=1) in vec2 effect;
 layout(location=2) in vec4 tint;
 layout(location=0) out vec4 fragColor;
+// EFFECT_COVER
 layout(push_constant) uniform Light { layout(offset=64) vec3 sun; };
 
 void main() {
@@ -42,4 +43,5 @@ void main() {
     }
     vec3 froth = waterFroth(waterPalette(round(tint.b * 3.0)), stain);
     fragColor = vec4(shoulder(froth * sun * brightness), effect.y * opacity);
+    cover = vec4(brightest(fragColor.rgb), 1.0, 0.0, fragColor.a);
 }

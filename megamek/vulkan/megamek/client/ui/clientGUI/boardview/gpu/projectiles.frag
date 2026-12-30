@@ -1,5 +1,6 @@
 #version 450
 layout(location = 0) out vec4 fragColor;
+// EFFECT_COVER
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 layout(location=0) in vec2 v_uv;
 layout(location=1) in vec2 v_effect;
@@ -72,4 +73,5 @@ void main() {
         }
     }
     fragColor = vec4(color, alpha * v_effect.y);
+    cover = vec4(brightest(fragColor.rgb), 0.0, 0.0, fragColor.a);
 }

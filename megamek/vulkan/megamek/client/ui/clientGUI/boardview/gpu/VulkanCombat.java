@@ -31,6 +31,8 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     private BoardAtmosphere.Lighting sun;
     private BoardAtmosphere.Settings atmosphere;
     private final Matrix4 pixelToWorld = new Matrix4();
+    private final float[] glare = new float[10];
+    private final Vector3 screen = new Vector3();
     private float[] volumes;
     int drawnVolumes;
     boolean showVolumes = true;
@@ -79,6 +81,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
             quads.prepareQuad(FLARE, cache, target, vertex, shader("starshell.frag"));
             quads.prepareModels(cache, target, shader("effect-model.vert"), shader("missile.frag"),
                   shader("explosion.vert"), shader("explosion.frag"));
+            quads.prepareFlash(cache, target, shader("fov.vert"), shader("flash-cover.frag"));
         }
         if (dynamic) { starShells.prepare(gpu, cache, target); }
         if (dynamic && revision.water() != null && revision.water().hasField() && !quads.ready(SPLASH)) {
@@ -104,7 +107,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     void installTerrain(long cache, VulkanTarget target, VulkanScene.Picking picking) throws IOException {
         if (!quads.terrainReady()) {
             quads.prepareTerrain(cache, target, shader("terrain-effects.vert"), shader("terrain-effects.frag"),
-                  shader("plume-spread.vert"), shader("plume-ground.frag"), shader("plume-spread.frag"));
+                  shader("plume-spread.vert"), shader("plume-ground.frag"), shader("plume-spread.frag"), shader("plume-finish.frag"));
         }
         if (terrain == null) { terrain = new VulkanPlumes(); }
         try (var ignored = TerrainSettings.use(picking.settings())) {
@@ -270,7 +273,8 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         if (active) {
             count += effects.exhaust().size() + effects.flames().size() + effects.projectiles().size() + effects.beams().size();
         }
-        if (count == 0 && models() == 0) { return 0; }
+        GpuAtmosphere.projectFlash(camera.camera, flash(), screen, glare, 0);
+        if (count == 0 && models() == 0 && glare[0] == 0) { return 0; }
         try (var pass = quads.begin(cmd, target, count, models(), projection)) {
             int calls = pass.draw(missile, plain.items, plain.size / 12);
             calls += pass.draw(arrow, large.items, large.size / 12);
@@ -295,7 +299,11 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
                 calls += pass.draw(GLOW, pilots.vertices(), pilotTongues, pilotQuads - pilotTongues);
             }
             if (flares > 0) { calls += starShells.drawFlares(pass); }
-            return active ? calls + drawAttacks(pass) : calls;
+            if (active) { calls += drawAttacks(pass); }
+            if (glare[0] == 0) { return calls; }
+            glare[8] = target.width();
+            glare[9] = target.height();
+            return calls + pass.drawFlash(glare);
         }
     }
 

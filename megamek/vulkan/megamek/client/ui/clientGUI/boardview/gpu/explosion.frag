@@ -1,5 +1,6 @@
 #version 450
 layout(location = 0) out vec4 fragColor;
+// EFFECT_COVER
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 // LIGHT_MODEL
 layout(location=0) flat in vec4 volume[8];
@@ -168,6 +169,7 @@ void main() {
             t += stride / pace;
         }
         fragColor = vec4(radiance, 1.0 - transmission);
+        cover = hides(fragColor.rgb, fragColor.a);
         return;
     }
     // A step of about a tenth of the radius: a ray through the middle takes all of them, one through the rim few.
@@ -205,4 +207,5 @@ void main() {
     }
     // Premultiplied output preserves both dark smoke absorption and emissive fire.
     fragColor = vec4(radiance, 1.0 - transmission);
+    cover = hides(fragColor.rgb, fragColor.a);
 }

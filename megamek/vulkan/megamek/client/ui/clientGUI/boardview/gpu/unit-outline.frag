@@ -33,10 +33,10 @@ const ivec2 directions[8] = ivec2[](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(
 
 bool behindSmoke(ivec2 p, float unit, ivec2 last) {
     ivec2 size = textureSize(plumes, 0);
-    if (size == last + 1) return texelFetch(plumes, p, 0).r >= 0.5;
+    if (size == last + 1) return texelFetch(plumes, p, 0).a >= 0.5;
     // A lower-resolution ray may have missed a thin limb and instead hit a smoky background.
     ivec2 source = ivec2((vec2(p) + 0.5) * vec2(size) / vec2(last + 1));
-    if (texelFetch(plumes, source, 0).r < 0.5) return false;
+    if (texelFetch(plumes, source, 0).a < 0.5) return false;
     ivec2 centre = ivec2((vec2(source) + 0.5) * vec2(last + 1) / vec2(size));
     float tolerance = max(effect.y, 2.0 * length(worldAt(centre, unit) - worldAt(p, unit)));
     return abs(distanceAt(texelFetch(sceneDepth, centre, 0).r) - distanceAt(unit)) <= tolerance;

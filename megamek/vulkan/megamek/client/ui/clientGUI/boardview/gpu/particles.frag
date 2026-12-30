@@ -1,5 +1,6 @@
 #version 450
 layout(location = 0) out vec4 fragColor;
+// EFFECT_COVER
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 layout(location=0) in vec2 v_uv;
 layout(location=1) in vec2 v_effect;
@@ -15,4 +16,7 @@ void main() {
     } else {
         fragColor = jetParticle();
     }
+    // Jets are added, the others alpha blended.
+    bool jet = v_effect.x >= 0.5 && v_effect.x <= 1.5;
+    cover = vec4(brightest(fragColor.rgb), jet ? 0.0 : 1.0, 0.0, fragColor.a);
 }

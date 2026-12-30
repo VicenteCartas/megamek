@@ -2,6 +2,7 @@
 // TONE_CURVE
 layout(push_constant) uniform Light { layout(offset=64) vec3 u_light; };
 layout(location = 0) out vec4 fragColor;
+// EFFECT_COVER
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 // Soft luminous spore wisps. The shared effects batch supplies a seeded age and lifetime opacity per puff.
 layout(location=0) in vec2 v_uv;
@@ -22,6 +23,7 @@ void main() {
         float bloom = exp(-4.8 * radial);
         fragColor = vec4(mix(vec3(1.0, .12, .47), vec3(1.0, .85, .59), core),
               v_effect.y * min(1.0, 1.7 * core + .28 * bloom));
+        cover = vec4(brightest(fragColor.rgb), 1.0, 0.0, fragColor.a);
         return;
     }
     bool haze = v_effect.x < 0.0;
@@ -51,4 +53,5 @@ void main() {
     float scene = subpassLoad(u_depth).r;
     float clearance = clamp((gl_FragCoord.z - scene) / (gl_FragCoord.z - v_behind.x / v_behind.y), 0.0, 1.0);
     fragColor = vec4(mist, density * clearance * v_effect.y * (1.0 + glow * .72));
+    cover = vec4(brightest(fragColor.rgb), 1.0, 0.0, fragColor.a);
 }

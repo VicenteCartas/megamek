@@ -676,8 +676,9 @@ rays give what their neighbours give.
 3. The other pixels are marched in full: the edges of flames, the outlines of units, trees and rock against the smoke. A depth image of the pass keeps
    the finished ones from being marched.
 
-The last level works at the scene's size and writes the smoke's opacity beside the colour, for the unit outline. The scene then takes its colours
-(`finish`) and keeps its own alpha, which marks lamps and lava for the camera's glow. Only the parts of the picture that hold volumes are drawn
+The last level works at the scene's size. The unit outline reads the smoke's opacity from the alpha of its colours; beside them it writes the light the
+volumes add, for the [hex labels](gpu-overlays.md#effects-cover-labels-and-grid-lines-vulkan). The scene then takes its colours
+(`finish`, `plume-finish.frag`) and keeps its own alpha, which marks lamps and lava for the camera's glow. Only the parts of the picture that hold volumes are drawn
 (`VulkanPlumes.findAreas`). Dust and explosions still march every pixel, straight into the scene.
 
 All of these images hold 16 bits a channel in fixed point. The scene's 8 bits cut off what is brighter than white after each volume, and what is cut off
@@ -687,7 +688,7 @@ smoke over dark ground away: at night up to 13/255 of the ground still showed th
 
 The images take 17 bytes a pixel, 128 MiB more at 3840x2160 and 34 MiB at 1920x1080, while fire or smoke is in view. After 600 frames without any they are
 released. On a card with less than four times that to spare, or when it refuses them, `drawTerrain` marches every pixel straight into the scene as before,
-without the opacity: the unit outline then shows through smoke undimmed.
+without that image: the unit outline then shows through smoke undimmed, labels are still covered.
 
 Graphics time per frame, median, in ms:
 

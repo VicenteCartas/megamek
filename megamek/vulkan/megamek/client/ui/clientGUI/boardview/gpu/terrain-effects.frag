@@ -1,7 +1,8 @@
 #version 450
 layout(location = 0) out vec4 fragColor;
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
-layout(location=1) out vec4 opacity;
+// The sparse levels cover the scene's colours in white here, the last one keeps the light they add.
+// EFFECT_COVER
 layout(location=0) flat in vec4 volume[7];
 layout(set=0, binding=1) uniform sampler2D u_noise;
 layout(set=0, binding=2) uniform sampler2D u_scene;
@@ -204,6 +205,5 @@ void main() {
         radiance += transmission * falloff * (0.4 + flicker) * vec3(0.24, 0.045, 0.003);
     }
     fragColor = vec4(radiance, 1.0 - transmission);
-    // Same premultiplied blend on both attachments also works without independentBlend.
-    opacity = vec4(fragColor.a);
+    cover = stride > 1 ? vec4(fragColor.a) : hides(fragColor.rgb, fragColor.a);
 }

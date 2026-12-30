@@ -14,6 +14,7 @@ layout(location=2) flat out float dark;
 layout(location=3) out vec3 clip;
 layout(location=4) out vec2 world;
 layout(location=5) flat out vec2 surface;
+layout(location=6) flat out float ground;
 // COLOR_SPACE
 
 void main() {
@@ -25,9 +26,11 @@ void main() {
     world = point * vec2(1.0, -1.0);
     surface = vec2(elevation - thresholds.w, clearance);
     vec4 tint = unpackUnorm4x8(argb).bgra;
+    ground = .2;
     if (key != 0) {
-        float value = clamp(cells[abs(key) - 1].y, 0.0, 1.0);
+        float cell = cells[abs(key) - 1].y, value = clamp(floor(cell), 0.0, 1.0);
         tint.rgb = vec3(key > 0 ? value : 1.0 - value);
+        if (cell >= 0.0) ground = fract(cell);
     }
     ink = vec4(toLinear(tint.rgb) * tint.a, tint.a);
     dark = 1.0 - max(max(tint.r, tint.g), tint.b);

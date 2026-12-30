@@ -326,9 +326,14 @@ public final class VulkanShaders {
         return prefix + source.replace("MODEL_LIGHTING", lighting);
     }
 
+    /** An effect with its second output, see effect-cover.glsl. */
+    private static String covering(String file) throws IOException {
+        return once(read(file), "// EFFECT_COVER", read("effect-cover.glsl"));
+    }
+
     /** Bake the shipped effects for linear blending directly into the board's sRGB target. */
     private static String effect(String file) throws IOException {
-        String body = read(file).replace("// LIGHT_MODEL", read("color-space.glsl"));
+        String body = covering(file).replace("// LIGHT_MODEL", read("color-space.glsl"));
         if (file.equals("geyser-spray.frag") || file.equals("fungus-spores.frag")) {
             body = body.replace("// EFFECT_NOISE", read("effect-noise.glsl"))
                   .replace("// TONE_CURVE", read("tone-curve.glsl"));
@@ -400,13 +405,13 @@ public final class VulkanShaders {
             compiler.compile("lighting-sky.frag", shaderc_fragment_shader, read("lighting-sky.frag")
                   .replace("// TONE_CURVE", read("tone-curve.glsl")));
             compiler.compile("lightning.vert", shaderc_vertex_shader, read("lightning.vert"));
-            compiler.compile("lightning.frag", shaderc_fragment_shader, read("lightning.frag"));
+            compiler.compile("lightning.frag", shaderc_fragment_shader, covering("lightning.frag"));
             compiler.compile("storm-light.frag", shaderc_fragment_shader, read("storm-light.frag")
                   .replace("// LIGHT_MODEL", String.join("\n", read("color-space.glsl"), read("tone-curve.glsl"),
                         read("effect-noise.glsl"))));
             String grade = read("color-grade.frag")
                   .replace("// ATMOSPHERE_GRADE", String.join("\n", read("color-space.glsl"), read("tone-curve.glsl"),
-                        read("atmosphere-grade.glsl")));
+                        read("flash-glare.glsl"), read("atmosphere-grade.glsl")));
             compiler.compile("color-grade.frag", shaderc_fragment_shader, grade);
             compiler.compile("heat-grade.frag", shaderc_fragment_shader,
                   once(grade, "#version 450", "#version 450\n#define HEAT_GLOW"));
@@ -454,10 +459,10 @@ public final class VulkanShaders {
             compiler.compile("hex-label.vert", shaderc_vertex_shader, read("hex-label.vert")
                   .replace("// COLOR_SPACE", read("color-space.glsl")));
             compiler.compile("hex-label.frag", shaderc_fragment_shader, read("hex-label.frag")
-                  .replace("// BOARD_HEX", hexOwner));
+                  .replace("// BOARD_HEX", hexOwner).replace("// EFFECT_BENEATH", read("effect-beneath.glsl")));
             compiler.compile("hex-grid-overlay.frag", shaderc_fragment_shader, read("hex-grid-overlay.frag")
                   .replace("// GRID_PATTERN", String.join("\n", read("color-space.glsl"), BOARD_HEX, hexOwner,
-                        read("terrain-patterns.glsl"))));
+                        read("terrain-patterns.glsl"))).replace("// EFFECT_BENEATH", read("effect-beneath.glsl")));
             String wave = String.join("\n", "#version 450", "#define WAVE_SIZE " + GpuOcean.SIZE,
                   "#define WAVE_BITS " + Integer.numberOfTrailingZeros(GpuOcean.SIZE),
                   "#define WAVE_LOOP " + GpuOcean.LOOP_SECONDS) + "\n";
@@ -525,20 +530,22 @@ public final class VulkanShaders {
             for (String name : new String[] { "explosion.vert", "explosion.frag",
                   "terrain-effects.vert", "terrain-effects.frag" }) {
                 int stage = name.endsWith(".vert") ? shaderc_vertex_shader : shaderc_fragment_shader;
-                String source = read(name)
-                      .replace("// LIGHT_MODEL", read("color-space.glsl"));
-                compiler.compile(name, stage, source);
+                String source = name.endsWith(".frag") ? covering(name) : read(name);
+                compiler.compile(name, stage, source.replace("// LIGHT_MODEL", read("color-space.glsl")));
             }
             compiler.compile("plume-spread.vert", shaderc_vertex_shader, read("plume-spread.vert"));
             compiler.compile("plume-ground.frag", shaderc_fragment_shader, read("plume-ground.frag"));
-            compiler.compile("plume-spread.frag", shaderc_fragment_shader, read("plume-spread.frag"));
+            compiler.compile("plume-spread.frag", shaderc_fragment_shader, covering("plume-spread.frag"));
+            compiler.compile("plume-finish.frag", shaderc_fragment_shader, read("plume-finish.frag"));
+            compiler.compile("flash-cover.frag", shaderc_fragment_shader, covering("flash-cover.frag")
+                  .replace("// FLASH_GLARE", read("flash-glare.glsl")));
             compiler.compile("lava-heat.vert", shaderc_vertex_shader, read("lava-heat.vert"));
             compiler.compile("lava-heat.frag", shaderc_fragment_shader, read("lava-heat.frag")
                   .replace("// LIGHT_MODEL", read("color-space.glsl")));
             compiler.compile("effect-model.vert", shaderc_vertex_shader, read("effect-model.vert"));
             compiler.compile("missile.frag", shaderc_fragment_shader, effect("missile.frag"));
             compiler.compile("effect-quads.vert", shaderc_vertex_shader, read("effect-quads.vert"));
-            compiler.compile("unit-splash.frag", shaderc_fragment_shader, read("unit-splash.frag")
+            compiler.compile("unit-splash.frag", shaderc_fragment_shader, covering("unit-splash.frag")
                   .replace("// SPLASH_LIGHTING", String.join("\n", read("color-space.glsl"), read("tone-curve.glsl"),
                         // Clear water's froth is white, so a splash needs no tint of the board's.
                         "const vec3 u_waterTint = vec3(1.0);", read("water-column.glsl"), read("effect-noise.glsl"))));

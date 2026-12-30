@@ -81,6 +81,32 @@ in other hexes still occludes them. In top view, enabled ground labels ignore te
 and units. Angled ground labels retain scene depth, with the existing
 exception for their own decorative relief. Camera changes reuse the uploaded glyph meshes.
 
+### Effects cover labels and grid lines (Vulkan)
+
+A label lies on its ground or roof. An explosion, beam, bolt, muzzle flash, projectile, missile, jet, spray, spore cloud,
+lightning, hex fire or hex smoke in front of it covers it as far as it covers the ground there; one behind or below it does
+not. The labels are drawn last, over the finished picture and at the window's resolution, so every effect leaves a second
+output beside its colour (`effect-cover.glsl`): the brightest channel of the light it adds, and its opacity. Both are blended
+like the colour and tested against the same depth, into an R8G8 image of the scene's size (`VulkanTarget.beginEffects`). A new
+effect draws on `VulkanTarget.effectPass()` with two identical blend states and writes `cover`.
+
+`effect-beneath.glsl` fades the ink with it. Of the ground's light the share `1 - opacity` arrives. Bright ink keeps the same
+share. Dark ink takes away what the ground still contributes to the pixel, so it also needs the ground's brightness: smoke
+darker than its ground hides dark ink later than its opacity says. `hex-ink.vert` learns that brightness with each hex's ink
+and keeps both in one number, the ink as its whole part. It takes the effects off again before it averages, and a sample they
+hide counts as bright as before, so fire and smoke no longer turn a hex's ink over. In the top view `hex-grid-overlay.frag`
+fades its lines the same way.
+
+The flash of a nuclear strike is added to the finished picture by the grade; `flash-cover.frag` writes the same light into the
+cover. Weather, the parachutes of star shells and the spray of waterfalls and lava falls do not cover labels, nor does
+anything cover unit nameplates, markers or the HUD. The unit outline keeps reading the opacity of hex fire and smoke alone:
+a unit's outline has to stay visible in an explosion.
+
+Cost on an RTX 4070 Laptop at 3840x2160, High (30 December 2026): nothing without effects in view, neither time nor memory. The
+picture is identical then, too. With an explosion in view 0.06 ms, with fire and smoke over most of the picture 0.1 ms, and
+16 MiB, which are released after 600 frames without effects. Against pictures of the ground alone and of the ground seen
+through the same smoke, the ink keeps the share it should within 0.03 by night and 0.06 by day (medians).
+
 One method decides a hex's labels: `BoardHexText.capture(..., coordinates, types, printed)`, with View > Hex Types
 (`GUIPreferences.SHOW_HEX_TYPES`, off by default; Swing and 3D View menus right after Hex Coords, and the Overlays
 panel's Type row) as its `types` parameter. Classic, Enhanced and the Tactical View follow the setting
@@ -150,7 +176,8 @@ printed outline).
 `GpuHexGrid` repeats the existing terrain border pattern in top view after scene geometry and before
 labels. It shares the terrain's grid shading control, clips to the board footprint and does not write
 depth. One shared hex mesh uses captured coordinates and elevations, so overhead perspective also stays
-aligned; camera changes reuse the instance buffer. Angled views retain their existing terrain grid.
+aligned; camera changes reuse the instance buffer. Angled views retain their existing terrain grid, which is part of the
+ground and so lies under every effect.
 
 `BoardClientState.getBoardMarkers()` captures existing marker descriptors,
 including minefields, artillery, objectives, notes, cargo and engineering status.

@@ -4,7 +4,7 @@
 // through them where they agree. The march takes the pixels discarded here.
 layout(constant_id=0) const int stride = 1;
 layout(location=0) out vec4 fragColor;
-layout(location=1) out vec4 opacity;
+// EFFECT_COVER
 layout(location=0) flat in float radius;
 layout(set=0, binding=2) uniform sampler2D u_scene;
 // Both started from the scene's colours. The volumes covered them in the first with their own colour, in the second with white.
@@ -45,7 +45,7 @@ void main() {
     }
     mean /= sum;
     fragColor = max(mean + bend, vec4(0.0));
-    opacity = vec4(fragColor.a);
+    cover = stride > 1 ? vec4(fragColor.a) : hides(fragColor.rgb, fragColor.a);
     if (odd == ivec2(0)) return;
     bool bright = high.r > 0.1;
     if (any(greaterThan(shown(high) - shown(low), vec4(bright ? 0.04 : 0.08)))

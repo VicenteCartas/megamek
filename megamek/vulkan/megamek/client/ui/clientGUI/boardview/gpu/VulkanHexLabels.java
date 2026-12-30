@@ -162,7 +162,7 @@ final class VulkanHexLabels {
         smallest = Math.min(smallest, Math.min(size, fitted));
         int contrast = BoardHexLabels.contrast(tile, label.argb(), wireframe);
         int ink = contrast == 2 ? label.argb() | 0xffffff : label.argb();
-        int sample = contrast == 1 ? at.getY() * board.scene().width() + at.getX() + 1 : 0;
+        int sample = contrast == 1 && !tactical ? at.getY() * board.scene().width() + at.getX() + 1 : 0;
         lines.add(new Line(label.elevation() > 0, tile.elevation() + label.elevation(), fitted,
               x - text.width() * scale * .5f, -baseline + (label.fromTop() ? cap * scale : 0), scale, ink, sample,
               BoardHexLabels.headroom(tile, label), text,

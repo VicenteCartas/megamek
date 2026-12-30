@@ -3,6 +3,7 @@
 layout(push_constant) uniform Light { layout(offset=64) vec3 u_light; };
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 layout(location = 0) out vec4 fragColor;
+// EFFECT_COVER
 layout(location=0) in vec2 v_uv;
 layout(location=1) in vec2 v_effect;
  // The terrain's linear daylight, shaded before the shared atmosphere composite.
@@ -82,4 +83,5 @@ void main() {
     alpha *= v_effect.y;
     if (alpha < .002) discard;
     fragColor = vec4(shoulder(color), alpha);
+    cover = vec4(brightest(fragColor.rgb), 1.0, 0.0, alpha);
 }

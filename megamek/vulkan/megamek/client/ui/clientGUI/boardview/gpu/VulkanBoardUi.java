@@ -197,7 +197,7 @@ final class VulkanBoardUi implements AutoCloseable {
         } else if (labels != null && !projected.empty()) {
             labels.clear(projected);
         }
-        board.ink().labels(batch, target, !projected.empty() && !camera.tactical());
+        board.ink().labels(batch, target, !projected.empty());
         int w = target.width(), h = target.height();
         if (printLayer != null) { printLayer.clear(); }
         if (battle != null && battle.print != null && battle.ui instanceof GpuMapHud hud) {
@@ -498,7 +498,11 @@ final class VulkanBoardUi implements AutoCloseable {
         } else if (projection != null) {
             outline.draw(cmd, target, projection, 1, 1, 1, GpuHexHover.HOVER_OCCLUDED_ALPHA);
         }
-        if (batch != null) { batch.draw(cmd, target, view.board() == null ? null : view.board().ink().inverse()); }
+        if (batch != null) {
+            var ink = view.board() == null ? null : view.board().ink();
+            if (ink == null) { batch.draw(cmd, target); }
+            else { batch.draw(cmd, target, ink.inverse(), ink.cover()); }
+        }
         if (battle != null && battle.ui instanceof GpuMapHud hud && battle.editor == null) {
             if (card.isEmpty()) { hud.previewCard(0, 0, 0, 0); }
             else { hud.previewCard(map.left(), target.height() - map.bottom(), map.width(), map.height()); }

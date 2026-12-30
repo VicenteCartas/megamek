@@ -1,5 +1,6 @@
 #version 450
 layout(location = 0) out vec4 fragColor;
+// EFFECT_COVER
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 // An illumination round's flare (a star shell), after the 2D board's flare: a white-hot point with a starburst of
 // thin rays inside a soft rose halo, trailing a pale smoke wisp (its parachute is a 3D canopy, GpuFlareCanopies).
@@ -33,4 +34,5 @@ void flare() {
 void main() {
     flare();
     fragColor = vec4(fragColor.rgb * fragColor.a, v_effect.x > 3.5 ? fragColor.a : 0.0);
+    cover = hides(fragColor.rgb, fragColor.a);
 }
