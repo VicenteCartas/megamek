@@ -1140,6 +1140,8 @@ final class VulkanProps {
         private final boolean junctions;
         private final Map<Component, VulkanModel.Parts> retained;
         private final Map<Component, VulkanModel.Parts> parts = new LinkedHashMap<>();
+        /** By hex, what the roofs of whole buildings carry ({@link RoofPlan}). */
+        private final Map<Coords, RoofPlan.Roof> roofs = new HashMap<>();
         private BoardKitGeometry geometry;
 
         Building(KitKey key) {
@@ -1152,9 +1154,15 @@ final class VulkanProps {
 
         void add(BoardScene scene, BoardScene.Tile tile, BoardScene.Feature feature, KitDoors.Layout doors) {
             int height = Math.round(feature.height());
-            var recipe = GpuBuilding.recipe(kit, junctions, height, ConnectedKit.reach(scene, tile, height),
-                  GpuBuilding.seed(tile, feature), tile.cover().interiors(), HexAppearance.steppedBuilding(tile.appearance()),
-                  ConnectedKit.corners(scene, tile), doors, feature.ruin());
+            int[] reach = ConnectedKit.reach(scene, tile, height);
+            long seed = GpuBuilding.seed(tile, feature);
+            boolean stepped = HexAppearance.steppedBuilding(tile.appearance());
+            if (kit.plan() != null && !roofs.containsKey(tile.coords())) {
+                roofs.putAll(kit.plan().lay(scene, tile, feature.asset(), kit.doors().square()));
+            }
+            var recipe = GpuBuilding.recipe(kit, junctions, height, reach, seed, tile.cover().interiors(), stepped,
+                  ConnectedKit.corners(scene, tile), doors, feature.ruin(),
+                  kit.plan() == null ? kit.roof(height, reach, 0, stepped, seed) : roofs.get(tile.coords()));
             if (HexAppearance.cleanRoof(tile.appearance())) { recipe = recipe.cleanRoof(); }
             int last = Math.min(2, kit.lods().size() - 1);
             for (int first = 0; first <= last; ) {

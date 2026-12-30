@@ -72,8 +72,8 @@ final class GeneratedKit {
             var bays = JSON.treeToValue(chosen, BayKit.Spec.class);
             var storeys = new ConcurrentHashMap<String, BayKit.Storey>();
             List<RigidGlb.Data> lods = BayKit.lods(bays, modelled, square, name, footprintScale, storeys);
-            return seated(ConnectedKit.load(List.copyOf(lods)).withDoors(new KitDoors.Frame(square, bays.bandEnd(), footprintScale,
-                  bays.cornerRadius(), bays.cornerSegments(), bays.largeDoor(), modelled, Map.copyOf(storeys))));
+            return seated(ConnectedKit.load(List.copyOf(lods)).with(new KitDoors.Frame(square, bays.bandEnd(), footprintScale,
+                  bays.cornerRadius(), bays.cornerSegments(), bays.largeDoor(), modelled, Map.copyOf(storeys)), bays.plan()));
         } catch (IOException | RuntimeException failure) {
             throw new IllegalArgumentException("Cannot read building kit " + spec + ": " + failure.getMessage(), failure);
         }
@@ -171,7 +171,7 @@ final class GeneratedKit {
     private static JsonNode chosen(File spec, String variant) throws IOException {
         if (variant != null && variant.endsWith(TURRET)) {
             var deck = (ObjectNode) resolved(JSON.readTree(spec), variant.substring(0, variant.length() - TURRET.length()), false);
-            deck.remove("fittings");
+            deck.remove(List.of("fittings", "plan"));
             return deck;
         }
         boolean vaulted = variant != null && variant.endsWith(TilesetScenery.VAULTED);
@@ -190,7 +190,7 @@ final class GeneratedKit {
             seated.replaceAll((role, z) -> role.startsWith("roof") ? 0f : z);
             return Map.copyOf(seated);
         }).toList();
-        return new ConnectedKit.Kit(kit.lods(), kit.pieces(), kit.parts(), kit.roles(), kit.symmetric(), grounds, kit.doors());
+        return new ConnectedKit.Kit(kit.lods(), kit.pieces(), kit.parts(), kit.roles(), kit.symmetric(), grounds, kit.doors(), kit.plan());
     }
 
     /**
@@ -207,7 +207,7 @@ final class GeneratedKit {
      * file's {@code shared} under the variant's own fields (objects key by key, anything else replaced; a role's object
      * in {@code shared} under each of that role's runs); its storeys' runs and its roof's as {@code modules}, a run's
      * {@code far} as its second level of detail; the roof it names among the file's {@code roofs}
-     * ({@code vaulted}: its other one, where it names one); its fittings for both footprints, none under a vault;
+     * ({@code vaulted}: its other one, where it names one); its fittings for both footprints or its plan, none under a vault;
      * colours as linear tints.
      */
     static JsonNode resolved(JsonNode file, String name, boolean vaulted) {
@@ -231,6 +231,7 @@ final class GeneratedKit {
         }
         ObjectNode roof = file.get("roofs").get(named.asText()).deepCopy();
         JsonNode fittings = result.remove("fittings");
+        if (roof.has("vault")) { result.remove("plan"); }
         if (fittings != null && !roof.has("vault")) {
             // One list of layouts where both footprints lay the same.
             result.set("fittings", fittings.isArray()
@@ -375,26 +376,33 @@ final class GeneratedKit {
     }
 
     /**
-     * What stands on a kit's flat roofs: its {@code layouts} on the {@code deck} of each level of detail, each a node
-     * {@code fit-N} apart from the roof's pieces, which the runtime turns to the way the building runs
-     * ({@link ConnectedKit#placements}). {@code across}, {@code along}: how far the layout moves in on a compact building
-     * by itself (its {@code -alone} twin), its pieces keeping their own size.
+     * What stands on a kit's flat roofs: its {@code layouts} by name on the {@code deck} of each level of detail, each a
+     * node {@code fit-<name>} apart from the roof's pieces, which the runtime turns to the way the building runs
+     * ({@link ConnectedKit#placements}). {@code across}, {@code along}: how far the layouts named {@code alone} move in on
+     * a compact building by itself, their pieces keeping their own size.
      */
-    record Equipment(List<Map<String, List<double[]>>> layouts, IntToDoubleFunction deck, double across, double along) {
-        static final Equipment NONE = new Equipment(List.of(), null, 1, 1);
+    record Equipment(Map<String, Map<String, List<double[]>>> layouts, IntToDoubleFunction deck, double across, double along) {
+        static final Equipment NONE = new Equipment(Map.of(), null, 1, 1);
 
-        /** {@code halfLength}: the lone hex's, against which a compact building's outline is measured. */
-        static Equipment of(BayKit.Fittings fittings, boolean square, IntToDoubleFunction deck, float footprintScale,
-              double halfLength) {
-            return fittings == null ? NONE : new Equipment(fittings.of(square), deck, footprintScale,
+        /**
+         * The {@code fittings} each hex picks from, by number and again for a lone hex ({@code N-alone}), or the
+         * {@code plan}'s. {@code halfLength}: the lone hex's, against which a compact building's outline is measured.
+         */
+        static Equipment of(BayKit.Fittings fittings, RoofPlan plan, boolean square, IntToDoubleFunction deck,
+              float footprintScale, double halfLength) {
+            if (fittings == null && plan == null) { return NONE; }
+            Map<String, Map<String, List<double[]>>> layouts = plan == null ? new LinkedHashMap<>() : plan.layouts();
+            for (int k = 0; plan == null && k < fittings.of(square).size(); k++) {
+                layouts.put(String.valueOf(k), fittings.of(square).get(k));
+                layouts.put(k + "-alone", fittings.of(square).get(k));
+            }
+            return new Equipment(layouts, deck, footprintScale,
                   KitOutline.loneHalfLength(square, footprintScale) / halfLength);
         }
 
         private void build(Map<String, GeneratedMesh> nodes, String kit, List<ModelData> modelled, int lod) {
-            for (int k = 0; k < layouts.size(); k++) {
-                nodes.put(kit + "-fit-" + k, build(modelled, lod, layouts.get(k), 1, 1));
-                nodes.put(kit + "-fit-" + k + "-alone", build(modelled, lod, layouts.get(k), across, along));
-            }
+            layouts.forEach((name, layout) -> nodes.put(kit + "-fit-" + name, name.contains("alone")
+                  ? build(modelled, lod, layout, across, along) : build(modelled, lod, layout, 1, 1)));
         }
 
         private GeneratedMesh build(List<ModelData> modelled, int lod, Map<String, List<double[]>> layout, double across,

@@ -3,7 +3,6 @@ package megamek.client.ui.clientGUI.boardview.gpu;
 
 import java.io.File;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -55,7 +54,7 @@ final class ConnectedKit {
         return role.startsWith("base") || role.startsWith("single");
     }
     private static final Pattern TAG = Pattern.compile("-(link|end)-(" + DIRECTION + ")");
-    private static final Pattern JUNCTION = Pattern.compile(".*-(junction-[0-9]+|fill|sill|crown|closed-[1-9][0-9]*-(?:valley|wall)|aol(-[0-5])?|fit-[0-9]+(-alone)?)");
+    private static final Pattern JUNCTION = Pattern.compile(".*-(junction-[0-9]+|fill|sill|crown|closed-[1-9][0-9]*-(?:valley|wall)|aol(-[0-5])?|fit-[a-z0-9-]+)");
     private static final Pattern LAYOUT = Pattern.compile(".*-fit-[0-9]+");
     /**
      * In {@link #junctions}' roof row: the corner lies inside the building, where this hex and both hexes round it
@@ -109,16 +108,31 @@ final class ConnectedKit {
      * near level's; {@code parts}: each level of detail's ({@link #parts}). {@code grounds}: per level of detail, each
      * role's lowest point over its core and all its tagged pieces, the height it stands on (a generated bays kit's roofs
      * stand at their 0 instead: GeneratedKit#seated). {@code doors}: what a generated kit's large doors need of it
-     * ({@link KitDoors}); null for a kit read from a GLB, which has none.
+     * ({@link KitDoors}); null for a kit read from a GLB, which has none. {@code plan}: what a whole building's roof
+     * carries, in place of each hex's own equipment; null for none.
      */
     record Kit(List<RigidGlb.Data> lods, List<Piece> pieces, List<Parts> parts, Map<String, String> roles,
-          boolean symmetric, List<Map<String, Float>> grounds, KitDoors.Frame doors) {
-        Kit withDoors(KitDoors.Frame doors) { return new Kit(lods, pieces, parts, roles, symmetric, grounds, doors); }
+          boolean symmetric, List<Map<String, Float>> grounds, KitDoors.Frame doors, RoofPlan plan) {
+        Kit with(KitDoors.Frame doors, RoofPlan plan) { return new Kit(lods, pieces, parts, roles, symmetric, grounds, doors, plan); }
 
-        /** What a hex's roof carries: one of the kit's layouts of roof equipment (GeneratedKit.Equipment), either way round. */
-        int fitting(long seed) {
+        /**
+         * What a hex's roof carries by itself: one of the kit's layouts of roof equipment (GeneratedKit.Equipment), along
+         * its building either way round. Under a plan ({@link RoofPlan#lay}) only a lone hex has any of its own.
+         */
+        RoofPlan.Roof roof(int height, int[] reach, int steps, boolean stepped, long seed) {
+            int links = 0, level = capped(this, stepped) ? 0 : height - 1;
+            for (int direction = 0; direction < 6; direction++) {
+                if (reach[(direction + steps) % 6] > level) { links |= 1 << direction; }
+            }
+            // A Square building always stands along the column.
+            int way = doors != null && doors.square() ? 0 : way(links);
+            if (plan != null) { return links == 0 ? plan.alone(seed) : new RoofPlan.Roof(way % 3, List.of()); }
             int layouts = parts.getFirst().layouts;
-            return layouts == 0 ? NO_FITTING : new SplittableRandom(seed ^ 0x526F6F66L).nextInt(2 * layouts);
+            if (layouts == 0) { return new RoofPlan.Roof(-1, List.of()); }
+            int fitting = new SplittableRandom(seed ^ 0x526F6F66L).nextInt(2 * layouts);
+            // Either way round, its layout fits.
+            return new RoofPlan.Roof(-1, List.of(new RoofPlan.Fitting(fitting / 2 + (Arrays.stream(reach).allMatch(arm -> arm == 0) ? "-alone" : ""),
+                  way + 3 * (fitting % 2))));
         }
 
         ModelNode node(int lod, String id) {
@@ -297,7 +311,7 @@ final class ConnectedKit {
             });
             grounds.add(Map.copyOf(ground));
         }
-        return new Kit(data, pieces, List.copyOf(indexed), Map.copyOf(roles), symmetric, List.copyOf(grounds), null);
+        return new Kit(data, pieces, List.copyOf(indexed), Map.copyOf(roles), symmetric, List.copyOf(grounds), null, null);
     }
 
     private static Set<String> signature(List<Piece> pieces) {
@@ -533,21 +547,24 @@ final class ConnectedKit {
 
     /** Follow the same two-way links as the facade. A damaged wing cuts power even beyond the edited chunk. */
     static void blackout(BoardScene scene, BoardScene.Tile start, BitSet dark) {
-        int first = scene.index(start.coords());
-        if (dark.get(first)) { return; }
-        dark.set(first);
-        if (start.cover().exits() == 0) { return; }
-        var queue = new ArrayDeque<BoardScene.Tile>();
-        queue.add(start);
-        while (!queue.isEmpty()) {
-            var tile = queue.remove();
+        connected(scene, start, dark, (tile, direction, neighbor) -> (tile.cover().exits() & 1 << direction) != 0
+              && back(scene, tile, direction) && neighbor.building());
+    }
+
+    /** Whether a building goes on across a hexside. */
+    interface Joint { boolean joins(BoardScene.Tile tile, int direction, BoardScene.Tile neighbor); }
+
+    /** Adds {@code start} and every hex its building reaches across joints to {@code seen}, by board index. */
+    static void connected(BoardScene scene, BoardScene.Tile start, BitSet seen, Joint joint) {
+        List<BoardScene.Tile> open = new ArrayList<>(List.of(start));
+        if (seen.get(scene.index(start.coords()))) { return; }
+        seen.set(scene.index(start.coords()));
+        for (int at = 0; at < open.size(); at++) {
             for (int direction = 0; direction < 6; direction++) {
-                if ((tile.cover().exits() & 1 << direction) == 0 || !back(scene, tile, direction)) { continue; }
-                var neighbor = scene.neighbor(tile, direction);
-                int index = scene.index(neighbor.coords());
-                if (dark.get(index) || !neighbor.building()) { continue; }
-                dark.set(index);
-                queue.add(neighbor);
+                var neighbor = scene.neighbor(open.get(at), direction);
+                if (neighbor == null || seen.get(scene.index(neighbor.coords())) || !joint.joins(open.get(at), direction, neighbor)) { continue; }
+                seen.set(scene.index(neighbor.coords()));
+                open.add(neighbor);
             }
         }
     }
@@ -622,6 +639,13 @@ final class ConnectedKit {
         return neighbor == null || neighbor.cover().structure() == 0 || back(scene, tile, direction);
     }
 
+    /** The directions the structure of {@code tile} opens towards ({@link #opens}). */
+    static int links(BoardScene scene, BoardScene.Tile tile) {
+        int result = 0;
+        for (int direction = 0; direction < 6; direction++) { result |= opens(scene, tile, direction) ? 1 << direction : 0; }
+        return result;
+    }
+
     private static boolean openEnd(BoardScene scene, BoardScene.Tile tile, int height) {
         for (int direction = 0; direction < 6; direction++) {
             if (!opens(scene, tile, direction)) { continue; }
@@ -670,7 +694,8 @@ final class ConnectedKit {
     }
 
     static List<Placement> placements(Kit kit, int lod, int height, int[] reach, int steps, long seed, boolean stepped) {
-        return placements(kit, lod, GpuBuilding.select(kit.roles(), height, seed), reach, steps, stepped, null, kit.fitting(seed));
+        var roof = kit.roof(height, reach, steps, stepped, seed);
+        return placements(kit, lod, GpuBuilding.select(kit.roles(), height, seed, roof), reach, steps, stepped, null, roof.fittings());
     }
 
     /** {@code selected}: the base, the floors and the roof chosen for the levels ({@link GpuBuilding#select}). */
@@ -684,11 +709,8 @@ final class ConnectedKit {
 
     static List<Placement> placements(Kit kit, int lod, List<String> selected, int[] reach, int steps, boolean stepped,
           int[] junctions) {
-        return placements(kit, lod, selected, reach, steps, stepped, junctions, NO_FITTING);
+        return placements(kit, lod, selected, reach, steps, stepped, junctions, List.of());
     }
-
-    /** A roof without its equipment ({@link Kit#fitting}). */
-    static final int NO_FITTING = -1;
 
     /**
      * Whether pieces stand by the ground's connections, the kit's caps closing the links exposed above; else (no caps, or
@@ -696,9 +718,9 @@ final class ConnectedKit {
      */
     static boolean capped(Kit kit, boolean stepped) { return !stepped && kit.pieces().stream().anyMatch(Piece::cap); }
 
-    /** {@code junctions}: {@link #junctions} for the hex, or null for none; {@code fitting}: {@link Kit#fitting}. */
+    /** {@code junctions}: {@link #junctions} for the hex, or null for none; {@code fittings}: the roof's equipment. */
     static List<Placement> placements(Kit kit, int lod, List<String> selected, int[] reach, int steps, boolean stepped,
-          int[] junctions, int fitting) {
+          int[] junctions, List<RoofPlan.Fitting> fittings) {
         var source = kit.lods().get(lod);
         var ground = kit.grounds().get(lod);
         int height = selected.size() - 1;
@@ -807,11 +829,9 @@ final class ConnectedKit {
                 result.add(new Placement(node, roof, height, matrix, node + "@0/" + roof + "-at-" + height + "/"));
             }
         }
-        if (fitting != NO_FITTING) {
-            String node = source.id + "-fit-" + fitting / 2 + (wholeTop && top == 0 ? "-alone" : "");
-            // A Square building always stands along the column. Either way round, its layout fits.
-            int turn = (kit.doors() != null && kit.doors().square() ? 0 : way(top)) + 3 * (fitting % 2);
-            if (kit.node(lod, node).parts.length > 0) { result.add(placed(node, roof, height, ground.get(roof), turn, steps)); }
+        for (var fitting : fittings) {
+            String node = source.id + "-fit-" + fitting.name();
+            if (kit.node(lod, node).parts.length > 0) { result.add(placed(node, roof, height, ground.get(roof), fitting.turn(), steps)); }
         }
         return List.copyOf(result);
     }

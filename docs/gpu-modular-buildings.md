@@ -143,10 +143,16 @@ goes whole, so none of it covers a token.
 Picking keeps one triangle set per LOD0 piece and moves the ray into each placed piece's frame. It does not retain
 expanded triangles for every possible building combination. Picking is independent of the displayed LOD.
 
-What stands on a kit's flat roofs is a node of its own beside the roof's pieces (`-fit-N`, one a layout of the kit's
-`fittings`; `-alone` for a compact lone building, its places moved in and its pieces in their own size).
+What stands on a kit's flat roofs are nodes of their own beside the roof's pieces (`-fit-<name>`, one a layout of the
+kit's `fittings` or `plan`; `alone` in the name for a lone building, on a compact one its places moved in and its pieces
+in their own size). A kit with a plan (the medium, heavy, hardened and Castle Brian buildings) equips a building as a
+whole: `RoofPlan.lay` finds the hexes whose roofs stand level, the way of their longest wall, the arms that bend away from
+it, in each the longest run its way for the main feature and the rows beside it two by two in patches, what stands on
+one between its two rows, one in three bare, alike from each hex; the renderer keeps the result by hex while it
+builds. Every piece lies on its own hex, so a hex that falls (`VulkanFalls`, before any new terrain) changes nothing
+beside it. Hexes with objects placed by hand and roofs set to `clean` carry nothing.
 `ConnectedKit.placements` turns it the way the building runs (`way`: through the hex where it can, else to its first
-neighbour), either way round, by the hex's seed (`Kit.fitting`). Before, a layout was built into the roof piece and
+neighbour), either way round, by the hex's seed (`Kit.roof`). Before, a layout was built into the roof piece and
 stood the same way on every hex, whichever way the building ran, and a turned corner piece carried it along.
 
 A unit on a generated kit's roof is drawn on the roof's own surface (`GpuTerrain#roofLift`, `GpuBuilding.Assembly#roof`

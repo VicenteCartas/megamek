@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 import megamek.common.Configuration;
 import megamek.common.board.BuildingInteriors;
@@ -19,14 +20,14 @@ final class GpuBuilding {
 
     /**
      * {@code junctions}: {@link ConnectedKit#junctions} where the kit holds them, else empty. {@code doors}: the hex's
-     * large doors, bays blocked by terrain and damaged walls. {@code fitting}: {@link ConnectedKit.Kit#fitting}.
+     * large doors, bays blocked by terrain and damaged walls. {@code fittings}: the roof's equipment.
      */
     record Recipe(List<String> modules, List<Integer> reach, BuildingInteriors interiors, boolean stepped,
-          List<Integer> junctions, KitDoors.Layout doors, int fitting) {
+          List<Integer> junctions, KitDoors.Layout doors, List<RoofPlan.Fitting> fittings) {
         boolean brokenRoof() { return doors.damage() != null; }
 
         /** The same building with nothing on its roof ({@link megamek.common.board.HexAppearance#CLEAN_ROOF}). */
-        Recipe cleanRoof() { return new Recipe(modules, reach, interiors, stepped, junctions, doors, ConnectedKit.NO_FITTING); }
+        Recipe cleanRoof() { return new Recipe(modules, reach, interiors, stepped, junctions, doors, List.of()); }
 
         int floors() { return interiors == BuildingInteriors.NO_FLOORS ? 1 : modules.size() - 1; }
     }
@@ -132,6 +133,12 @@ final class GpuBuilding {
         return megamek.common.board.BuildingVolumes.select(parts.keySet(), levels, seed);
     }
 
+    /** The same with the run of the roof that lies the building's way ({@link RoofPlan.Roof}). */
+    static List<String> select(Map<String, String> parts, int levels, long seed, RoofPlan.Roof roof) {
+        var result = select(parts, levels, seed);
+        return roof.way() < 0 ? result : Stream.concat(result.subList(0, levels).stream(), Stream.of("roof" + roof.way())).toList();
+    }
+
     static boolean hasJunctions(ConnectedKit.Kit kit) {
         for (var node : kit.lods().getFirst().nodes) {
             String id = node.id;
@@ -143,6 +150,14 @@ final class GpuBuilding {
     /** Choose the modules and connected corners before either renderer places the kit. */
     static Recipe recipe(ConnectedKit.Kit kit, boolean hasJunctions, int levels, int[] reach, long seed,
           BuildingInteriors policy, boolean stepped, int[] corners, KitDoors.Layout doors, BoardScene.Ruin ruin) {
+        return recipe(kit, hasJunctions, levels, reach, seed, policy, stepped, corners, doors, ruin,
+              kit.roof(levels, reach, 0, stepped, seed));
+    }
+
+    /** {@code roof}: for a hex of a building whose kit has a plan ({@link RoofPlan#lay}). */
+    static Recipe recipe(ConnectedKit.Kit kit, boolean hasJunctions, int levels, int[] reach, long seed,
+          BuildingInteriors policy, boolean stepped, int[] corners, KitDoors.Layout doors, BoardScene.Ruin ruin,
+          RoofPlan.Roof roof) {
         // Pieces stand by the ground's connections where the kit caps the links above.
         boolean capped = ConnectedKit.capped(kit, stepped);
         List<Integer> junctions = corners == null || !hasJunctions ? List.of()
@@ -152,8 +167,8 @@ final class GpuBuilding {
         } else if (ruin != BoardScene.Ruin.NONE) {
             doors = new KitDoors.Layout(doors.doors(), doors.blocks(), BuildingDamage.of(levels, reach, capped, seed, ruin));
         }
-        return new Recipe(select(kit.roles(), levels, seed), Arrays.stream(reach).boxed().toList(), policy, stepped,
-              junctions, doors, kit.fitting(seed));
+        return new Recipe(select(kit.roles(), levels, seed, roof), Arrays.stream(reach).boxed().toList(), policy, stepped,
+              junctions, doors, roof.fittings());
     }
 
     static List<ConnectedKit.Placement> placements(ConnectedKit.Kit kit, Recipe recipe, int lod) {
@@ -165,7 +180,7 @@ final class GpuBuilding {
     static List<ConnectedKit.Placement> modules(ConnectedKit.Kit kit, Recipe recipe, int lod) {
         return ConnectedKit.placements(kit, lod, recipe.modules(), recipe.reach().stream().mapToInt(Integer::intValue).toArray(),
               0, recipe.stepped(), recipe.junctions().isEmpty() ? null : recipe.junctions().stream().mapToInt(Integer::intValue).toArray(),
-              recipe.fitting());
+              recipe.fittings());
     }
 
     private static void require(boolean condition, String message) {

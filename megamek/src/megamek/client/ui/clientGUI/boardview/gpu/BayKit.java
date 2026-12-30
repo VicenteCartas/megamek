@@ -36,14 +36,14 @@ final class BayKit {
      * and by role (base, floor and roof modules, in the order the runtime picks from) the module's runs, one per level of
      * detail (the last for any further). Facade thickness belongs to the authored panels, including their recesses.
      * Convex corners round to {@code cornerRadius} in {@code cornerSegments} facets (0: square). A kit with
-     * {@code fittings} on its roofs is not turned: its pieces stand in all six corners, each side with bays of its own.
+     * {@code fittings} or a {@code plan} ({@link RoofPlan}) on its roofs is not turned: its pieces stand in all six corners, each side with bays of its own.
      * With {@code varyBays} a wall may hold a bay fewer or more than the nearest count, by its place ({@link #scale}). {@code largeDoor}: its large doors' look
      * ({@link KitDoors.Style}; a plain steel door without). With {@code hull}, its far levels are closed outer hulls
      * (tools/buildings/far_levels.py): past the near level it lays no roof body, which nothing shows there.
      */
     record Spec(String name, String style, String pieces, List<double[]> lone, double bandEnd, Slab roof, Slab floors,
                 Sidewalk sidewalk, Map<String, List<Run>> modules, double cornerRadius, int cornerSegments,
-                Fittings fittings, boolean varyBays, KitDoors.Style largeDoor, boolean hull) { }
+                Fittings fittings, RoofPlan plan, boolean varyBays, KitDoors.Style largeDoor, boolean hull) { }
 
     /**
      * The roofs' fittings by footprint: the layouts a hex picks from, each naming pieces of the pieces GLB and where each
@@ -235,7 +235,7 @@ final class BayKit {
         return GeneratedKit.lods(name, square, modelled, List.copyOf(spec.modules().keySet()), pieces, boardUVs,
               (role, piece, lod, node) -> twins(spec, modelled, role, piece, lod, square, footprintScale, node, storeys),
               spec.roof().aviationLights() ? spec.roof()::height : null,
-              GeneratedKit.Equipment.of(spec.fittings(), square, spec.roof()::height, footprintScale, halfLength));
+              GeneratedKit.Equipment.of(spec.fittings(), spec.plan(), square, spec.roof()::height, footprintScale, halfLength));
     }
 
     /**
@@ -395,8 +395,10 @@ final class BayKit {
         // Seams part a roof's modules: each module's slab textured along it, not on the board's axes.
         double[] along = seamed ? axis(square, piece) : null;
         // Any other roof's deck runs along the building, as a real roof's courses follow its eaves: each run on its part.
-        List<Barrel> courses = top && !seamed && !crown && slab.way() == null ? barrels(square, piece) : null;
-        double[] way = slab.way() == null ? NO_WAY : slab.way();
+        // Under a plan one way over a whole building, which picks the run of its way (RoofPlan.Roof).
+        double[] set = top && spec.plan() != null ? towards(Integer.parseInt(role.substring(4))) : slab.way();
+        List<Barrel> courses = top && !seamed && !crown && set == null ? barrels(square, piece) : null;
+        double[] way = set == null ? NO_WAY : set;
         Trench trench = top ? slab.trench() : null;
         // A far hull hides its roof's body.
         boolean hidden = spec.hull() && lod > 0;
@@ -428,7 +430,8 @@ final class BayKit {
                 } else {
                     flat(result, board(slab.material()) + GeneratedMesh.BUILDING_FLOOR, part, height, slab.repeat(), null);
                 }
-                if (top && !hidden) { result.slab(GeneratedMesh.BUILDING_BODY, part, height - (trench == null ? 1.2 : trench.depth()), height, false); }
+                // Its sides end a hair under the deck: level with it, they show as dots in the joint with the next part's or hex's.
+                if (top && !hidden) { result.slab(GeneratedMesh.BUILDING_BODY, part, height - (trench == null ? 1.2 : trench.depth()), height - .05, false); }
                 // A glass roof's underlay: the biodome's planted bed, which the sun lights through the glass.
                 if (top && slab.underlay()) { flat(result, board(BoardMultiHexBuilding.GARDEN), part, height - .3, 24, null); }
             }
@@ -1086,7 +1089,7 @@ final class BayKit {
      * Whether the kit's Angled corner pieces are built once and turned by the runtime: not where a vault lies along its
      * hex's column, nor where a roof carries fittings, whose kits give each side of a hex bays of its own.
      */
-    private static boolean turned(Spec spec) { return spec.fittings() == null && spec.roof().vault() == null; }
+    private static boolean turned(Spec spec) { return spec.fittings() == null && spec.plan() == null && spec.roof().vault() == null; }
 
     /**
      * How far a piece's column reaches each side of its middle line: half a hexside, or a lone hex's half width, out to
