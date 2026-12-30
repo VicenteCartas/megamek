@@ -470,16 +470,18 @@ final class VulkanBoardLoop {
         while (poll(view)) {
             var preferences = source.uiPreferences();
             float preference = preferences.scale();
-            double animationRate = !held && timeline.playback.clockRunning() ? timeline.history.speed().rate : 0;
+            double animationRate = timeline.playback.clockRunning() ? timeline.history.speed().rate : 0;
             float elapsed = view.update(preference, animationRate);
             if (host != null && shown == 0 && first) { camera.enter(installed); }
             boolean checkArtwork = host != null && host.droppedArtDue();
-            // A late terrain job holds only the impact checkpoint. Camera controls and presentation continue.
+            // A late terrain job holds only the queue. Camera controls, presentation and blasts already going off continue.
             // Apply the held impact on its new meshes before taking another playback event.
             if (!held && !(first && timeline.busy())) {
                 var ground = installed;
                 timeline.take(source, first ? 0 : elapsed, !update.live() ? null : scene ->
                       sameTerrain(timeline.fallen(ground, board.falls()::falls), scene) || update.built(scene));
+            } else if (held) {
+                timeline.linger(board, elapsed);
             }
             if (source.isClosed()) { return false; }
             var battle = withHud ? view.ui().battle(view, source, timeline.history, host) : null;

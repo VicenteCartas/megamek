@@ -257,6 +257,30 @@ class BoardScorchTest {
         assertSame(source.tiles(), dressing.apply(source, damage).tiles());
     }
 
+    /** A nuclear strike's scorch burns nothing that the terrain prepared ahead of it did not already lack. */
+    @Test
+    void aStrikeGoesOffOnGroundPreparedWithoutWhatItsScorchBurns() {
+        var source = BoardScenes.scene(at -> BoardScenes.tile(at, BoardScene.Surface.GRASS, 0, -1, 0));
+        var strike = new BoardScene.Detonation(new megamek.common.NuclearDetonation(UUID.randomUUID(), 0, TARGET, 0, 100, 40, 3, 0),
+              List.of(), List.of(), null);
+        var damage = new GpuGroundDamage();
+        var dressing = new GpuGroundDamage.Dressing();
+        damage.update(source, 256);
+        dressing.apply(source, damage);
+        damage.await(source, strike);
+        assertTrue(damage.incomingLast() && !damage.incoming().isEmpty() && damage.incoming().size() < source.tiles().size());
+        var forecast = dressing.forecast();
+        var prepared = forecast.apply(source, damage, damage.incoming()).tiles();
+        assertFalse(forecast.released(damage));
+
+        damage.await(source, (BoardScene.Detonation) null);
+        assertTrue(forecast.released(damage));
+        assertSame(prepared, forecast.apply(source, damage).tiles());
+        damage.scorch(GpuArtilleryBlast.scorch(strike.result()));
+        assertTrue(forecast.late(damage));
+        assertSame(prepared, forecast.apply(source, damage).tiles(), "No second board");
+    }
+
     /** Level ground under the whole board. */
     private static BoardTacticalGeometry.Surface levelGround() {
         float reach = BoardGeometry.height() * 40;

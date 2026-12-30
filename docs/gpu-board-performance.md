@@ -3203,8 +3203,9 @@ playback's terrain-release point, the same job can publish. It neither predicts 
 creates a separate speculative cache. Pause retains the old visible ground; skip releases the resolved result; board
 replacement disposes the pending job. A scheduled detonation has only a 50 ms contact lead-in, so it provides almost
 no opportunity to hide seconds of work. Fired rounds with travel time provide a useful preparation window. If geometry
-is not ready at impact, the existing installed terrain remains until the job completes; an instant handoff is not
-guaranteed for every blast.
+is not ready, the attack waits just before its first hit with the installed terrain (`UnitPlayback.terrainReady`), while
+the queue goes on taking packets and earlier blasts play on (`VulkanPlayback.linger` where the loop itself holds the
+queue); an instant handoff is not guaranteed for every blast, but none stands still in its middle.
 
 Validation records under `work/urbanruins-profile/runs`:
 

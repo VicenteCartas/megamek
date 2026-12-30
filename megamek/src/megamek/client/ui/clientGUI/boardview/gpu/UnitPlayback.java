@@ -61,6 +61,10 @@ final class UnitPlayback {
     private double combatSeconds, combatDuration, combatContact;
     /** When the terrain the action changed shows its change: its contact, or a fuel-air round's ignition after it. */
     private double combatTerrainRelease;
+    /** Whether the board that shows {@link #preparingTerrain} is at hand; a strike waits for it before it lands. */
+    java.util.function.BooleanSupplier terrainReady = () -> true;
+    /** How far before its next hit a strike waits for its board, in playback seconds. */
+    private static final double TERRAIN_WAIT_SECONDS = 1e-4;
     private BoardScene volleyScene;
     private UnitConversion conversion;
     private UnitAttachmentMotion attachment;
@@ -277,7 +281,7 @@ final class UnitPlayback {
                     combatSeconds = 0;
                     // One of a chain goes off as it starts, on its cause's front (#chained); any other after a moment.
                     boolean chain = detonation.cause() != null && chainFlashes.containsKey(detonation.cause().id());
-                    combatContact = chain ? 0 : DETONATION_CONTACT_SECONDS;
+                    combatContact = chain ? 10 * TERRAIN_WAIT_SECONDS : DETONATION_CONTACT_SECONDS;
                     combatTerrainRelease = combatContact;
                     combatDuration = chained(detonation, chain);
                     detonationStarted = false;
@@ -312,6 +316,15 @@ final class UnitPlayback {
                       : conversion != null ? UnitConversion.DURATION_SECONDS - conversion.seconds
                       : motion == null ? combatDuration - combatSeconds : motion.remainingSeconds();
                 double step = Math.min(remaining, Math.max(0, left) / speed.rate);
+                boolean lands = striking() && beforeTerrainRelease();
+                if (lands) {
+                    double contact = nextContact();
+                    if (combatSeconds + step * speed.rate + 1e-7 >= contact && !terrainReady.getAsBoolean()) {
+                        // The ground it changes is still being built. It waits before it lands, never in the middle of a
+                        // blast, while the queue goes on taking what the game sends and earlier blasts play on.
+                        step = remaining = Math.max(0, contact - TERRAIN_WAIT_SECONDS - combatSeconds) / speed.rate;
+                    }
+                }
                 if (active instanceof BoardScene.AttachmentChange) {
                     attachment.seconds = Math.min(attachment.duration(),
                           attachment.seconds + (float) (step * speed.rate));
@@ -335,7 +348,7 @@ final class UnitPlayback {
                     }
                     bringingDown().filter(shot -> combatSeconds + 1e-7 >= shot.terrainSeconds()).forEach(this::strike);
                     collectFalls();
-                    applySceneUpdates();
+                    applySceneUpdates(lands);
                     if (attachment != null) {
                         attachment.seconds = (float) Math.min(attachment.duration(), combatSeconds - attachmentStart);
                     }
@@ -920,6 +933,16 @@ final class UnitPlayback {
         return Math.min(release, combatDuration);
     }
 
+    /** Whether attacks or a detonation play: their blasts run on whatever the terrain does. */
+    private boolean striking() { return attack != null || active instanceof BoardScene.Detonation; }
+
+    /** The next hit of the volley under way, or the moment its terrain shows if none is left before that. */
+    private double nextContact() {
+        return Math.min(combatTerrainRelease, attacks.stream().filter(shot -> shot.cause == null)
+              .mapToDouble(shot -> shot.delay + shot.contactSeconds).filter(contact -> contact > combatSeconds + 1e-7)
+              .min().orElse(combatTerrainRelease));
+    }
+
     private boolean beforeTerrainRelease() {
         return attack == null && !(active instanceof BoardScene.Detonation) && !(active instanceof BoardScene.TileTransition)
               || combatSeconds + 1e-7 < combatTerrainRelease;
@@ -928,11 +951,11 @@ final class UnitPlayback {
     /**
      * Resolved terrain may prepare during travel; the presentation checkpoint still releases it only at impact. So may
      * the terrain without the structures a move brings down as it ends (GpuBoardSource#stepsOnto), while its unit
-     * walks: a bridge's span falls only once the terrain shows it gone.
+     * walks: a bridge's span falls only once the terrain shows it gone. A change that arrives while a strike plays on
+     * waits for its board as well (#applySceneUpdates).
      */
     BoardScene preparingTerrain() {
-        if (completed) { return null; }
-        if (active instanceof BoardScene.Movement) {
+        if (active instanceof BoardScene.Movement && !completed) {
             if (!(pending.peekFirst() instanceof BoardScene.TileTransition falling) || falling.collapses().isEmpty()) {
                 return null;
             }
@@ -942,8 +965,7 @@ final class UnitPlayback {
             }
             return null;
         }
-        if (!(active instanceof BoardScene.Combat) && !(active instanceof BoardScene.Detonation)
-              || !beforeTerrainRelease()) { return null; }
+        if (!striking()) { return null; }
         var scene = volleyScene;
         // The release takes every checkpoint that waits behind the volley, and the falls and shoves between them.
         for (var event : pending) {
@@ -951,6 +973,11 @@ final class UnitPlayback {
             else if (!(attack != null && event instanceof BoardScene.Movement move && move.forced())) { break; }
         }
         return scene;
+    }
+
+    /** The detonation under way until it goes off. */
+    BoardScene.Detonation incomingStrike() {
+        return active instanceof BoardScene.Detonation strike && beforeTerrainRelease() ? strike : null;
     }
 
     /**
@@ -1248,8 +1275,14 @@ final class UnitPlayback {
         return falls.stream().anyMatch(fall -> fall.carried(unit));
     }
 
-    /** Checkpoints after an action become visible at arrival/impact, before its recovery or completion hold. */
-    private void applySceneUpdates() {
+    private void applySceneUpdates() { applySceneUpdates(false); }
+
+    /**
+     * Checkpoints after an action become visible at arrival/impact, before its recovery or completion hold. A strike has
+     * waited for its board when it {@code lands} (#advance). One that arrives while it plays on, as the packets of the
+     * phase's end do, waits here for a board that shows it, so the blast and what falls and flies in it never stand still.
+     */
+    private void applySceneUpdates(boolean lands) {
         if (attachment != null && attachment.progress() >= 1 && !attachment.settled) {
             attachment.settled = true;
             if (settledScene != null) {
@@ -1268,6 +1301,7 @@ final class UnitPlayback {
         }
         while (true) {
             if (pending.peekFirst() instanceof BoardScene.SceneUpdate update) {
+                if (!lands && striking() && !terrainReady.getAsBoolean()) { break; }
                 pending.removeFirst();
                 settledScene = update.scene();
                 if (!update.broken().isEmpty()) { brokenTrees.add(update); }
@@ -1331,9 +1365,9 @@ final class UnitPlayback {
         // overlays between events; the final completion hold does not delay their return.
         boolean movementPending = active instanceof BoardScene.Movement && !completed
               || pending.stream().anyMatch(BoardScene.Movement.class::isInstance);
-        // Until the action's terrain change is due (its contact, or a fuel-air round's ignition) the settled scene shows.
-        boolean awaitingAction = active != null && !completed && beforeTerrainRelease()
-              || pending.stream().anyMatch(event -> !(event instanceof BoardScene.SceneUpdate));
+        // Until the action's terrain change is due (its contact, or a fuel-air round's ignition) the settled scene shows,
+        // and while a checkpoint behind it waits for its board.
+        boolean awaitingAction = active != null && !completed && beforeTerrainRelease() || !pending.isEmpty();
         if (awaitingAction) {
             // Review fixtures without checkpoints cannot supply history for their first combat frame.
             if (settledScene == null && !checkpoints && !movementPending) {

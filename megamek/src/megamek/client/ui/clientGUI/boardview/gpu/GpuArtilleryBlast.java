@@ -782,9 +782,18 @@ final class GpuArtilleryBlast {
         for (Blast blast : blasts) {
             if (!nuclear(blast) || blast.scorched || blast.seconds < 0) { continue; }
             blast.scorched = true;
-            receiver.accept(new GpuGroundDamage.Scorch(blast.ground.cpy(), nuclearRadius(blast.nuke),
-                  2 * blast.nuke.craterDepth * BoardGeometry.height()));
+            receiver.accept(scorch(blast.ground.cpy(), blast.nuke));
         }
+    }
+
+    /** The scorch a scheduled strike leaves as it goes off; none by a conventional explosion. */
+    static GpuGroundDamage.Scorch scorch(megamek.common.NuclearDetonation strike) {
+        return strike.kind() == megamek.common.NuclearDetonation.Kind.EXPLOSION ? null
+              : scorch(BoardGeometry.center(strike.coords(), strike.elevation()), strike.stats());
+    }
+
+    private static GpuGroundDamage.Scorch scorch(Vector3 ground, NukeStats nuke) {
+        return new GpuGroundDamage.Scorch(ground, nuclearRadius(nuke), 2 * nuke.craterDepth * BoardGeometry.height());
     }
 
     /**
@@ -796,16 +805,16 @@ final class GpuArtilleryBlast {
     }
 
     /**
-     * The brightest nuclear flash now: blinding within a twentieth of a second, most of it gone in a second as the
-     * fireball takes over, a warm afterglow fading over the next few.
+     * The brightest nuclear flash now: most of it gone in a second as the fireball takes over, a warm afterglow fading
+     * over the next few. It blinds from the strike's very first frame, the one that also brings the changed ground
+     * (UnitPlayback#advance): nothing of the result is to be seen before it.
      */
     Flash flash() {
         Flash brightest = Flash.NONE;
         for (Blast blast : blasts) {
             float seconds = blast.seconds;
             if (!nuclear(blast) || seconds < 0 || seconds > 6) { continue; }
-            float rise = Math.min(1, seconds / .05f), after = Math.max(0, seconds - .05f);
-            float intensity = 6 * rise * (.8f * (float) Math.exp(-after / .18f) + .2f * (float) Math.exp(-after / 1.2f));
+            float intensity = 6 * (.8f * (float) Math.exp(-seconds / .18f) + .2f * (float) Math.exp(-seconds / 1.2f));
             if (intensity > brightest.intensity()) {
                 float radius = nuclearRadius(blast.nuke);
                 brightest = new Flash(intensity, Math.clamp(seconds / 1.2f, 0, 1),

@@ -374,6 +374,74 @@ class UnitPlaybackTest {
               "One of its own waits for the chain's last");
     }
 
+    /**
+     * A strike waits for the board with its crater before it goes off, never after: what the server sends meanwhile gets
+     * into the same board. A change that comes while the blast plays, as the phase's end brings, waits in its turn, and the
+     * blast and the units dying in it play on to their end at their pace. A blast that stood still until the new board was
+     * built was a frozen white screen on a large map.
+     */
+    @Test
+    void aStrikeWaitsForItsBoardBeforeItGoesOffAndNeverStandsStillAfter() {
+        var strike = new megamek.common.NuclearDetonation(UUID.randomUUID(), 0, new Coords(0, 0), 0, 1000, 23, 86, 1);
+        var before = UnitPlaybackFixture.scene(UnitPlaybackFixture.unit(1, 1));
+        List<BoardScene> states = new ArrayList<>();
+        for (int level = -1; level > -4; level--) {
+            states.add(before.withTiles(List.of(BoardScenes.newTile(new Coords(0, 0), level, -1, false, 0, null, List.of(), List.of()))));
+        }
+        var ready = new java.util.concurrent.atomic.AtomicBoolean();
+        var playback = new UnitPlayback();
+        playback.terrainReady = () -> playback.preparingTerrain() == null || ready.get();
+        playback.accept(List.of(new BoardScene.SceneUpdate(before), detonation(strike, null),
+              new BoardScene.SceneUpdate(states.get(0))), states.get(0), ignored -> false);
+        double frame = 1 / 60.0;
+        for (int i = 0; i < 300; i++) { playback.advance(frame, UnitMotion.Speed.NORMAL); }
+        assertTrue(playback.takeDetonations().isEmpty(), "It waits, however long the board takes");
+        assertSame(before.tiles(), playback.present(states.get(0)).tiles());
+        playback.accept(List.of(new BoardScene.SceneUpdate(states.get(1))), states.get(1), ignored -> false);
+        playback.advance(frame, UnitMotion.Speed.NORMAL);
+        assertSame(states.get(1).tiles(), playback.preparingTerrain().tiles(), "The newest state is the one to build");
+        ready.set(true);
+        playback.advance(frame, UnitMotion.Speed.NORMAL);
+        assertEquals(strike, playback.takeDetonations().getFirst().result());
+        assertSame(states.get(1).tiles(), playback.present(states.get(1)).tiles(), "The ground changes with the flash");
+        assertNull(playback.preparingTerrain());
+
+        ready.set(false);
+        playback.accept(List.of(new BoardScene.SceneUpdate(states.get(2))), states.get(2), ignored -> false);
+        double played = 0;
+        while (playback.busy() && played < 30) {
+            assertSame(states.get(1).tiles(), playback.present(states.get(2)).tiles());
+            assertSame(states.get(2).tiles(), playback.preparingTerrain().tiles());
+            playback.advance(frame, UnitMotion.Speed.NORMAL);
+            played += frame * UnitMotion.Speed.NORMAL.rate;
+        }
+        assertEquals(UnitPlayback.duration(strike) + UnitMotion.Speed.NORMAL.rate * .5, played, 1, "The blast played on");
+        assertSame(states.get(2).tiles(), playback.present(states.get(2)).tiles(), "Shown at the latest as the strike ends");
+    }
+
+    /** A volley waits with its board before its first hit, so that none of its blasts stands still for a later one's. */
+    @Test
+    void aVolleyWaitsForItsBoardBeforeItsFirstHit() {
+        var attacker = UnitPlaybackFixture.unit(1, 0);
+        var target = UnitPlaybackFixture.unit(2, 3);
+        var before = UnitPlaybackFixture.scene(attacker, target);
+        var after = before.withTiles(List.of(BoardScenes.newTile(new Coords(0, 0), -1, -1, false, 0, null, List.of(), List.of())));
+        var ready = new java.util.concurrent.atomic.AtomicBoolean();
+        var playback = new UnitPlayback();
+        playback.terrainReady = () -> playback.preparingTerrain() == null || ready.get();
+        List<BoardScene.Animation> events = new ArrayList<>(List.of(new BoardScene.SceneUpdate(before)));
+        for (int shot = 0; shot < 4; shot++) { events.add(UnitPlaybackFixture.attack(attacker, target, ResolvedAttack.Kind.SHOT, true)); }
+        events.add(new BoardScene.SceneUpdate(after));
+        playback.accept(events, after, ignored -> false);
+        for (int i = 0; i < 300; i++) { playback.advance(1 / 60.0, UnitMotion.Speed.NORMAL); }
+        assertEquals(4, playback.attacks().size());
+        assertTrue(playback.attacks().stream().allMatch(shot -> shot.seconds < shot.contactSeconds), "No hit has begun");
+        ready.set(true);
+        playback.advance(3, UnitMotion.Speed.NORMAL);
+        assertSame(after.tiles(), playback.present(after).tiles());
+        assertFalse(playback.busy());
+    }
+
     private static BoardScene.Detonation detonation(megamek.common.NuclearDetonation result,
           megamek.common.NuclearDetonation cause) {
         return new BoardScene.Detonation(result, List.of(), List.of(), cause);

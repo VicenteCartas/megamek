@@ -408,7 +408,11 @@ off.
 
 The client applies authoritative updates immediately. `GpuBoardSource` retains the preceding presentation until END, then
 queues the detonation, one final terrain checkpoint and its visible casualty animations; a nested explosion queues inside
-the enclosing one and plays after it. `UnitPlayback` releases the checkpoint at flash contact. A strike holds its front;
+the enclosing one and plays after it. `UnitPlayback` releases the checkpoint at flash contact, and the strike waits just
+before that for the board that shows it (`UnitPlayback.terrainReady`), never after: packets that arrive meanwhile get into
+the same board, which also lacks what the scorch burns (`GpuGroundDamage.await`), and the flash blinds from its first
+frame. A checkpoint that arrives while the strike plays waits in the queue for its own board, at the latest until the
+strike ends, and the blast, the falls and the deaths run on. A strike holds its front;
 an explosion plays as the hit that set it off ends and holds its front and its falls, or, in a chain, only until its
 front reaches the next tank, which goes off there. No detonation frames, follows or returns the camera: it stays the
 player's. An

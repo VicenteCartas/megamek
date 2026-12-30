@@ -214,6 +214,8 @@ final class GpuGroundDamage {
     /** The dressing those to land next will clear, and whether their volley's terrain change shows as they land. */
     private Set<Coords> incoming = Set.of();
     private boolean incomingLast;
+    /** The detonation whose scorch {@link #incoming} holds, until it goes off ({@link #await}). */
+    private BoardScene.Detonation awaitedStrike;
     /** Blast seconds since the last scorch ({@link #advance}). */
     private float scorchAge;
     private long scorchRevision;
@@ -366,10 +368,13 @@ final class GpuGroundDamage {
      * An area round clears the hexes inside its blast. A nuclear or orbital blast clears hexes touched by the
      * directory texel's bilinear footprint. Direct-fire marks leave the hex's dressing in place.
      */
-    private boolean blasted(BoardScene scene, BoardScene.Tile tile) {
+    private boolean blasted(BoardScene scene, BoardScene.Tile tile) { return blasted(scene, tile, null); }
+
+    /** With the scorch still to come of a blast {@code ahead}, unless null. */
+    private boolean blasted(BoardScene scene, BoardScene.Tile tile, Scorch ahead) {
         if (boardId != scene.boardId() || columns != scene.width() || rows != scene.height()) { return false; }
         if (blastedHexes.contains(tile.coords())) { return true; }
-        if (!scorched || directory.isEmpty()) { return false; }
+        if (!scorched && ahead == null || directory.isEmpty()) { return false; }
         float cx = BoardGeometry.centerX(tile.coords()), cy = -BoardGeometry.centerY(tile.coords());
         float halfWidth = BoardGeometry.width() * .5f + tileWorldSize;
         float halfHeight = BoardGeometry.height() * .5f + tileWorldSize;
@@ -381,7 +386,8 @@ final class GpuGroundDamage {
             for (int x = firstX; x <= lastX; x++) {
                 int key = y * tileColumns + x, address = key % (TILE_SIZE * TILE_SIZE);
                 int pixel = directory.get(key / (TILE_SIZE * TILE_SIZE)).getInt(address * 4);
-                if ((pixel >>> 8 & 255) > 0 && BoardBiome.hexDistance(
+                if (Math.max(pixel >>> 8 & 255, ahead == null ? 0 : ahead.at((x + .5f) * tileWorldSize, (y + .5f) * tileWorldSize)) > 0
+                      && BoardBiome.hexDistance(
                       Math.abs((x + .5f) * tileWorldSize - cx), Math.abs((y + .5f) * tileWorldSize - cy))
                       < tileWorldSize * 1.5f) { return true; }
             }
@@ -401,7 +407,13 @@ final class GpuGroundDamage {
      * A nuclear blast's scorch (GpuArtilleryBlast): Ground Zero at {@code centre}, the blast area's radius and the
      * crater's, in world units.
      */
-    record Scorch(Vector3 centre, float radius, float crater) { }
+    record Scorch(Vector3 centre, float radius, float crater) {
+        /** The byte it leaves at {@code x}, {@code y} from the board's upper left corner. */
+        int at(float x, float y) {
+            float distance = Vector2.len(x - centre.x, y + centre.y);
+            return distance >= radius ? 0 : Math.round((distance <= crater ? 1 : 1 - distance / radius) * 255);
+        }
+    }
 
     /**
      * Scorches every 8 m tile within the blast area: each takes the blast's damage there as a share of Ground Zero's,
@@ -420,11 +432,8 @@ final class GpuGroundDamage {
         int pageSize = TILE_SIZE * TILE_SIZE;
         int lastDirty = -1;
         for (int y = firstY; y <= lastY; y++) {
-            float dy = (y + .5f) * tileWorldSize - centreY;
             for (int x = firstX; x <= lastX; x++) {
-                float distance = Vector2.len((x + .5f) * tileWorldSize - centreX, dy);
-                if (distance >= radius) { continue; }
-                int value = Math.round((distance <= blast.crater() ? 1 : 1 - distance / radius) * 255);
+                int value = blast.at((x + .5f) * tileWorldSize, (y + .5f) * tileWorldSize);
                 int key = y * tileColumns + x;
                 int index = key / pageSize;
                 var page = directory.get(index);
@@ -676,6 +685,25 @@ final class GpuGroundDamage {
         }
         incoming.removeAll(blastedHexes);
         awaited = areas;
+    }
+
+    /**
+     * As the rounds' for a nuclear {@code strike} until it goes off, an action of its own, null when none is to come: the
+     * terrain prepared ahead of it lacks what its scorch burns, and one build shows all that the strike changes.
+     */
+    void await(BoardScene scene, BoardScene.Detonation strike) {
+        if (strike == awaitedStrike) { return; }
+        if (awaitedStrike != null) {
+            blast(incoming);
+            incoming = Set.of();
+        }
+        awaitedStrike = strike;
+        var scorch = strike == null ? null : GpuArtilleryBlast.scorch(strike.result());
+        if (scorch == null) { return; }
+        incoming = new HashSet<>();
+        for (var tile : scene.tiles()) { if (blasted(scene, tile, scorch)) { incoming.add(tile.coords()); } }
+        incoming.removeAll(blastedHexes);
+        incomingLast = true;
     }
 
     /** How close to its landing, in its volley's seconds, a round has landed: the clock's rounding is well within. */
@@ -1041,6 +1069,7 @@ final class GpuGroundDamage {
         scorched = false;
         blastedHexes.clear();
         awaited = Map.of();
+        awaitedStrike = null;
         incoming = Set.of();
         incomingLast = false;
         scorchRevision++;

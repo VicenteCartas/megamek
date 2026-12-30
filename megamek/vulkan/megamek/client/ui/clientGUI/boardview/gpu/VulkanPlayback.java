@@ -43,10 +43,28 @@ final class VulkanPlayback {
     private double effectSeconds;
 
     /** Offscreen comparisons use a fixed pose independent of client requests. */
-    VulkanPlayback() { focus = null; }
+    VulkanPlayback() { this(null); }
 
     VulkanPlayback(BoardCamera camera) {
-        focus = new BoardCameraFocus(camera, playback, history);
+        focus = camera == null ? null : new BoardCameraFocus(camera, playback, history);
+        playback.terrainReady = this::terrainReady;
+    }
+
+    /**
+     * Whether a board that shows the strike's terrain change is at hand: the one prepared for it or, as the ground its
+     * blast lays bare besides never holds the playback (#accept), one without that.
+     */
+    private boolean terrainReady() {
+        var change = playback.preparingTerrain();
+        if (atHand == null || change == null) { return true; }
+        var next = preparingTerrain();
+        return next == null || atHand.test(next) || atHand.test(dressing.forecast().kept(falls.forecast(change, doomed())));
+    }
+
+    /** The structures that come down with the next hit and do not fall in place on the installed board. */
+    private Set<HexStructure> doomed() {
+        return playback.falling().stream().filter(structure -> installedFalls == null || !installedFalls.falls(structure))
+              .collect(Collectors.toSet());
     }
 
     void installed(VulkanBoardSession view) {
@@ -111,8 +129,7 @@ final class VulkanPlayback {
     BoardScene preparingTerrain() {
         var next = playback.preparingTerrain();
         Set<Coords> incoming = damage == null ? Set.of() : damage.incoming();
-        var doomed = playback.falling().stream().filter(structure -> installedFalls == null || !installedFalls.falls(structure))
-              .collect(Collectors.toSet());
+        var doomed = doomed();
         boolean late = dressing.late(damage);
         if (late && (next == null || !incoming.isEmpty() && !damage.incomingLast())) {
             next = terrain;
@@ -203,7 +220,6 @@ final class VulkanPlayback {
         boolean active = playing || busy();
         BoardScene.Animation instant = null;
         var speed = history.speed();
-        boolean dramatic = tuning == null ? UnitSlowMotion.DRAMATIC_DEATH : tuning.dramaticDeath();
         if (replaced || active || !next.timeline().isEmpty() || next.reports() != last.reports()
               || scene.units() != previous.units() || scene.tiles() != previous.tiles()) {
             history.accept(next.timeline(), scene, next.reports(), unit -> units != null && units.hasTransports(unit));
@@ -219,7 +235,7 @@ final class VulkanPlayback {
             // A one-shot Skip returns to the selected speed inside advance().
             speed = history.speed();
             instant = speed == UnitMotion.Speed.INSTANT ? playback.lastAction() : null;
-            history.advance(replaced ? 0 : elapsed * history.timeScale(dramatic),
+            history.advance(replaced ? 0 : elapsed * timeScale(),
                   state -> focus == null || focus.prepare(state, live, hud));
             scene = playback.present(live);
             pendingContacts = true;
@@ -235,7 +251,7 @@ final class VulkanPlayback {
             effectSeconds = 0;
         } else if (!replaced && playback.clockRunning()) {
             // Smoke can outlive the action queue. Reviews and single steps run even while live play is paused.
-            step = Math.max(0, elapsed) * speed.rate * history.timeScale(dramatic);
+            step = step(elapsed);
             effectSeconds += step * GpuArtilleryBlast.SECONDS_PER_PLAYBACK;
         }
         if (!skipped) { falls.advance(step, playback.transition(), playback.transitionProgress()); }
@@ -264,6 +280,7 @@ final class VulkanPlayback {
             var changing = playback.preparingTerrain();
             damage.await(changing == null ? terrain : changing, marking ? playback.incomingShots() : List.of(),
                   AreaEffectHelper.fuelAirStrength(atmosphere().pressure(), false));
+            damage.await(terrain, marking ? playback.incomingStrike() : null);
         }
         boolean landed = forecast != null && forecast.captured(terrain) && forecast.released(damage);
         // Ground a blast lays bare is dressing: it never holds the playback, but waits for a board that shows it.
@@ -289,6 +306,21 @@ final class VulkanPlayback {
               || !shown.scene().designations().equals(presented.scene().designations())
               || shown.scene().selectedId() != presented.scene().selectedId();
         shown = presented;
+    }
+
+    private double timeScale() {
+        return history.timeScale(tuning == null ? UnitSlowMotion.DRAMATIC_DEATH : tuning.dramaticDeath());
+    }
+
+    /** The playback seconds of a frame, for effects that run beside the queue. */
+    private double step(double elapsed) { return Math.max(0, elapsed) * history.speed().rate * timeScale(); }
+
+    /** A frame in which the queue is held until its board is installed: the blasts that went off before go on. */
+    void linger(VulkanBoardRenderer board, double elapsed) {
+        if (board.combat() == null || !playback.clockRunning() || history.speed() == UnitMotion.Speed.INSTANT) { return; }
+        float seconds = (float) step(elapsed) * GpuArtilleryBlast.SECONDS_PER_PLAYBACK;
+        board.damage().advance(seconds);
+        board.combat().advance(seconds, false, List.of(), false, board.damage());
     }
 
     /** Bind the current poses once per change, including the final tick of a motion and every fresh installation. */
