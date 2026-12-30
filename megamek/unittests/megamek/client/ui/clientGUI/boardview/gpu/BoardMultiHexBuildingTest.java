@@ -864,6 +864,25 @@ class BoardMultiHexBuildingTest {
     }
 
     @Test
+    void aCleanRoofKeepsWhatStandsUnderTheGlassAndTheDoors() {
+        var heights = flower(3, 2);
+        var scene = scene(heights, DOME, Map.of(), Set.of());
+        var clean = scene(heights, DOME, Map.of(), Set.of(), Set.of(), Map.of(), Map.of(),
+              Map.of("roofDetails", megamek.common.board.HexAppearance.CLEAN_ROOF));
+        int gone = 0;
+        for (Coords at : heights.keySet()) {
+            var furnished = layout(scene, at);
+            var bare = layout(clean, at);
+            assertEquals(furnished.domes(), bare.domes());
+            assertEquals(furnished.gear().stream().filter(gear -> gear.piece().equals("airlock")
+                  || furnished.domes().stream().anyMatch(dome -> Math.hypot(gear.x() - dome.x(), gear.y() - dome.y()) < dome.radius())).toList(),
+                  bare.gear());
+            gone += furnished.gear().size() - bare.gear().size();
+        }
+        assertTrue(gone > 0, "The ring has fittings of its own");
+    }
+
+    @Test
     void aDeadEndCorridorEndsInAFlatWall() {
         for (int direction = 0; direction < 6; direction++) {
             var heights = flower(1, 1);
@@ -1112,11 +1131,17 @@ class BoardMultiHexBuildingTest {
     /** {@code apart}: pairs of neighbouring hexes of the building that do not connect to each other. */
     private static BoardScene scene(Map<Coords, Integer> heights, String asset, Map<Coords, Integer> rails,
           Set<Coords> fallen, Set<Set<Coords>> apart) {
-        return scene(heights, asset, rails, fallen, apart, Map.of(), Map.of());
+        return scene(heights, asset, rails, fallen, apart, Map.of(), Map.of(), Map.of());
     }
 
     private static BoardScene scene(Map<Coords, Integer> heights, String asset, Map<Coords, Integer> rails,
           Set<Coords> fallen, Set<Set<Coords>> apart, Map<Coords, Integer> elevations, Map<Coords, Integer> roads) {
+        return scene(heights, asset, rails, fallen, apart, elevations, roads, Map.of());
+    }
+
+    private static BoardScene scene(Map<Coords, Integer> heights, String asset, Map<Coords, Integer> rails, Set<Coords> fallen,
+          Set<Set<Coords>> apart, Map<Coords, Integer> elevations, Map<Coords, Integer> roads,
+          Map<String, megamek.common.board.HexAppearance> appearance) {
         return BoardScenes.scene(coords -> {
             var base = BoardScenes.tile(coords, BoardScene.Surface.LUNAR, 0, -1, 0);
             int exits = 0;
@@ -1139,7 +1164,7 @@ class BoardMultiHexBuildingTest {
             }
             return BoardScenes.newTile(coords, elevations.getOrDefault(coords, 0), -1, false, roads.getOrDefault(coords, 0), base.surface(), features, List.of(),
                   BoardLiquid.NONE, null, base.road(), base.fireSmoke(), base.biome(), false, false, 0, false,
-                  base.groundCover(), false, null, Map.of(), cover, false, BoardRoad.Kind.NONE, 0, false, rail);
+                  base.groundCover(), false, null, appearance, cover, false, BoardRoad.Kind.NONE, 0, false, rail);
         });
     }
 

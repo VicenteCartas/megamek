@@ -175,6 +175,22 @@ class GpuBuildingTest {
     }
 
     @Test
+    void aCleanRoofLeavesOutItsEquipmentAlone() {
+        for (String asset : List.of(ASSET, "buildings/standard/building-light", "buildings/lunar_habitat/lunar_habitat")) {
+            var kit = GpuBuilding.kit(asset);
+            for (long seed = 0; seed < 8; seed++) {
+                var recipe = GpuBuilding.recipe(kit, false, 2, new int[6], seed, megamek.common.board.BuildingInteriors.YES, false, null,
+                      KitDoors.Layout.NONE, BoardScene.Ruin.NONE);
+                for (int lod = 0; lod < kit.lods().size(); lod++) {
+                    var furnished = GpuBuilding.placements(kit, recipe, lod);
+                    assertEquals(furnished.stream().map(ConnectedKit.Placement::node).filter(node -> !node.contains("-fit-")).toList(),
+                          GpuBuilding.placements(kit, recipe.cleanRoof(), lod).stream().map(ConnectedKit.Placement::node).toList(), asset);
+                }
+            }
+        }
+    }
+
+    @Test
     void shippedLightBuildingVariantsShareTheirFloorFootprintInEveryLod() {
         var lods = GpuBuilding.kit("buildings/standard/building-light").lods();
         assertEquals(3, lods.size());

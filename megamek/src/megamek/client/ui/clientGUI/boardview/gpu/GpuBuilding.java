@@ -25,6 +25,9 @@ final class GpuBuilding {
           List<Integer> junctions, KitDoors.Layout doors, int fitting) {
         boolean brokenRoof() { return doors.damage() != null; }
 
+        /** The same building with nothing on its roof ({@link megamek.common.board.HexAppearance#CLEAN_ROOF}). */
+        Recipe cleanRoof() { return new Recipe(modules, reach, interiors, stepped, junctions, doors, ConnectedKit.NO_FITTING); }
+
         int floors() { return interiors == BuildingInteriors.NO_FLOORS ? 1 : modules.size() - 1; }
     }
 

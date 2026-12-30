@@ -13,6 +13,7 @@ import megamek.client.ui.boardeditor.BoardEditorSession.Command;
 import megamek.client.ui.boardeditor.BoardEditorSession.Level;
 import megamek.common.Hex;
 import megamek.common.board.BoardDecoration;
+import megamek.common.board.BoardFile;
 import megamek.common.board.Coords;
 import megamek.common.board.HexAppearance;
 import megamek.common.units.Terrains;
@@ -184,6 +185,41 @@ class BoardEditorSectionTest {
 
     private List<String> variants(Coords... cells) {
         return java.util.Arrays.stream(cells).map(at -> HexAppearance.kitVariant(hex(at).getAppearance())).toList();
+    }
+
+    @Test void aCleanRoofIsOneChoiceOfTheWholeConnectedBuildingInOneUndoStep() throws java.io.IOException {
+        Coords north = new Coords(1, 1), middle = new Coords(1, 2), south = new Coords(1, 3), added = south.translated(3);
+        for (Coords at : List.of(north, middle, south, added)) {
+            int exits = at.equals(north) ? 8 : at.equals(middle) ? 9 : at.equals(south) ? 1 : 0;
+            session.board().setHex(at, new Hex(0, "building:2:" + exits + ";bldg_cf:40;bldg_elev:2", ""));
+        }
+        var mast = new BoardDecoration("mast", "prop", "scenery/colony/light-mast", null, 0, 0, 0, false, 1,
+              BoardDecoration.Placement.surface("building", "roof", 0), 0);
+        hex(middle).setDecorations(List.of(mast));
+        select(new Coords(4, 4));
+        assertFalse(session.snapshot().roofDetails(), "No building, no roof");
+        select(middle);
+        assertTrue(session.snapshot().roofDetails(), "Its kit furnishes its roof");
+        send(Action.ROOF_DETAILS, "", "bare");
+        assertEquals("Choose automatic or clean roof details.", session.snapshot().message());
+        send(Action.ROOF_DETAILS, "", "clean");
+        assertEquals(List.of(true, true, true, false), cleanRoofs(north, middle, south, added), "The whole connected building");
+        assertEquals(List.of(mast), hex(middle).getDecorations(), "What was placed by hand stays");
+        send(Action.UNDO, "", "");
+        assertEquals(List.of(false, false, false, false), cleanRoofs(north, middle, south, added));
+        assertFalse(session.snapshot().canUndo(), "One undo step");
+        send(Action.REDO, "", "");
+        select(added);
+        send(Action.EDGE, "building", "0");
+        assertEquals(List.of(true, true, true, true), cleanRoofs(north, middle, south, added), "A new hex of the building joins it");
+        select(middle);
+        send(Action.ROOF_DETAILS, "", "automatic");
+        assertEquals(List.of(false, false, false, false), cleanRoofs(north, middle, south, added));
+        assertFalse(BoardFile.hexNode(hex(middle)).toString().contains("roofDetails"), "The default is stored as none");
+    }
+
+    private List<Boolean> cleanRoofs(Coords... cells) {
+        return java.util.Arrays.stream(cells).map(at -> HexAppearance.cleanRoof(hex(at).getAppearance())).toList();
     }
 
     private List<HexAppearance.Footprint> footprints(Coords... cells) {

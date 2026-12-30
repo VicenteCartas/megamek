@@ -36,7 +36,7 @@ class BoardBuildingRemovalTest {
                 hex.addTerrain(new Terrain(Terrains.ROUGH, 1));
                 hex.setAppearance(Map.of("building", new HexAppearance("building/lunar-habitat", null, null, null),
                       "footprint", HexAppearance.SQUARE, "kitVariant", HexAppearance.ofKitVariant("default"),
-                      "buildingProfile", HexAppearance.STEPPED_BUILDING));
+                      "buildingProfile", HexAppearance.STEPPED_BUILDING, "roofDetails", HexAppearance.CLEAN_ROOF));
                 before.put(at, BoardFile.hexNode(hex));
             }
             editor.command(new Command(Action.SELECT_AT, follower.getX() + "," + follower.getY(), ""), null);

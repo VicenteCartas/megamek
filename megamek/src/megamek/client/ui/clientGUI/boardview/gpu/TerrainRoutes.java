@@ -349,6 +349,7 @@ final class TerrainRoutes {
             if (feature.kind() == BoardScene.FeatureKind.BUILDING && !BoardWall.supports(feature.asset())
                   && (before.cover().interiors() != after.cover().interiors()
                         || HexAppearance.steppedBuilding(before.appearance()) != HexAppearance.steppedBuilding(after.appearance())
+                        || HexAppearance.cleanRoof(before.appearance()) != HexAppearance.cleanRoof(after.appearance())
                         || !Arrays.equals(ConnectedKit.reach(was.scene(), before, Math.round(feature.height())),
                               ConnectedKit.reach(shown.scene(), after, Math.round(feature.height())))
                         || !Arrays.equals(ConnectedKit.corners(was.scene(), before), ConnectedKit.corners(shown.scene(), after))

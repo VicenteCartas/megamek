@@ -61,7 +61,7 @@ public record HexAppearance(String variant, String asset, String material, Doubl
     }
     public static final Set<String> OWNERS = Set.of("ground", "road", "building", "pavement", "fuelTank",
           "vegetation", "rough", "bridge", "bridgeRoad", "rail", "bridgeRail", "scorch", "footprint", "kitVariant", "buildingProfile",
-          "water", "fortification", "doors", "roof");
+          "water", "fortification", "doors", "roof", "roofDetails");
     /** Per-hex upper storeys step back above shorter neighbours; absent means keep the ground footprint. */
     public static final HexAppearance STEPPED_BUILDING = new HexAppearance("building/stepped", null, null, null);
 
@@ -371,6 +371,15 @@ public record HexAppearance(String variant, String asset, String material, Doubl
     public static HexAppearance of(Roof roof) {
         return roof == null ? null : new HexAppearance(roof == Roof.VAULTED ? "roof/vaulted" : "roof/flat", null, null, null);
     }
+
+    /**
+     * A building's roof left clean (owner {@code "roofDetails"}): its rim and its deck as they are, but none of what its
+     * design puts on it by itself, for objects placed by hand. Absent, as by default, the design furnishes it. Cosmetic.
+     * A connected building has one.
+     */
+    public static final HexAppearance CLEAN_ROOF = new HexAppearance("roofDetails/clean", null, null, null);
+
+    public static boolean cleanRoof(Map<String, HexAppearance> appearance) { return CLEAN_ROOF.equals(appearance.get("roofDetails")); }
 
     private static final String DOORS = "doors/";
 

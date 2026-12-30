@@ -376,7 +376,7 @@ final class BoardMultiHexBuilding {
         var none = java.util.Collections.nCopies(fits.size(), List.<Float>of());
         var domes = domes(fits, lone, 0, none, java.util.Collections.nCopies(fits.size(), List.<Wing>of()), pierFeet(fits, 0, List.of(), List.of()));
         return new Layout(design, PLINTH, List.of(closed), domes,
-              share(domes.getFirst(), fittings(design, domes.getFirst()), hex()), false, List.of(), List.of(), points(hex()));
+              share(domes.getFirst(), fittings(design, domes.getFirst(), false), hex()), false, List.of(), List.of(), points(hex()));
     }
 
     static Layout layout(BoardScene scene, BoardScene.Tile tile, BoardScene.Feature feature) {
@@ -1627,14 +1627,16 @@ final class BoardMultiHexBuilding {
         return new Equipment(lods, Map.copyOf(bounds));
     }
 
-    /** What stands on a dome's rim and on its floor, about its centre and foot. */
-    private static List<Gear> fittings(Design design, Dome placed) {
+    /** What stands on a dome's rim (nothing with a {@code clean} roof) and on its floor, about its centre and foot. */
+    private static List<Gear> fittings(Design design, Dome placed, boolean clean) {
         var kit = equipment();
         List<Gear> result = new ArrayList<>();
         if (kit.lods().isEmpty()) { return result; }
         var dome = placed.centred();
-        rimFittings(result, dome);
-        wingFittings(result, kit, dome);
+        if (!clean) {
+            rimFittings(result, dome);
+            wingFittings(result, kit, dome);
+        }
         for (Plot plot : plots(design, dome)) {
             plotFittings(result, kit, dome, plot);
             // Lamps in the street beside it.
@@ -1653,7 +1655,7 @@ final class BoardMultiHexBuilding {
         for (int dome = 0; dome < domes.size(); dome++) {
             result.addAll(share(domes.get(dome), building.fittings(design, dome, domes.get(dome)), building.ground(tile)));
         }
-        result.addAll(roofFittings(tile.coords(), domes, tunnels));
+        if (!building.clean) { result.addAll(roofFittings(tile.coords(), domes, tunnels)); }
         return result;
     }
 
@@ -2289,6 +2291,8 @@ final class BoardMultiHexBuilding {
         final String asset;
         /** Its standing hexes. */
         final Set<Coords> members;
+        /** Whether its roofs stay clean ({@link megamek.common.board.HexAppearance#CLEAN_ROOF}). */
+        final boolean clean;
         final List<Fit> fits;
         final Set<Coords> routed;
         /** The hexes its domes' wings stand on, by dome. */
@@ -2316,6 +2320,7 @@ final class BoardMultiHexBuilding {
                   .thenComparingInt(member -> member.coords().getY())).toList();
             members = group.stream().filter(member -> !member.ghost()).map(Member::coords)
                   .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+            clean = megamek.common.board.HexAppearance.cleanRoof(scene.tile(group.getFirst().coords()).appearance());
             fits = fits(group);
             winged = winged(group, fits);
             wings = BoardMultiHexBuilding.wings(group, fits, winged);
@@ -2402,7 +2407,7 @@ final class BoardMultiHexBuilding {
         }
 
         List<Gear> fittings(Design design, int index, Dome dome) {
-            return fittings.computeIfAbsent(index, missing -> BoardMultiHexBuilding.fittings(design, dome));
+            return fittings.computeIfAbsent(index, missing -> BoardMultiHexBuilding.fittings(design, dome, clean));
         }
 
         /** The roofs a pier can stand on: corridors and wings. */

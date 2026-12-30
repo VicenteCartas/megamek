@@ -1878,6 +1878,7 @@ final class GpuBoardEditor {
             buildingFootprint();
             buildingVariant();
             buildingRoof();
+            roofDetails();
             buildingDoors();
             if (!snapshot.buildingConnected()) {
                 if (!snapshot.kitVariants().isEmpty()) {
@@ -2096,6 +2097,19 @@ final class GpuBoardEditor {
         choose(UiKit.text("BoardEditor.buildingRoof"), vaulted ? "vaulted" : "flat",
               List.of(new Option(UiKit.text("BoardEditor.buildingRoof.vaulted"), "vaulted"),
                     new Option(UiKit.text("BoardEditor.buildingRoof.flat"), "flat")), id -> send(Action.BUILDING_ROOF, id));
+    }
+
+    /**
+     * Whether the building's design furnishes its roof ({@link megamek.common.board.HexAppearance#CLEAN_ROOF}), where it
+     * puts anything there: automatic until told otherwise; a choice sets the whole connected building.
+     */
+    private void roofDetails() {
+        if (!snapshot.roofDetails()) { return; }
+        var options = List.of(new Option(UiKit.text("BoardEditor.roofDetails.automatic"), "automatic"),
+              new Option(UiKit.text("BoardEditor.roofDetails.clean"), "clean"));
+        choose(UiKit.text("BoardEditor.roofDetails"),
+              options.get(megamek.common.board.HexAppearance.cleanRoof(snapshot.appearance()) ? 1 : 0).label(), options,
+              id -> send(Action.ROOF_DETAILS, id));
     }
 
     /**

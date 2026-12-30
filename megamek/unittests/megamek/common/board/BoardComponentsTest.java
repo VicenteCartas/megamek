@@ -289,7 +289,7 @@ class BoardComponentsTest {
         hex.setAppearance(Map.of("building", new HexAppearance(null, oldPath, null, null, colours, 45),
               "footprint", HexAppearance.SQUARE, "kitVariant", HexAppearance.ofKitVariant("parapet"),
               "doors", HexAppearance.ofDoors(new int[] { 2, 2, 1, 0, 0, 0 }, new int[] { 4, 4, 0, 0, 0, 0 }),
-              "roof", HexAppearance.of(HexAppearance.Roof.FLAT)));
+              "roof", HexAppearance.of(HexAppearance.Roof.FLAT), "roofDetails", HexAppearance.CLEAN_ROOF));
         source.setHex(0, 0, hex);
         String saved;
         try (var ids = mockStatic(BoardModelIds.class)) {
@@ -304,6 +304,7 @@ class BoardComponentsTest {
         assertEquals(JSON.readTree("{\"n\":2,\"ne\":2,\"se\":1}"), style.path("doors"));
         assertEquals(JSON.readTree("{\"n\":4,\"ne\":4}"), style.path("doorLinks"), "The linked doors' group");
         assertEquals("flat", style.path("roof").asText());
+        assertEquals("clean", style.path("roofDetails").asText());
         assertEquals(JSON.readTree("[\"#72949b\"]"), style.path("colours"));
         try (var ids = mockStatic(BoardModelIds.class)) {
             ids.when(() -> BoardModelIds.path(uid, oldPath)).thenReturn(movedPath);
@@ -316,6 +317,7 @@ class BoardComponentsTest {
             assertArrayEquals(new int[] { 2, 2, 1, 0, 0, 0 }, HexAppearance.doors(read));
             assertArrayEquals(new int[] { 4, 4, 0, 0, 0, 0 }, HexAppearance.doorLinks(read));
             assertEquals(HexAppearance.Roof.FLAT, HexAppearance.roof(read));
+            assertTrue(HexAppearance.cleanRoof(read));
         }
     }
 

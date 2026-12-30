@@ -131,6 +131,11 @@ public final class BoardEditorSession {
          */
         BUILDING_ROOF,
         /**
+         * Whether the selected building's whole connected structure furnishes its roof by itself (value: {@code automatic}
+         * or {@code clean}, {@link HexAppearance#CLEAN_ROOF}) in one undo step.
+         */
+        ROOF_DETAILS,
+        /**
          * Gives a building hex a large door, as a hangar has them, on one hexside (target: the side, 0 north, clockwise,
          * of the selected hex, or "x,y,side" for a hex of its building; value: its height in levels, 0 for none;
          * {@link HexAppearance#doors}). A linked door's whole opening takes the height ({@link BoardDoors}).
@@ -289,7 +294,8 @@ public final class BoardEditorSession {
      * draws a route by hand, built on its release ({@link #pointer}). {@code copies}: the identical copies the issues
      * list reports, which {@link Action#REMOVE_COPIES} removes. {@code kitVariants}: the variants of the selected
      * building's generated kit ({@link TilesetScenery#kitVariants}), empty where it has none; {@code kitDrawn}: the one
-     * it draws. {@code joinedSides}: for
+     * it draws; {@code roofDetails}: its design furnishes its roof, which {@link Action#ROOF_DETAILS} leaves clean.
+     * {@code joinedSides}: for
      * the selected hex's water and pavement, the sides that join the same terrain beside it, by terrain name.
      * {@code rampSides}: the sides
      * of the selected two-lane road where a single-lane road joins it ({@link SingleLane#joined}), of which
@@ -307,7 +313,7 @@ public final class BoardEditorSession {
           String object, String message, int width, int height, Brush activeBrush, List<Selection> selection,
           List<Coords> movePreview, List<String> groups, Map<String, Integer> groupSizes, List<HexIssue> issues,
           List<Level> levels, BoardTint tint, List<String> tags, List<String> boardComponents, boolean drawsRoutes,
-          int copies, List<String> kitVariants, List<String> kitVaults, String kitDrawn, boolean buildingConnected, BuildingVolumes.Reference buildingReference, int buildingInteriors,
+          int copies, List<String> kitVariants, List<String> kitVaults, String kitDrawn, boolean roofDetails, boolean buildingConnected, BuildingVolumes.Reference buildingReference, int buildingInteriors,
           boolean buildingProfileAvailable, Map<String, Integer> joinedSides, List<String> destroyed, int originalFloors, int rampSides,
           int entranceSides, boolean laneRun, List<Integer> exitFrom, int apronSides, LaneJunction junction, Doors doors) {
         /** Whether the board is a Solaris arena: the tag {@link BoardClassifier#ARENA_TAG}. */
@@ -573,7 +579,7 @@ public final class BoardEditorSession {
               board().getTags().stream().sorted().toList(),
               boardComponents(), drawsRoutes(),
               copies.values().stream().mapToInt(Integer::intValue).sum(), hex == null ? List.of() : kitVariants(hex),
-              hex == null ? List.of() : kitVaults(hex), hex == null ? null : kitDrawn(hex),
+              hex == null ? List.of() : kitVaults(hex), hex == null ? null : kitDrawn(hex), hex != null && roofDetails(hex),
               TilesetScenery.buildingConnected(hex, selected, board()::getHex), hex == null ? null : hex.getBuildingReference(),
               building == null ? 0 : BuildingInteriors.choice(building).ordinal(),
               TilesetScenery.buildingProfileAvailable(hex, selected, board()::getHex), joinedSides(), destroyed(hex), originalFloors(hex),
@@ -1102,6 +1108,16 @@ public final class BoardEditorSession {
                     var roof = HexAppearance.of(command.value().equals("vaulted") ? HexAppearance.Roof.VAULTED : HexAppearance.Roof.FLAT);
                     for (Coords cell : structure(selected, Terrains.BUILDING)) {
                         change(cell, hex -> appearance(hex, "roof", roof));
+                    }
+                    if (!continuousEdit) { finishStroke(); }
+                }
+                case ROOF_DETAILS -> {
+                    require(selected != null && board().getHex(selected).containsTerrain(Terrains.BUILDING),
+                          Messages.getString("BoardEditor.selectBuildingFirst"));
+                    require(List.of("automatic", "clean").contains(command.value()), "Choose automatic or clean roof details.");
+                    var details = command.value().equals("clean") ? HexAppearance.CLEAN_ROOF : null;
+                    for (Coords cell : structure(selected, Terrains.BUILDING)) {
+                        change(cell, hex -> appearance(hex, "roofDetails", details));
                     }
                     if (!continuousEdit) { finishStroke(); }
                 }
@@ -3472,6 +3488,13 @@ public final class BoardEditorSession {
                     TilesetScenery.buildingConnected(hex, hex.getCoords(), board()::getHex)).get(Terrains.BUILDING)) : List.of();
     }
 
+    /** Whether {@code hex}'s building puts things on its roof by itself: a dome, or a generated kit but under a roof that spans its hall. */
+    private boolean roofDetails(Hex hex) {
+        String asset = TilesetScenery.structureModels(hex, TilesetScenery.buildingConnected(hex, hex.getCoords(), board()::getHex))
+              .get(Terrains.BUILDING);
+        return asset != null && (domed(hex) || TilesetScenery.generatedKit(asset) && !asset.endsWith(TilesetScenery.VAULTED));
+    }
+
     /** Stores the kit variant {@code name} in {@code hex}'s appearance ({@link HexAppearance#kitVariant}); null: none. */
     private static void kitVariant(Hex hex, String name) {
         Map<String, HexAppearance> styles = new LinkedHashMap<>(hex.getAppearance());
@@ -3937,7 +3960,7 @@ public final class BoardEditorSession {
         var appearance = new LinkedHashMap<>(hex.getAppearance());
         appearance.remove(definition.id());
         if (definition.id().equals("building")) {
-            appearance.keySet().removeAll(Set.of("footprint", "kitVariant", "buildingProfile", "doors", "roof"));
+            appearance.keySet().removeAll(Set.of("footprint", "kitVariant", "buildingProfile", "doors", "roof", "roofDetails"));
             hex.setBuildingReference(null);
         }
         hex.setAppearance(appearance);
@@ -4349,17 +4372,21 @@ public final class BoardEditorSession {
                 colours.merge(design == null ? BoardDecoration.Colours.NONE : design.colours(), 1, Integer::sum);
             });
             var tint = java.util.Collections.max(colours.entrySet(), Map.Entry.comparingByValue()).getKey();
-            // One roof too: the commoner of the stored choices, none where most store none.
-            Map<String, Integer> roofs = new LinkedHashMap<>();
-            building.stream().filter(changed.negate()).forEach(cell -> {
-                var stored = board().getHex(cell).getAppearance().get("roof");
-                roofs.merge(stored == null ? "" : stored.variant(), 1, Integer::sum);
-            });
-            String roof = java.util.Collections.max(roofs.entrySet(), Map.Entry.comparingByValue()).getKey();
+            // One roof and one choice of its details too: the commoner of the stored ones, none where most store none.
+            Map<String, HexAppearance> roofs = new LinkedHashMap<>();
+            for (String owner : List.of("roof", "roofDetails")) {
+                Map<String, Integer> stored = new LinkedHashMap<>();
+                building.stream().filter(changed.negate()).forEach(cell -> {
+                    var own = board().getHex(cell).getAppearance().get(owner);
+                    stored.merge(own == null ? "" : own.variant(), 1, Integer::sum);
+                });
+                String roof = java.util.Collections.max(stored.entrySet(), Map.Entry.comparingByValue()).getKey();
+                roofs.put(owner, roof.isEmpty() ? null : new HexAppearance(roof, null, null, null));
+            }
             building.forEach(cell -> change(cell, hex -> {
                 footprint(hex, joined);
                 kitVariant(hex, variant.isEmpty() ? null : variant);
-                appearance(hex, "roof", roof.isEmpty() ? null : new HexAppearance(roof, null, null, null));
+                roofs.forEach((owner, look) -> appearance(hex, owner, look));
                 appearance(hex, "building", HexAppearance.withColours(hex.getAppearance().get("building"), tint));
             }));
         }

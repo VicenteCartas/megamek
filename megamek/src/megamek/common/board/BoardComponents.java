@@ -170,7 +170,8 @@ final class BoardComponents {
 
     private static void buildingAppearance(ObjectNode component, JsonNode appearances) {
         if (!component.has("appearance") && !appearances.has("footprint") && !appearances.has("kitVariant")
-              && !appearances.has("buildingProfile") && !appearances.has("doors") && !appearances.has("roof")) { return; }
+              && !appearances.has("buildingProfile") && !appearances.has("doors") && !appearances.has("roof")
+              && !appearances.has("roofDetails")) { return; }
         ObjectNode style = component.withObject("/appearance");
         if (appearances.has("doors")) {
             // Each door's height in levels by its hexside, and the link group of those that have one
@@ -191,6 +192,7 @@ final class BoardComponents {
         }
         if (appearances.has("kitVariant")) { style.set("kitVariant", appearances.get("kitVariant").get("variant")); }
         if (appearances.has("roof")) { style.put("roof", appearances.get("roof").path("variant").asText().substring("roof/".length())); }
+        if (appearances.has("roofDetails")) { style.put("roofDetails", "clean"); }
         if (appearances.has("buildingProfile")) { style.put("profile", "stepped"); }
     }
 
@@ -324,6 +326,12 @@ final class BoardComponents {
         if (roof != null) {
             require(roof.isTextual() && List.of("vaulted", "flat").contains(roof.asText()), "building.appearance.roof must be vaulted or flat");
             appearances.putObject("roof").put("variant", "roof/" + roof.asText());
+        }
+        JsonNode details = style.remove("roofDetails");
+        if (details != null) {
+            require(details.isTextual() && List.of("automatic", "clean").contains(details.asText()),
+                  "building.appearance.roofDetails must be automatic or clean");
+            if (details.asText().equals("clean")) { appearances.putObject("roofDetails").put("variant", "roofDetails/clean"); }
         }
     }
 

@@ -104,6 +104,9 @@ select its modular kit. Building appearance supports:
 - Optional `kitVariant`: a named variant inside a generated kit, such as `armoured`.
 - Optional `roof`: `vaulted` or `flat`, for a hangar-class building whose kit variant has both roofs. Omitted, a
   hangar is vaulted. Other building classes ignore it.
+- Optional `roofDetails`: `clean` leaves out everything the design puts on its roofs by itself (machines, hatches, glass,
+  a dome's rim fittings), for objects placed by hand; the rim, deck and materials stay. Omitted (or `automatic`), the
+  design furnishes them. The editor saves only `clean`, on every hex of the connected building.
 - Optional `rotation`: clockwise whole degrees, 0–359; 0 is omitted. Connected buildings ignore rotation.
 - Optional `colours`: the existing array of up to four `#rrggbb` slot overrides; `null` retains a slot's original color.
   Buildings currently use slot 0 for a whole-building multiplicative tint; white restores the original surfaces.
