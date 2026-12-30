@@ -84,6 +84,8 @@ import org.megamek.render.vulkan.VulkanWindow;
 final class VulkanClientCheck {
     private static final List<GamePhase> REPORTS = List.of(GamePhase.INITIATIVE_REPORT, GamePhase.MOVEMENT_REPORT,
           GamePhase.FIRING_REPORT, GamePhase.PHYSICAL_REPORT, GamePhase.END_REPORT);
+    /** Pixels a standing unit's outline can shift within a frame. */
+    private static final int UNIT_SWAY = 4;
     private VulkanTestClientGUI gui;
     private MegaMekController keys;
     private PhysicalDisplay display;
@@ -881,11 +883,21 @@ final class VulkanClientCheck {
             var battle = session.input().battle();
             if (x < 0 || x >= w || y < 0 || y >= h || battle != null && battle.ui.hit(x, y)) { continue; }
             var hit = board.selection(x, y, w, h);
-            if (destination.equals(hit.coords()) && (!clear || hit.entityId() == Entity.NONE)) {
+            if (destination.equals(hit.coords()) && (!clear || clear(board, x, y, w, h))) {
                 return new Vector2(x, y);
             }
         }
         return null;
+    }
+
+    /** The click is picked a frame later, and a standing unit sways: a point right at its edge can lie on it by then. */
+    private static boolean clear(VulkanBoardRenderer board, int x, int y, int w, int h) {
+        for (int dx = -UNIT_SWAY; dx <= UNIT_SWAY; dx += UNIT_SWAY) {
+            for (int dy = -UNIT_SWAY; dy <= UNIT_SWAY; dy += UNIT_SWAY) {
+                if (board.selection(x + dx, y + dy, w, h).entityId() != Entity.NONE) { return false; }
+            }
+        }
+        return true;
     }
 
     private static void click(VulkanBoardSession session, int x, int y) {

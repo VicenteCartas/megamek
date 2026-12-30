@@ -33,6 +33,7 @@ final class VulkanDeploymentCheck {
     private Coords first, second, outside;
     private final VulkanStepLimit limit = new VulkanStepLimit();
     private int actor, sends, facing;
+    private boolean turned;
     private volatile Packet deployment;
 
     void begin(ClientGUI gui, int id, GpuBoardSource source) {
@@ -152,7 +153,10 @@ final class VulkanDeploymentCheck {
                 }
             }
             case FACE, TURN, SHIFT, SUBMIT -> {
-                if (current.facing() != facing) { break; }
+                // The HUD turns the drawn unit a frame after the status. Only then is a point beside it known to be free.
+                boolean drawn = turned;
+                turned = !drawn && current.facing() == facing;
+                if (!drawn) { break; }
                 VulkanUiCheck.onSwing(() -> {
                     if (sends != 0 || unit.getFacing() != facing || !second.equals(unit.getPosition())) {
                         throw new AssertionError("Wrong placement turn");
