@@ -196,6 +196,11 @@ level river runs. Absent, they work it out from the land. Cosmetic as well.
 | `space` | `level`, `screen` |
 | `scorch` | `appearance` only |
 
+A destroyed building or fuel tank keeps its component with `destroyed: true` beside the terrain that replaced it. It is
+presentation metadata: the rules see the hex's `rubble`, or its `rough` after a nuclear blast. With `rubble` a building's whole pile
+shows, on `rough` only the slabs and stumps that stick out of the earth. Without either the site was cleared and shows
+nothing.
+
 A destroyed ground road uses `road.destroyed: true`. Its `connections` retain only the original reciprocal road
 connections, so surviving roads end at the destroyed hex with a cut edge. This is presentation metadata: the destroyed
 hex has no road for movement rules. Building collapse and rubble clearing preserve it; an explicit editor repair or

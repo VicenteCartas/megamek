@@ -7,12 +7,14 @@ import megamek.common.board.Coords;
 /**
  * Immutable presentation of an already-visible point marker. Elevation is its absolute support height.
  *
- * @param density the density of the minefields in the hex, for a {@link Kind#MINEFIELD} marker; {@code 0} otherwise
+ * @param density the density of the minefields in the hex, for a {@link Kind#MINEFIELD} marker, or how many hexes the
+ *                blast reached, for a {@link Kind#BLAST_DUST} one; {@code 0} otherwise
  * @param driftTo where the round aimed at this hex came down, for a {@link Kind#ARTILLERY_DRIFT} marker; {@code null}
  *                otherwise
+ * @param age     the rounds since the blast, for a {@link Kind#BLAST_DUST} marker; {@code 0} otherwise
  */
 public record BoardMarker(Kind kind, Coords coords, float elevation, int rgb, String label, int density,
-      @Nullable Coords driftTo) {
+      @Nullable Coords driftTo, int age) {
     public enum Kind {
         SENSOR_CONTACT(0xE63D3D), COLLAPSE_WARNING(0xFFCC42), MINEFIELD(0xF0BB42),
         DEMOLITION_CHARGE(0xEF7750), ARTILLERY_INCOMING(0xF36B58), ARTILLERY_TARGET(0xEAA654),
@@ -22,7 +24,9 @@ public record BoardMarker(Kind kind, Coords coords, float elevation, int rgb, St
         BRIDGE_BUILD(0xE7B862), FORTIFY_BUILD(0xD2BC81), RUBBLE_CLEAR(0xBDB1A3), DUG_IN(0xB1C18D),
         TAGGED(0xFF2A2A),
         /** An artillery round that missed: drawn as a line from the hex it was aimed at to where it came down. */
-        ARTILLERY_DRIFT(0xFFBF00);
+        ARTILLERY_DRIFT(0xFFBF00),
+        /** The dust and smoke of an earlier blast that still hangs over the board: a cloud, never a symbol. */
+        BLAST_DUST(0xB0A088);
 
         private final int rgb;
 
@@ -35,13 +39,16 @@ public record BoardMarker(Kind kind, Coords coords, float elevation, int rgb, St
         }
     }
 
+    /** How many rounds the dust of a blast that reached so many hexes stays in sight, the blast's own included. */
+    public static int dustRounds(int reach) { return reach >= 8 ? 4 : reach >= 4 ? 3 : reach >= 2 ? 2 : 1; }
+
     public BoardMarker {
         label = label == null ? "" : label;
         rgb &= 0xFFFFFF;
     }
 
     public BoardMarker(Kind kind, Coords coords, float elevation, int rgb, String label, int density) {
-        this(kind, coords, elevation, rgb, label, density, null);
+        this(kind, coords, elevation, rgb, label, density, null, 0);
     }
 
     public BoardMarker(Kind kind, Coords coords, float elevation, int rgb, String label) {

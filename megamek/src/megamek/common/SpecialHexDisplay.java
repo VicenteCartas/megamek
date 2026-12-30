@@ -150,6 +150,13 @@ public class SpecialHexDisplay implements Serializable {
             public boolean useFolderStructure() {
                 return true;
             }
+        },
+        /** A blast went off here ({@link #blast}): what the dust it raised is drawn from, never an icon. */
+        BLAST(null) {
+            @Override
+            public boolean drawBefore() {
+                return false;
+            }
         };
 
         private transient Image defaultImage;
@@ -248,6 +255,9 @@ public class SpecialHexDisplay implements Serializable {
      */
     private Coords driftHex;
 
+    /** For a {@link Type#BLAST}, how many hexes from its centre the damage reached. */
+    private int reach;
+
     private int obscured = SHD_VISIBLE_TO_ALL;
 
     public static int NO_ROUND = -99;
@@ -314,6 +324,17 @@ public class SpecialHexDisplay implements Serializable {
      */
     public static SpecialHexDisplay createIncomingFire(Player owner, int landingGameRound, String message) {
         return new SpecialHexDisplay(Type.ARTILLERY_INCOMING, landingGameRound, owner, message, SHD_VISIBLE_TO_TEAM);
+    }
+
+    /** The record of a blast that reached so many hexes, for the picture alone: the dust and smoke that hang there after it. */
+    public static SpecialHexDisplay blast(int round, int reach) {
+        SpecialHexDisplay blast = new SpecialHexDisplay(Type.BLAST, round, null, "");
+        blast.reach = reach;
+        return blast;
+    }
+
+    public int getReach() {
+        return reach;
     }
 
     /**
@@ -441,6 +462,7 @@ public class SpecialHexDisplay implements Serializable {
      * @return True if the image should be displayed
      */
     public boolean drawNow(GamePhase phase, int curRound, Player playerChecking, GUIPreferences guiPref) {
+        if (type == Type.BLAST) { return false; }
         boolean shouldDisplay = thisRound(curRound)
               || (pastRound(curRound) && type.drawBefore())
               || (futureRound(curRound) && type.drawAfter());

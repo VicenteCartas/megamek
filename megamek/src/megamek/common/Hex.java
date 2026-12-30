@@ -399,6 +399,12 @@ public class Hex implements Serializable {
         terrains.remove(Terrains.RUBBLE);
     }
 
+    /** Nothing is left of the building or fuel tank destroyed here. The ruins of a bridge, a road and a rail stay. */
+    public void removeBuildingRuin() {
+        if (ruins == null) { return; }
+        Arrays.stream(STRUCTURE_TERRAINS).filter(type -> !DECK_TERRAINS.contains(type)).forEach(ruins::remove);
+    }
+
     /** Remember a destroyed road's connections for the cut ends of surviving roads. No road remains for the rules. */
     public void destroyRoad(java.util.function.Function<Coords, Hex> board) {
         Terrain road = terrains.remove(Terrains.ROAD);

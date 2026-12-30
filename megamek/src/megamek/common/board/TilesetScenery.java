@@ -468,14 +468,15 @@ public final class TilesetScenery {
             if (design == null || !hex.containsTerrain(terrain)) { continue; }
             var variant = BoardEditorBlueprint.get().variant(design.variant());
             String asset = design.asset() != null ? design.asset() : variant == null ? null : variant.model(hex);
-            if (asset != null && !asset.isBlank() && (BoardGenerator.exists(asset, terrain)
-                  || asset.startsWith("buildings/") && buildingFile(asset).customExists())) { models.put(terrain, asset); }
+            if (asset != null && !asset.isBlank() && (asset.startsWith("buildings/") && buildingFile(asset).customExists()
+                  || BoardGenerator.exists(asset, terrain))) { models.put(terrain, asset); }
         }
         String generic = genericBuilding(hex);
         // Only an explicit modern design overrides the gameplay weight/class. Old tileset artwork must not
         // displace the modular kit merely because a retired GLB still exists in a user's data directory.
-        if (generic != null && (BoardGenerator.exists(generic, Terrains.BUILDING)
-              || buildingFile(generic).customExists())) { models.putIfAbsent(Terrains.BUILDING, generic); }
+        // Every capture of the hex comes here. The kit's file is remembered, the other check asks the disk each time.
+        if (generic != null && (buildingFile(generic).customExists()
+              || BoardGenerator.exists(generic, Terrains.BUILDING))) { models.putIfAbsent(Terrains.BUILDING, generic); }
         String tank = genericFuelTank(hex);
         if (tank != null && buildingFile(tank).customExists()) { models.putIfAbsent(Terrains.FUEL_TANK, tank); }
         // Industrial terrain still chooses its generated equipment layout through the shared tileset selector.

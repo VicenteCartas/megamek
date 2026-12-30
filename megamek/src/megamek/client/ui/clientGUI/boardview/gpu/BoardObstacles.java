@@ -351,6 +351,8 @@ final class BoardObstacles {
                   && feature.kind() != BoardScene.FeatureKind.FUEL_TANK && feature.kind() != BoardScene.FeatureKind.PROP
                   && feature.kind() != BoardScene.FeatureKind.SCENERY
                   || feature.asset().equals("bridge")) { continue; }
+            // Stones and growth lie between what sticks out of the earth of a wreck that a nuclear blast has levelled.
+            if (feature.buildingRubble() && feature.height() == 0) { continue; }
             boolean wall = BoardWall.supports(feature.asset());
             var layout = wall ? BoardWall.layout(scene, tile, feature) : null;
             // A civilian wall stands on posts with open fencing and no base: ground cover grows everywhere beneath it.

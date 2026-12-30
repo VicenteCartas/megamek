@@ -1465,7 +1465,7 @@ public final class BoardClientState implements BoardGlyphContext, AutoCloseable 
                 if (isMiss && (landing != null) && isShownNow) {
                     Hex hex = board.getHex(aimed);
                     result.add(new BoardMarker(BoardMarker.Kind.ARTILLERY_DRIFT, aimed, hex == null ? 0 : hex.ceiling(),
-                          BoardMarker.Kind.ARTILLERY_DRIFT.rgb(), "", 0, landing));
+                          BoardMarker.Kind.ARTILLERY_DRIFT.rgb(), "", 0, landing, 0));
                 }
             }
         });
@@ -1520,6 +1520,12 @@ public final class BoardClientState implements BoardGlyphContext, AutoCloseable 
         }
         getBoard().getSpecialHexDisplayTable().forEach((coords, displays) -> {
             for (SpecialHexDisplay display : displays) {
+                int age = game.getRoundCount() - display.getRound();
+                if (display.getType() == SpecialHexDisplay.Type.BLAST && age < BoardMarker.dustRounds(display.getReach())) {
+                    Hex hex = getBoard().getHex(coords);
+                    result.add(new BoardMarker(BoardMarker.Kind.BLAST_DUST, coords, hex == null ? 0 : hex.getLevel(),
+                          BoardMarker.Kind.BLAST_DUST.rgb(), "", display.getReach(), null, age));
+                }
                 BoardMarker.Kind kind = pointMarkerKind(display);
                 if (kind != null && display.drawNow(game.getPhase(), game.getRoundCount(), getLocalPlayer(), GUIP)) {
                     result.add(boardMarker(kind, coords, ""));

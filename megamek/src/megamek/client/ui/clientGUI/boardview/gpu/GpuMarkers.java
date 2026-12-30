@@ -93,7 +93,7 @@ final class GpuMarkers {
      * minefield a hazard band on its hex (BoardMinefields) with a tag below it ({@link Labels}).
      */
     static boolean hasCoin(BoardMarker.Kind kind) {
-        return kind != BoardMarker.Kind.ARTILLERY_DRIFT && kind != BoardMarker.Kind.MINEFIELD;
+        return kind != BoardMarker.Kind.ARTILLERY_DRIFT && kind != BoardMarker.Kind.MINEFIELD && kind != BoardMarker.Kind.BLAST_DUST;
     }
 
     /**
@@ -250,8 +250,8 @@ final class GpuMarkers {
             case RUBBLE_CLEAR -> RUBBLE_CLEAR_OUTLINE;
             case DUG_IN -> DUG_IN_OUTLINE;
             case TAGGED -> TAGGED_OUTLINE;
-            // A drift is a line the board overlay draws, never a standing symbol.
-            case ARTILLERY_DRIFT -> false;
+            // A drift is a line the board overlay draws, a blast's dust a cloud: never a standing symbol.
+            case ARTILLERY_DRIFT, BLAST_DUST -> false;
         };
     }
 

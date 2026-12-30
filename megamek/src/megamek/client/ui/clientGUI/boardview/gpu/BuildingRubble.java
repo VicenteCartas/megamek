@@ -13,10 +13,15 @@ import org.megamek.render.math.Color;
 import org.megamek.render.math.Matrix4;
 import org.megamek.render.math.Vector3;
 
-/** The exposed slab, torn perimeter and fallen floors of a modular building, in the kit's own frame. */
+/**
+ * The exposed slab, torn perimeter and fallen floors of a modular building, in the kit's own frame. With no {@code floors} a
+ * nuclear blast has carried the pile off: a few slabs and stumps stick out of the earth, black with soot.
+ */
 record BuildingRubble(String kit, float scale, int links, int floors, int pattern, String storey, String paint,
       boolean ground, BoardScene.Ruin construction) {
     static final int LODS = 3;
+    private static final float SOOT = .5f;
+    private static final int WRECKS = 4;
     static final String FINISH_PREFIX = "scenery/rubble-";
     static final String SLAB = FINISH_PREFIX + "slab", CONCRETE = FINISH_PREFIX + "debris-concrete";
     static final String TIMBER = FINISH_PREFIX + "timber", STEEL = FINISH_PREFIX + "steel";
@@ -36,10 +41,22 @@ record BuildingRubble(String kit, float scale, int links, int floors, int patter
         long seed = GpuBuilding.seed(owner, feature.asset());
         int standing = Math.round(feature.elevation());
         int lost = Math.round(feature.height());
+        if (lost == 0) {
+            // A blast has levelled it. A few shapes per kit, turned (#turn), look like as many different wrecks: a whole city needs them at once.
+            return new BuildingRubble(feature.asset(), feature.footprintScale(), 0, 0, pattern(owner) % WRECKS,
+                  GpuBuilding.select(kit.roles(), 1, 0).getFirst(), feature.colours().slot(0), standing == 0, feature.ruin());
+        }
         var original = GpuBuilding.select(kit.roles(), standing + lost, seed);
         return new BuildingRubble(feature.asset(), feature.footprintScale(), feature.connections(),
               Math.clamp(lost, 1, 4), pattern(owner), original.get(standing), feature.colours().slot(0), standing == 0,
               feature.ruin());
+    }
+
+    /** Degrees about the hex's middle. A square lot allows only half a turn. */
+    int turn(Coords owner) {
+        if (floors > 0) { return 0; }
+        int turn = pattern(owner) / WRECKS + owner.getX() + 2 * owner.getY();
+        return kit.contains("-square") ? 180 * (turn & 1) : 60 * (turn % 6);
     }
 
     static int pattern(Coords owner) {
@@ -67,22 +84,23 @@ record BuildingRubble(String kit, float scale, int links, int floors, int patter
         // would spread debris across the sidewalk or close an alley between two connected wings.
         double area = 0;
         for (var polygon : plan.floors()) {
-            mesh.slab(FINISH_PREFIX + "fines", polygon, -.42, .16, false);
+            if (floors > 0) { mesh.slab(FINISH_PREFIX + "fines", polygon, -.42, .16, false); }
             int depth = lod == 0 ? 3 : 2;
             double[] a = polygon.getFirst();
             for (int i = 2; i < polygon.size(); i++) {
                 var b = polygon.get(i - 1);
                 var c = polygon.get(i);
                 area += .5 * Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]));
-                bed(mesh, plan, a, b, c, depth);
+                if (floors > 0) { bed(mesh, plan, a, b, c, depth); }
             }
         }
         // Generate the same major fragments at every distance. Only the smallest debris drops out.
-        int pieces = Math.round((float) area / (lod == 0 ? 26 : lod == 1 ? 85 : 240));
+        int pieces = Math.round((float) area / Math.max(floors > 0 ? 0 : 50, lod == 0 ? 26 : lod == 1 ? 85 : 240));
         for (int i = 0; i < pieces; i++) {
             scatter(mesh, plan, damage, i, i < area / 230 ? 2 : i < area / 70 ? 1 : 0);
         }
         if (ground && lod < 2) { spill(mesh, plan); }
+        if (floors == 0) { mesh.parts.values().forEach(BuildingRubble::blacken); }
         materials.id = "building-ruin-" + pattern;
         mesh.materials(materials, source.boardUVs);
         for (String material : mesh.parts.keySet()) {
@@ -93,6 +111,14 @@ record BuildingRubble(String kit, float scale, int links, int floors, int patter
             }
             // A distant baked facade may share one material for its wall and its powered windows.
             materials.emissions.put(material, RigidGlb.Emission.OFF);
+        }
+    }
+
+    private static void blacken(FloatArray part) {
+        for (int i = 6; i < part.size; i += RigidGlb.STRIDE) {
+            part.items[i] *= SOOT;
+            part.items[i + 1] *= SOOT;
+            part.items[i + 2] *= SOOT;
         }
     }
 
@@ -108,6 +134,7 @@ record BuildingRubble(String kit, float scale, int links, int floors, int patter
     }
 
     private float height(double x, double y, double room) {
+        if (floors == 0) { return 0; }
         // Grade down to a thin, exposed slab at the actual wall line, including recessed and square lots.
         double edge = Math.clamp(room / (8 + 2 * Math.cos(pattern + x * .22 - y * .12)), 0, 1);
         return .16f + (float) (edge * Math.max(.08, 1.38 + floors * 1.04
@@ -251,7 +278,7 @@ record BuildingRubble(String kit, float scale, int links, int floors, int patter
             var centre = KitOutline.lerp(wall.p(), wall.q(), start + (1 - 2 * start) * damage.nextDouble());
             x = (float) centre[0];
             y = (float) centre[1];
-            peak = standing > 0 ? standing : 13 + damage.nextFloat() * 4;
+            peak = standing > 0 ? standing * (floors > 0 ? 1 : .6f) : 13 + damage.nextFloat() * 4;
             slope = damage.nextFloat() - .5f;
             float inset = standing > 0 ? 0 : 2 + 4 * damage.nextFloat();
             float rise = standing > 0 ? 0 : height(x, y, inset) + damage.nextFloat() * 1.5f;

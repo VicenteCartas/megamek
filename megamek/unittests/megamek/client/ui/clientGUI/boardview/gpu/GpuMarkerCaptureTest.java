@@ -71,6 +71,29 @@ class GpuMarkerCaptureTest {
     }
 
     @Test
+    void theDustOfABlastAgesWithTheRoundsAndIsNoSymbol() throws Exception {
+        try (GpuBoardFixture fixture = GpuBoardFixture.create(board())) {
+            var game = fixture.view.getGame();
+            game.setRoundCount(5);
+            game.getBoard().addSpecialHexDisplay(ROOF, megamek.common.SpecialHexDisplay.blast(5, 20));
+            for (int age = 0; age <= BoardMarker.dustRounds(20); age++) {
+                game.setRoundCount(5 + age);
+                SwingUtilities.invokeAndWait(fixture.source::refresh);
+                var markers = fixture.source.takeFrame().scene().markers();
+                if (age == BoardMarker.dustRounds(20)) {
+                    assertTrue(markers.isEmpty(), "It has blown away");
+                    break;
+                }
+                assertEquals(1, markers.size());
+                assertEquals(BoardMarker.Kind.BLAST_DUST, markers.getFirst().kind());
+                assertEquals(20, markers.getFirst().density());
+                assertEquals(age, markers.getFirst().age());
+                assertFalse(GpuMarkers.hasCoin(markers.getFirst().kind()));
+            }
+        }
+    }
+
+    @Test
     void engineeringWorkShowsOneMarkerWithItsProgress() throws Exception {
         try (GpuBoardFixture fixture = GpuBoardFixture.create(board())) {
             SwingUtilities.invokeAndWait(() -> {

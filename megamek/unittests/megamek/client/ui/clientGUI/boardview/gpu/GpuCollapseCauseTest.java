@@ -3,6 +3,7 @@ package megamek.client.ui.clientGUI.boardview.gpu;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doNothing;
@@ -80,6 +81,8 @@ class GpuCollapseCauseTest {
     /** How long after the server's work the last play's first collapse was taken, in nanoseconds. */
     private static long collapseTaken;
     private static final int MOVER = 1;
+    /** Takes what the source shows after every packet the client has handled, or null. */
+    private static java.util.function.Consumer<GpuBoardSource> watch;
     /** The 16x17 Grassland's span beside the dry ground at 1008, its deck a level up. */
     private static final Coords SPAN = new Coords(8, 7);
     private static final Coords BESIDE = new Coords(9, 7);
@@ -243,6 +246,40 @@ class GpuCollapseCauseTest {
         assertEquals(first, played.down().get(2), .7, "The Storm Raider falls with its building: " + played.down());
         assertTrue(played.down().get(2) < last, "Before the next shell lands");
         assertTrue(played.fell().get(weak) > last && played.down().get(3) > last, "The Dervish's holds: " + played.down());
+    }
+
+    /**
+     * A scheduled strike at 0809, the small warhead and the large one, from the end of the server's phase on: the building,
+     * the woods, the water and the ground stay as they were in every frame until the one that brings the blast, and there
+     * the blast comes before the ground it changed.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = { 1, 3 })
+    void nothingAStrikeChangesShowsBeforeItsBlast(int type) throws Exception {
+        List<GpuBoardSource.Frame> shown = new ArrayList<>();
+        watch = source -> shown.add(source.takeFrame());
+        GpuBoardSource.Frame initial;
+        try {
+            initial = play("Atlas AS7-D.mtf", new Coords(0, 0), 0, Map.of("1209", "bldg_elev:2;building:1:0;bldg_cf:15"),
+                  GamePhase.FIRING, (manager, game, unit) -> {
+                      manager.addScheduledNuke(new int[] { 7, 8, type });
+                      call(manager, "endCurrentPhase");
+                  }).initial();
+        } finally {
+            watch = null;
+        }
+        var before = initial.scene().tiles();
+        int blast = 0;
+        while (blast < shown.size() && shown.get(blast).timeline().stream().noneMatch(BoardScene.Detonation.class::isInstance)) {
+            assertTrue(TerrainEdits.sameTerrain(before, shown.get(blast).scene().tiles(), false), "Frame " + blast + " already shows the strike's ground");
+            blast++;
+        }
+        assertTrue(blast < shown.size(), "The strike plays");
+        assertFalse(TerrainEdits.sameTerrain(before, shown.get(blast).scene().tiles(), false), "The strike changes the ground");
+        var changes = shown.get(blast).timeline().stream().filter(event -> event instanceof BoardScene.Detonation
+              || event instanceof BoardScene.SceneUpdate update && !TerrainEdits.sameTerrain(before, update.scene().tiles(), false)
+              || event instanceof BoardScene.TileTransition).toList();
+        assertInstanceOf(BoardScene.Detonation.class, changes.getFirst(), brief(changes));
     }
 
     /** A unit's falls in the timeline: the elevations it falls from and to, and how it ends up. */
@@ -579,6 +616,7 @@ class GpuCollapseCauseTest {
         game.setPhase(phase);
         Method handle = AbstractClient.class.getDeclaredMethod("handlePacket", Packet.class);
         handle.setAccessible(true);
+        GpuBoardSource[] opened = new GpuBoardSource[1];
         Server server = mock(Server.class, invocation -> {
             Object[] arguments = invocation.getArguments();
             if (invocation.getMethod().getName().equals("getGame")) { return game; }
@@ -590,6 +628,7 @@ class GpuCollapseCauseTest {
                     }
                 });
                 if (received.command() == megamek.common.net.enums.PacketCommand.BLDG_COLLAPSE) { Thread.sleep(collapsePause); }
+                if (watch != null && opened[0] != null) { watch.accept(opened[0]); }
             }
             return Answers.RETURNS_DEFAULTS.answer(invocation);
         });
@@ -605,6 +644,7 @@ class GpuCollapseCauseTest {
             SwingUtilities.invokeAndWait(created);
             source = created.get();
             var initial = source.takeFrame();
+            opened[0] = source;
             work.run(manager, game, mover);
             long done = System.nanoTime();
             collapseTaken = Long.MAX_VALUE;

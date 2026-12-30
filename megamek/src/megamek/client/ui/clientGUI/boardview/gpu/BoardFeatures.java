@@ -272,11 +272,14 @@ final class BoardFeatures {
           Map<Integer, String> structures) {
         if (hex.getRuin(Terrains.BLDG_ELEV) == null || hex.getBuildingReference() != null) { return null; }
         int standing = 0;
+        boolean pile = true;
         if (hex.hasRoofRubble()) {
             standing = hex.terrainLevel(Terrains.BLDG_ELEV);
         } else {
             // Clearing a rubble hex can leave its history in place. A cleared site must stay clear.
-            if (!hex.containsTerrain(Terrains.RUBBLE) || hex.containsTerrain(Terrains.BUILDING)
+            // On the Rough ground that a nuclear blast leaves, only what sticks out of the earth shows (BuildingRubble).
+            pile = hex.containsTerrain(Terrains.RUBBLE);
+            if (!pile && !hex.containsTerrain(Terrains.ROUGH) || hex.containsTerrain(Terrains.BUILDING)
                   || hex.getRuin(Terrains.BUILDING) == null) { return null; }
             hex = hex.duplicate();
             hex.restoreRuins();
@@ -289,7 +292,7 @@ final class BoardFeatures {
         float rotation = buildingRotation(design, isolated);
         var debris = BoardScene.Ruin.building(TilesetScenery.buildingWeight(hex));
         return new BoardScene.Feature(asset, 0, 0, rotation, buildingScale(hex, asset, isolated, rotation),
-              hex.originalBuildingHeight() - standing, standing, BoardScene.FeatureKind.SCENERY,
+              pile ? hex.originalBuildingHeight() - standing : 0, standing, BoardScene.FeatureKind.SCENERY,
               hex.getTerrain(Terrains.BUILDING).getExits() & 63, false, null, BoardDecoration.Stretch.NONE,
               design == null ? BoardDecoration.Colours.NONE : design.colours(), 0, debris);
     }
@@ -1584,6 +1587,8 @@ final class BoardFeatures {
         boolean felled = HexTile.roughVariant(hex) == 2;
         boolean ultra = hex.terrainLevel(Terrains.ROUGH) == 2;
         int count = teeth ? (ultra ? 24 : 10) : felled ? (ultra ? 12 : 9) : ultra ? 18 : 9;
+        // What is left of a building between them (#buildingRubble) takes the place of some.
+        if (!teeth && hex.getRuin(Terrains.BUILDING) != null) { count = count * 2 / 3; }
         List<BoardRoad> roads = nearbyWays(hex, coords, board);
         // A fallen span's landings and piers still stand where its deck ran (Hex#getRuins).
         var span = HexAppearance.surfaceDeck(hex.getAppearance()) ? null

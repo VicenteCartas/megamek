@@ -269,6 +269,15 @@ public class TWGameManager extends AbstractGameManager {
     }
 
     /**
+     * For the picture alone: a nuclear or orbital strike leaves dust over the hexes it reaches. The marker goes out with
+     * the others at the end of the phase and is saved with the board.
+     */
+    private void leaveDust(Coords centre, int boardId, int reach) {
+        Board board = game.getBoard(boardId);
+        if (board.contains(centre)) { board.addSpecialHexDisplay(centre, SpecialHexDisplay.blast(game.getRoundCount(), reach)); }
+    }
+
+    /**
      * A blast takes the hex's visual props (BoardDecoration, no rules meaning): none is left. Its painted decals, its
      * route markers and the models of its buildings ({@code models}: BuildingVolumes#referenceIds) stay.
      */
@@ -21098,6 +21107,7 @@ public class TWGameManager extends AbstractGameManager {
     }
 
     private void resolveOrbitalBombardment(Coords position, int damage, int radius) {
+        leaveDust(position, game.getBoard().getBoardId(), radius);
         Report report = new Report(1300, Report.PUBLIC);
         report.indent();
         report.add(position.getBoardNum(), true);
@@ -21146,6 +21156,9 @@ public class TWGameManager extends AbstractGameManager {
         }
     }
 
+    /** A nuclear blast of so many times a building's usual CF leaves no wreckage of it to be seen. */
+    private static final int WRECKAGE_CARRIED_OFF = 20;
+
     private void resolveNuclearExplosion(Coords position, int baseDamage, int degradation, int secondaryRadius,
           int craterDepth, Vector<Report> vDesc) {
         // Just in case.
@@ -21153,6 +21166,7 @@ public class TWGameManager extends AbstractGameManager {
             vDesc = new Vector<>();
         }
         noteBlast(position, game.getBoard().getBoardId());
+        leaveDust(position, game.getBoard().getBoardId(), baseDamage / Math.max(1, degradation));
 
         // First, crater the terrain.
         // All terrain, units, buildings... EVERYTHING in here is just gone.
@@ -21323,6 +21337,14 @@ public class TWGameManager extends AbstractGameManager {
                     if ((damageAtRange >= 200) && (!myHex.containsTerrain(Terrains.WATER))) {
                         myHex.destroyRoad(game.getBoard()::getHex);
                         RailRoute.destroyAll(myHex, originalLevel);
+                        // The wreck of a building that the blast does not carry off stays, for the picture alone (Hex#getRuins).
+                        boolean cleared = !myHex.containsAnyTerrainOf(Terrains.BUILDING, Terrains.RUBBLE);
+                        myHex.ruinStructure(false);
+                        Terrain wreck = myHex.getRuin(Terrains.BUILDING);
+                        if (cleared || (wreck == null) || (damageAtRange
+                              >= WRECKAGE_CARRIED_OFF * BuildingType.getType(wreck.getLevel()).getDefaultCF())) {
+                            myHex.removeBuildingRuin();
+                        }
                         myHex.removeAllTerrains();
                         myHex.clearExits();
                         myHex.addTerrain(new Terrain(Terrains.ROUGH, 1));
