@@ -500,7 +500,7 @@ specialization constant in `mesh.vert`:
 
 Trees, shrubs and fungi are mostly cutouts and draw in one pass. Two passes cost the Iris Xe 3 ms of vertex work. After a pre-pass they test early
 for exactly its depth and never write (`VulkanMeshPass.primed`), so the empty part of a leaf card is not shaded either. Where it holds no plants
-(tactical board, mirror images, a built-up board at Medium and Low) they keep the late test.
+(mirror images, a built-up board at Medium and Low) they keep the late test.
 `VulkanScene.Revision.cutout()` marks the draws with holes, so a city's solid models are not walked twice.
 
 RTX 4070 Laptop, 3840x2160, High, whole GPU frame in milliseconds:
@@ -638,6 +638,23 @@ Medium, in ms:
 | | Box Canyon close | 86.6 | 31.9 |
 | | Coastal A Bay whole | 102.9 | 52.7 |
 | | 48x48 city, middle distance | 40.0 | 37.4 |
+
+The Tactical View drew no depth first until 30 December, so it computed all of its ground in every frame. Now it keeps it like the 3D view. Medium,
+at rest, two runs each, in ms:
+
+| Card and size | Tactical View | Before | After |
+| --- | --- | ---: | ---: |
+| RTX 4070 Laptop, 3840x2160 | Grassland 3 whole | 12.2-12.6 | 2.1 |
+| | Grassland 3 close | 18.6-19.9 | 3.9-5.3 |
+| | Heavy Forest 1 whole | 13.1-15.8 | 6.0 |
+| | Heavy Forest 1 close | 26.0-28.1 | 10.0 |
+| Iris Xe, 1920x1080 | Grassland 3 whole | 45.8-47.0 | 10.2-11.8 |
+| | Grassland 3 close | 74.1-80.0 | 15.8-17.3 |
+| | Heavy Forest 1 whole | 41.5-44.8 | 26.2-29.5 |
+| | Heavy Forest 1 close | 78.3-81.7 | 42.0-53.3 |
+
+The depth of its trees pays there too: without it the forest took 34 to 58 ms on the Iris Xe and 10 to 21 ms on the RTX 4070. At most 0.015 % of the
+pixels changed by more than 1/255.
 
 A turning view takes as long as before: at most 0.2 ms more on the RTX 4070, as much as two copies of the same build differ. The close city
 neither gains nor loses. At Low it loses about 0.5 ms on the RTX 4070.

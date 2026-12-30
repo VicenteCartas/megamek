@@ -15,7 +15,7 @@ import org.megamek.render.vulkan.VulkanBuffer;
 import org.megamek.render.vulkan.VulkanTarget;
 
 /** A view at rest reads its ground back (VulkanGroundStore). It must show a changed hex, a new crater, another look,
- * rain and the scorch behind a blast's front at once. */
+ * rain and the scorch behind a blast's front at once. The Tactical View must show the first two, and has no weather. */
 final class VulkanGroundStoreCheck {
     private static final int WIDTH = 960, HEIGHT = 540;
     private static final Coords AT = new Coords(4, 4), BESIDE = AT.translated(0);
@@ -28,7 +28,7 @@ final class VulkanGroundStoreCheck {
             // A board with lava crust keeps more of each pixel.
             verify(device, offsets, switches, new Hex(0), new Hex(0, "magma:1", ""), new Hex(0), new Hex(1, "magma:1", ""));
         }
-        System.out.println("Verified changed hexes, craters, both looks, rain and a blast's scorch, on lava too, under a view that reads its ground back");
+        System.out.println("Verified changed hexes, craters, both looks, rain and a blast's scorch, on lava and from above too, under a view that reads its ground back");
     }
 
     /** One hex becomes the next of these. Craters strike beside it, because crust shows none, and then a blast on it. */
@@ -47,7 +47,7 @@ final class VulkanGroundStoreCheck {
         camera.center(BoardGeometry.center(AT, 0));
         var light = new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0);
         var rain = new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0, new BoardAtmosphere.Effects(.8f, 0, 0, 0, 0, 0, 0));
-        int[][] shown = new int[1][];
+        int[][] shown = new int[2][];
         int[] at = { 0 };
         VulkanBoardSession.run(device, null, VulkanTarget.Mode.READBACK, camera,
               ignored -> new VulkanScene.Load(BoardScene.Landscape.of(scenes[at[0]], light, null), camera,
@@ -56,15 +56,13 @@ final class VulkanGroundStoreCheck {
                   try (var buffer = new VulkanBuffer(view.gpu(), view.target().readbackBytes(),
                         VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
                       view.board().look(BoardLook.NEUTRAL);
-                      draw(view, buffer, 1);
-                      if (!view.board().cover().storing()) { throw new AssertionError("The ground was not stored"); }
-                      shown[0] = compare(view, buffer, camera, shown[0], "changed hex");
+                      compareViews(view, buffer, camera, shown, "changed hex");
                       if (++at[0] < scenes.length) { return true; }
                       // The second only deepens the first, which changes the layers and none of the settings.
                       for (float crater : new float[] { 3, 9, 15 }) {
                           view.board().damage().scorch(new GpuGroundDamage.Scorch(BoardGeometry.center(BESIDE, 0),
                                 BoardRelief.metres(12), BoardRelief.metres(crater)));
-                          shown[0] = compare(view, buffer, camera, shown[0], "crater of " + crater + " m");
+                          compareViews(view, buffer, camera, shown, "crater of " + crater + " m");
                           if (crater == 9) {
                               view.board().look(BoardLook.CINEMATIC);
                               shown[0] = compare(view, buffer, camera, shown[0], "change of the look");
@@ -88,6 +86,16 @@ final class VulkanGroundStoreCheck {
                   }
                   return false;
               });
+    }
+
+    /** The 3D view and the Tactical View, which stays at the same zoom. */
+    private static void compareViews(VulkanBoardSession view, VulkanBuffer buffer, BoardCamera camera, int[][] before, String what) {
+        for (int i = 0; i < 2; i++) {
+            camera.setTactical(i == 1, null);
+            before[i] = compare(view, buffer, camera, before[i], what + (i == 1 ? " in the Tactical View" : ""));
+            if (!view.board().cover().storing()) { throw new AssertionError("The ground was not stored after a " + what + ", view " + i); }
+        }
+        camera.setTactical(false, null);
     }
 
     /** Look at the board as it rests, then once more after a visit far away, which leaves nothing to read back. */

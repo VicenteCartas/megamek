@@ -1248,7 +1248,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     }
 
     /** Whether the frame starts with the depth of all it draws, so that no hidden surface is shaded. */
-    private boolean depthFirst() { return solidDepth != null && !board.tactical(); }
+    private boolean depthFirst() { return solidDepth != null; }
 
     private int depth(VkCommandBuffer cmd, VulkanTarget target) {
         if (!depthFirst()) {
