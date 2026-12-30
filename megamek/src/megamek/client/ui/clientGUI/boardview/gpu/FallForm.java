@@ -39,6 +39,11 @@ final class FallForm {
      * PILE_LEVELS high.
      */
     static final float RELEASE_SPAN = .25f, FALL_SECONDS = .55f, PILE_LEVELS = 1;
+    /**
+     * What a blast's front hits, from LUMP_LEVELS high, breaks into lumps: two to six storeys of one to four neighbouring hexes. Each
+     * turns slowly as one, up to this fast, and falls to pieces from below on its way down.
+     */
+    static final float LUMP_LEVELS = 3, LUMP_TURN = 1.7f;
     /** Standard gravity on the table, and how fast a piece on the ground loses its speed and its spin, per second. */
     static final float GRAVITY = 450, GROUND_DRAG = 24, GROUND_SPIN_DRAG = 16;
     /** A pile rests this long once the terrain shows the rubble under it, then sinks into it over SINK_SECONDS. */
@@ -105,6 +110,10 @@ final class FallForm {
     /** When it starts to move, and how long after that it touches down; never, where it flies past the board's edge. */
     float begins, landing;
     private float gravity, spinRate;
+    /** The lump it goes with at first: its middle, way and turn, for how long, and where that takes this piece. */
+    private final Vector3 lump = new Vector3(), lumpVelocity = new Vector3(), lumpSpin = new Vector3(), from = new Vector3(), arm = new Vector3();
+    private final Quaternion lumpTurn = new Quaternion();
+    private float whole, lumpRate;
     /** The box's first side as the piece stood, level. */
     private float alongX, alongY;
     private float share, pile, height, siteX, siteY, siteZ, sinks, floored;
@@ -189,6 +198,33 @@ final class FallForm {
         centre.mul(pose);
     }
 
+    /**
+     * Finds the lump that the piece goes with, its middle and its seed. Walls and floors of a hex stay together, or the floors would hang
+     * there as rows of slabs, and the hexes gather around the nearest of scattered points.
+     */
+    private int lump() {
+        float size = 1.7f * hexHeight, nearest = Float.MAX_VALUE, bottom = 0;
+        int x = (int) Math.floor(siteX / size), y = (int) Math.floor(siteY / size), part = 0;
+        for (int i = 0; i < 9; i++) {
+            int cx = x + i % 3 - 1, cy = y + i / 3 - 1, point = mix(cx ^ mix(cy));
+            float px = size * (cx + noise(point, 0)), py = size * (cy + noise(point, 1)), distance = Vector2.dst(px, py, siteX, siteY);
+            if (distance < nearest) {
+                nearest = distance;
+                part = point;
+                lump.set(px, py, 0);
+            }
+        }
+        while (true) {
+            part = mix(part + 1);
+            float storeys = (2 + (int) (5 * noise(part, 0))) * level;
+            if (centre.z - siteZ < bottom + storeys) {
+                lump.z = siteZ + bottom + .5f * storeys;
+                return part;
+            }
+            bottom += storeys;
+        }
+    }
+
     /** What lies under a piece where it comes down. */
     interface Floor { float at(float x, float y); }
 
@@ -203,38 +239,46 @@ final class FallForm {
         sinks = slot[8];
         height = Math.max(slot[7] - siteZ, level);
         share = Math.clamp((centre.z - siteZ) / height, 0, 1);
-        float foot = (1 - share) * (1 - share);
+        int flags = (int) (slot[1] + .5f);
+        boolean loaded = (flags & LOADED) != 0, burst = (flags & BURST) != 0, lumped = (flags & BLAST) != 0 && !burst && height >= LUMP_LEVELS * level;
+        lump.set(centre);
+        int seed = lumped ? lump() : this.seed;
+        float high = lumped ? Math.clamp((lump.z - siteZ) / height, 0, 1) : share;
+        float foot = (1 - high) * (1 - high);
         float outX = centre.x - siteX, outY = centre.y - siteY, offset = (float) Math.hypot(outX, outY);
         float bearing = 6.2831853f * noise(seed, 0);
-        float awayX = offset > 1e-3f ? outX / offset : (float) Math.cos(bearing);
-        float awayY = offset > 1e-3f ? outY / offset : (float) Math.sin(bearing);
+        // All of a lump takes one way.
+        boolean spreads = !lumped && offset > 1e-3f;
+        float awayX = spreads ? outX / offset : (float) Math.cos(bearing);
+        float awayY = spreads ? outY / offset : (float) Math.sin(bearing);
         float strength = (float) Math.hypot(slot[2], slot[3]);
         float pushX = strength > 1e-4f ? slot[2] / strength : 0, pushY = strength > 1e-4f ? slot[3] / strength : 0;
-        int flags = (int) (slot[1] + .5f);
-        boolean loaded = (flags & LOADED) != 0, burst = (flags & BURST) != 0;
         pile = burst ? 0 : 1;
         begins = slot[0];
         if ((flags & BLAST) != 0) {
-            float fromX = centre.x - slot[9], fromY = centre.y - slot[10], far = (float) Math.hypot(fromX, fromY);
+            float fromX = lump.x - slot[9], fromY = lump.y - slot[10], far = (float) Math.hypot(fromX, fromY);
             begins = arrival(slot, far);
             if (far * far > 1e-4f) {
                 pushX = fromX / far;
                 pushY = fromY / far;
             }
         }
-        begins += burst ? 0 : RELEASE_SPAN * share * (.8f + .4f * noise(seed, 7))
-              * (1 - .5f * Math.min(strength, 1)) * (loaded ? .3f : 1);
-        float out = (CRUSH * foot + SPILL * share) * (.6f + .8f * noise(seed, 1));
+        if (lumped) {
+            begins += RELEASE_SPAN * (.6f * high + .3f * noise(seed, 7));
+        } else if (!burst) {
+            begins += RELEASE_SPAN * share * (.8f + .4f * noise(seed, 7)) * (1 - .5f * Math.min(strength, 1)) * (loaded ? .3f : 1);
+        }
+        float out = (CRUSH * foot + SPILL * high) * (.6f + .8f * noise(seed, 1));
         velocity.set(awayX * out, awayY * out, CRUSH * .3f * foot * noise(seed, 9));
-        float facing = Math.clamp(.5f - (outX * pushX + outY * pushY) / reach, 0, 1);
-        float push = PUSH * strength * (.5f + .3f * facing + .4f * share);
+        float facing = lumped ? .5f : Math.clamp(.5f - (outX * pushX + outY * pushY) / reach, 0, 1);
+        float push = PUSH * strength * (.5f + .3f * facing + .4f * high);
         velocity.add(pushX * push, pushY * push, PUSH * .35f * Math.max(0, strength - 1));
         if (loaded) { velocity.z = Math.min(velocity.z, -LOAD_DROP); }
         scratch.set(noise(seed, 2) - .5f, noise(seed, 3) - .5f, noise(seed, 4) - .5f);
         if (scratch.len2() > 1e-6f) { scratch.nor(); } else { scratch.set(0, 0, 1); }
-        float tumble = TUMBLE * share * (.3f + .7f * noise(seed, 5));
+        float tumble = TUMBLE * high * (.3f + .7f * noise(seed, 5));
         float topple = TOPPLE_OUT * (.5f + foot) * (.5f + noise(seed, 8));
-        float pushed = TOPPLE * strength * (.5f + share);
+        float pushed = TOPPLE * strength * (.5f + high);
         spin.set(scratch).scl(tumble).add(-awayY * topple, awayX * topple, 0).add(-pushY * pushed, pushX * pushed, 0);
         if (burst) {
             float thrownX = awayX, thrownY = awayY;
@@ -249,17 +293,38 @@ final class FallForm {
         }
         spinRate = spin.len();
         gravity = Math.max(gravityUniform, 2 * height / (FALL_SECONDS * FALL_SECONDS));
+        from.set(centre);
+        whole = 0;
+        lumpTurn.idt();
+        if (lumped) { breakUp(seed); }
         landing = reaches(siteZ + mound(offset * offset));
         float skid = landing + 1 / GROUND_DRAG;
         // It drifts on as it falls: another height to fall is another place to come down.
         for (int i = 0; floor != null && i < 2; i++) {
-            siteZ = floor.at(centre.x + velocity.x * skid, centre.y + velocity.y * skid);
+            siteZ = floor.at(from.x + velocity.x * skid, from.y + velocity.y * skid);
             landing = reaches(siteZ + mound(offset * offset));
             skid = landing + 1 / GROUND_DRAG;
         }
         floored = landing;
-        beyond = offBoard(centre.x + velocity.x * skid, centre.y + velocity.y * skid);
+        beyond = offBoard(from.x + velocity.x * skid, from.y + velocity.y * skid);
         if (beyond) { landing = 1e9f; }
+    }
+
+    /** The piece goes on from where its lump falls to pieces, with the lump's speed there and a turn of its own. */
+    private void breakUp(int of) {
+        whole = (.5f + .45f * noise(of, 10)) * reaches(siteZ);
+        lumpVelocity.set(velocity);
+        lumpRate = Math.min(spinRate, LUMP_TURN * (.35f + .65f * noise(of, 11)));
+        lumpSpin.set(spin).nor();
+        lumpTurn.setFromAxisRad(lumpSpin, lumpRate * whole).transform(arm.set(centre).sub(lump));
+        from.set(lump).mulAdd(velocity, whole).add(arm);
+        from.z -= .5f * gravity * whole * whole;
+        scratch.set(noise(seed, 2) - .5f, noise(seed, 3) - .5f, noise(seed, 4) - .5f).nor();
+        // The turn's own speed at the piece, and a little scatter.
+        velocity.add(arm.crs(lumpSpin).scl(-lumpRate)).mulAdd(scratch, SPILL * noise(seed, 9));
+        velocity.z -= gravity * whole;
+        spin.scl(Math.min(1, TUMBLE / Math.max(spinRate, .001f))).mulAdd(scratch, TUMBLE * noise(seed, 5));
+        spinRate = spin.len();
     }
 
     /** How far a piece at rest has gone down {@code time} after what holds it up began to fall, {@code depth} at most. */
@@ -279,7 +344,7 @@ final class FallForm {
      * once where it stands below it, never without gravity while it does not move down.
      */
     private float reaches(float floor) {
-        float drop = Math.max(0, centre.z - extent.z - floor);
+        float drop = Math.max(0, from.z - extent.z - floor);
         return gravity > 1e-4f ? (velocity.z + (float) Math.sqrt(velocity.z * velocity.z + 2 * gravity * drop)) / gravity
               : velocity.z < -1e-4f ? drop / -velocity.z : 1e9f;
     }
@@ -288,8 +353,8 @@ final class FallForm {
     boolean at(float clock) {
         float t = clock - begins;
         if (t <= 0) { return false; }
-        float flight = Math.min(t, landing), slide = Math.max(0, t - landing);
-        position.set(centre).mulAdd(velocity, flight);
+        float own = Math.max(0, t - whole), flight = Math.min(own, landing), slide = Math.max(0, own - landing);
+        position.set(from).mulAdd(velocity, flight);
         position.z -= .5f * gravity * flight * flight;
         float drag = slide > 0 ? 1 - (float) Math.exp(-GROUND_DRAG * slide) : 0;
         float skid = drag / GROUND_DRAG;
@@ -298,6 +363,12 @@ final class FallForm {
         float settle = slide > 0 ? 1 - (float) Math.exp(-GROUND_SPIN_DRAG * slide) : 0;
         if (spinRate > 1e-4f) { turn.setFromAxisRad(spin, spinRate * (flight + settle / GROUND_SPIN_DRAG)); }
         else { turn.idt(); }
+        turn.mul(lumpTurn);
+        if (t < whole) {
+            turn.setFromAxisRad(lumpSpin, lumpRate * t).transform(position.set(centre).sub(lump));
+            position.add(lump).mulAdd(lumpVelocity, t);
+            position.z -= .5f * gravity * t * t;
+        }
         if (slide > 0) {
             // Landed, it topples onto its flattest side as it skids to rest.
             if (extent.z <= Math.min(extent.x, extent.y)) { scratch.set(0, 0, 1); }
@@ -319,7 +390,7 @@ final class FallForm {
         float rest = siteZ + below + mound(liesX * liesX + liesY * liesY);
         scale = 1;
         if (beyond) {
-            float gone = Math.clamp((t - floored) / EDGE_SECONDS, 0, 1);
+            float gone = Math.clamp((own - floored) / EDGE_SECONDS, 0, 1);
             scale = 1 - gone * gone * (3 - 2 * gone);
         } else {
             position.z = Math.max(MathUtils.lerp(position.z, rest, drag), rest);
