@@ -7,8 +7,12 @@ import static org.megamek.render.vulkan.VulkanEffects.Style.*;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
+import megamek.common.Configuration;
 import megamek.common.weapons.handlers.AreaEffectHelper;
+import megamek.logging.MMLogger;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.megamek.render.FloatArray;
 import org.megamek.render.math.Color;
@@ -17,12 +21,35 @@ import org.megamek.render.math.Vector3;
 import org.megamek.render.vulkan.VulkanDevice;
 import org.megamek.render.vulkan.VulkanEffects;
 import org.megamek.render.vulkan.VulkanTarget;
+import org.megamek.render.vulkan.VulkanCloudField;
+import org.megamek.render.vulkan.VulkanSmoke;
 import org.megamek.render.vulkan.VulkanVolumes;
 
 /** A session keeps the effect pipelines across terrain revisions. Poses come from the installed frame only. */
 final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
+    private static final MMLogger LOGGER = MMLogger.create(VulkanCombat.class);
     private VulkanEffects quads;
     private VulkanPlumes terrain;
+    /** What the clouds of nuclear and orbital strikes are drawn from: nothing before {@link #loadClouds}. */
+    private record Clouds(GpuBlastClouds played, VulkanSmoke smoke) { }
+    private Supplier<Clouds> loader;
+    private CompletableFuture<Clouds> loading;
+    private VulkanSmoke smoke;
+    private GpuBlastClouds clouds;
+    private final float[] cloudData = new float[GpuBlastClouds.HEADER + GpuBlastClouds.MOST * GpuBlastClouds.FLOATS];
+    private final org.megamek.render.math.BoundingBox cloudBounds = new org.megamek.render.math.BoundingBox();
+    private final java.awt.Rectangle cloudArea = new java.awt.Rectangle();
+    private final VulkanCamera cloudCamera = new VulkanCamera();
+    private int cloudCount;
+    private boolean cloudsReady;
+    /** New colours of the ground's dust, until a frame with clouds takes them to the card. */
+    private java.nio.ByteBuffer soils;
+    /** Whether the frame has nothing but the dust of earlier blasts, which a coarser look shows as well. */
+    private boolean settledOnly;
+    private static final int FINEST = 2;
+    /** How finely the clouds are looked through: rays from top to bottom of the view, steps along each, and whether their small lumps are drawn. */
+    private int rays = 720, steps = 96;
+    private float fine = 1;
     private VulkanSceneryEffects scenery;
     private int sceneryCount, plumeCount;
     private GpuAttackEffects effects;
@@ -84,6 +111,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
             quads.prepareFlash(cache, target, shader("fov.vert"), shader("flash-cover.frag"));
         }
         if (dynamic) { starShells.prepare(gpu, cache, target); }
+        if (dynamic && loader == null) { loader = () -> load(gpu, cache, target, field); }
         if (dynamic && revision.water() != null && revision.water().hasField() && !quads.ready(SPLASH)) {
             quads.prepareQuad(SPLASH, cache, target, shader("effect-quads.vert"), shader("unit-splash.frag"));
         }
@@ -92,7 +120,102 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         return true;
     }
 
+    /**
+     * Has the clouds ready beside the frames, for a strike that is on its way or the dust of an earlier one (VulkanPlayback). Most
+     * games never see one: they read no file for it and make and draw nothing. A strike never waits for them; until they are
+     * there it shows its flash, its light and the burnt ground.
+     */
+    void loadClouds() {
+        if (loading != null || loader == null) { return; }
+        loading = CompletableFuture.supplyAsync(loader, task -> Thread.ofPlatform().daemon().name("vulkan-blast-clouds").start(task));
+    }
+
+    /** Whether a strike on this board has asked for its clouds. */
+    boolean loadsClouds() { return loading != null; }
+
+    private static Clouds load(VulkanDevice gpu, long cache, VulkanTarget target, VulkanVolumes field) {
+        long start = System.nanoTime();
+        try {
+            var played = new GpuBlastClouds(Configuration.dataDir().toPath().resolve("models/effects/blasts.bin"));
+            var smoke = new VulkanSmoke(gpu, cache, target, field, FINEST,
+                  new VulkanSmoke.Recording(played.layers, played.moments, played.blocks, played.flow),
+                  shader("smoke-noise"), shader("smoke-fill"), shader("smoke-light"), shader("smoke-march"), shader("smoke-shade"),
+                  shader("smoke-draw.vert"), shader("smoke-draw.frag"));
+            played.blocks = played.flow = null;
+            LOGGER.info("[BlastClouds] ready after {} ms", (System.nanoTime() - start) / 1_000_000);
+            return new Clouds(played, smoke);
+        } catch (IOException | RuntimeException | OutOfMemoryError failure) {
+            LOGGER.warn(failure, "Could not load the clouds of nuclear and orbital strikes. The strikes show without them.");
+            return null;
+        }
+    }
+
+    /** Only while no frame uses them. */
+    private void releaseClouds() {
+        var made = loading == null ? null : loading.join();
+        if (made != null) { made.smoke.close(); }
+        loading = null;
+        smoke = null;
+        clouds = null;
+    }
+
+    /** The clouds that shade the board; settled dust is too thin to. */
+    int cloudCount() { return settledOnly ? 0 : cloudCount; }
+
+    void quality(BoardSwitches.Preset preset) {
+        boolean low = preset == BoardSwitches.Preset.LOW, medium = preset == BoardSwitches.Preset.MEDIUM;
+        rays = low ? 270 : medium ? 430 : 720;
+        steps = low ? 44 : medium ? 64 : 96;
+        fine = low ? 0 : 1;
+    }
+
+    /** The blast clouds of this frame, collected with the other effects. The tactical and EID views leave out settled dust. */
+    private void collectClouds(BoardScene scene, GpuGroundDamage ground, float windSeconds, boolean scenic) {
+        cloudCount = 0;
+        if (loading == null || scene == null) { return; }
+        if (smoke == null) {
+            var made = loading.getNow(null);
+            if (made == null) { return; }
+            clouds = made.played;
+            smoke = made.smoke;
+        }
+        clouds.settle(scene, atmosphere, windSeconds, effects::settled);
+        ground.embers = clouds.embers();
+        if (!showVolumes) { return; }
+        var live = active ? effects.clouds(scene, atmosphere) : List.<GpuBlastClouds.Cloud>of();
+        settledOnly = live.isEmpty();
+        if (settledOnly && !(scenic && clouds.dusty())) { return; }
+        var changed = clouds.soils(scene);
+        if (changed != null) { soils = changed; }
+        cloudCount = clouds.pack(live, settledOnly ? List.of() : effects.lights(), scenic, sun, atmosphere, settledOnly ? windSeconds : live.getFirst().seconds(), windSeconds, cloudData, cloudBounds);
+    }
+
+    /** Shape and light the clouds, and let them shade the board, before it is drawn. */
+    void shade(VkCommandBuffer cmd, VulkanCloudField field, BoardClouds map) {
+        smoke.prepare(cmd, cloudData, cloudCount, soils);
+        soils = null;
+        cloudsReady = true;
+        float[] p = map.parameters;
+        smoke.shade(cmd, field, new float[] { p[0], p[1], p[2], p[3], p[16] / p[18], p[17] / p[18], p[8] });
+    }
+
+    /** The clouds of the live blasts, before the flames and tracers in front of them. */
+    private void drawClouds(VkCommandBuffer cmd, VulkanTarget target, BoardCamera camera, float[] projection) {
+        if (cloudCount == 0) { return; }
+        VulkanCamera.pixelToWorld(pixelToWorld, projection, target.width(), target.height());
+        System.arraycopy(pixelToWorld.val, 0, cloudData, 0, 16);
+        // Without a light to cast shadows nothing has needed them yet. The march reads the camera from the same record.
+        if (cloudsReady) { smoke.camera(cmd, cloudData); }
+        else { smoke.prepare(cmd, cloudData, cloudCount, soils); soils = null; }
+        cloudsReady = false;
+        cloudCamera.project(camera.camera, cloudBounds, target.width(), target.height(), 4, cloudArea);
+        smoke.draw(cmd, target, cloudData, cloudArea.x, cloudArea.y, cloudArea.x + cloudArea.width, cloudArea.y + cloudArea.height,
+              Math.max(FINEST, Math.round(target.height() / (float) rays * (settledOnly ? 2 : 1))), steps, fine, settledOnly ? 2 : 3);
+    }
+
+    /** The session shows no board. */
     void clearTerrain() {
+        releaseClouds();
         terrain = null;
         scenery = null;
         falls = null;
@@ -147,7 +270,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         if (!detonations.isEmpty()) {
             for (var detonation : detonations) { effects.detonate(detonation.result()); }
             if (skipped) {
-                if (ground.acceptsImpacts()) { effects.artilleryScorches(ground.scorches); }
+                if (ground.acceptsImpacts()) { effects.artilleryScorches(ground.scorches, atmosphere); }
                 effects.clearArtilleryBlasts();
             }
         }
@@ -195,6 +318,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         designationCount = scene != null && quads != null && quads.ready(BEAM)
               ? designators.collect(camera.camera, scene.designations(), windSeconds) : 0;
         if (effects != null) { collectAttacks(camera, units, ground, windSeconds); }
+        collectClouds(scene, ground.ground, windSeconds, wind != null);
         spray = null;
         if (scene != null && quads != null && quads.modelsReady()) {
             float elapsed = Float.isNaN(lastTime) ? 0 : Math.max(0, windSeconds - lastTime);
@@ -241,7 +365,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         if (effects.artilleryBlastCount() == 0) { return; }
         if (ground.acceptsImpacts()) {
             effects.artilleryGroundMarks(ground.impacts);
-            effects.artilleryScorches(ground.scorches);
+            effects.artilleryScorches(ground.scorches, atmosphere);
         }
     }
 
@@ -255,6 +379,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     }
 
     private int effects(VkCommandBuffer cmd, VulkanTarget target, BoardCamera camera, float[] projection, int flares) {
+        drawClouds(cmd, target, camera, projection);
         int droplets = spray == null ? 0 : spray.size();
         if (plumeCount == 0 && quads != null) { quads.rest(); }
         if (!active && plumeCount == 0 && sceneryCount == 0
@@ -349,5 +474,6 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         if (missile != null) { missile.close(); }
         starShells.close();
         if (quads != null) { quads.close(); }
+        releaseClouds();
     }
 }

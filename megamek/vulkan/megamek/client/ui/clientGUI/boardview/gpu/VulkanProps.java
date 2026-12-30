@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import megamek.common.Configuration;
@@ -158,7 +159,7 @@ final class VulkanProps {
         if (feature.buildingRubble()) {
             var layout = BuildingRubble.layout(feature, owner);
             for (int i = 0; i < BuildingRubble.LODS; i++) {
-                building.place(owner, new RuinKey(i, layout), world, levelMask(i, i, BuildingRubble.LODS - 1));
+                building.place(owner, new RuinKey(i, layout), module.set(world).rotate(0, 0, 1, layout.turn(owner)), levelMask(i, i, BuildingRubble.LODS - 1));
             }
         } else {
             sink.beginStructure(feature);
@@ -616,7 +617,7 @@ final class VulkanProps {
     private record PanelKey(GeneratedMesh.Form form, int level) { }
     private record DoorKey(int level, GpuBuilding.Recipe recipe) implements Component { }
     private record SlabKey(GpuBuilding.Recipe recipe, VulkanBrokenSlabs damage) implements Component { }
-    private record RuinKey(int level, BuildingRubble layout) implements Component { }
+    record RuinKey(int level, BuildingRubble layout) implements Component { }
     private record KitKey(String asset, float scale) { }
     private record KitModels(ConnectedKit.Kit kit, Map<Component, VulkanModel.Parts> parts) { }
 
@@ -638,6 +639,8 @@ final class VulkanProps {
     private final Map<GeneratedMesh.Head, RigidGlb.Data> bolts = new HashMap<>();
     private final Map<PanelKey, RigidGlb.Data> panels = new HashMap<>();
     private final Map<KitKey, Building> buildings = new LinkedHashMap<>();
+    /** What {@link #breakBuildings} has ready. */
+    private Map<RuinKey, VulkanModel.Parts> ruins = Map.of();
     private final Matrix4 world = new Matrix4(), module = new Matrix4();
     private final BoundingBox placed = new BoundingBox();
     private final Sink sink;
@@ -645,6 +648,35 @@ final class VulkanProps {
     VulkanProps(Sink sink, Models previous) {
         this.sink = sink;
         this.previous = previous == null ? new Models() : previous;
+    }
+
+    /**
+     * Breaks the fallen buildings that the last revision does not have, on the terrain workers and with their kits read: a city
+     * after a nuclear strike holds hundreds of different ones, and the strike waits for this board. A board that a newer one
+     * overtakes leaves its share in {@code ruins}, so give the next one the same map.
+     */
+    void breakBuildings(BoardScene scene, Map<RuinKey, VulkanModel.Parts> ruins, TerrainSettings settings, Runnable check) {
+        this.ruins = ruins;
+        Set<RuinKey> missing = ConcurrentHashMap.newKeySet();
+        scene.tiles().parallelStream().forEach(tile -> {
+            for (var feature : tile.features()) {
+                if (!feature.buildingRubble()) { continue; }
+                var saved = previous.kits.get(new KitKey(feature.asset(), feature.footprintScale()));
+                var layout = BuildingRubble.layout(feature, tile.coords());
+                for (int i = 0; i < BuildingRubble.LODS; i++) {
+                    var key = new RuinKey(i, layout);
+                    if ((saved == null || !saved.parts().containsKey(key)) && !ruins.containsKey(key)) { missing.add(key); }
+                }
+            }
+        });
+        missing.parallelStream().forEach(key -> settings.run(() -> {
+            check.run();
+            ruins.put(key, broken(key, new GeneratedMesh(key.level())));
+        }));
+    }
+
+    private static VulkanModel.Parts broken(RuinKey key, GeneratedMesh mesh) {
+        return new VulkanModel.Parts(VulkanModel.rubble(key.layout(), mesh), null);
     }
 
     Models retain(long room) {
@@ -1211,8 +1243,8 @@ final class VulkanProps {
                 var saved = retained.get(component);
                 if (saved != null) { return saved; }
                 if (component instanceof RuinKey ruin) {
-                    var mesh = new GeneratedMesh(ruin.level(), rubble);
-                    return new VulkanModel.Parts(VulkanModel.rubble(ruin.layout(), mesh), null);
+                    var ready = ruins.get(ruin);
+                    return ready != null ? ready : broken(ruin, new GeneratedMesh(ruin.level(), rubble));
                 }
                 if (component instanceof SlabKey slab) { return interior(slab).models(); }
                 if (component instanceof DoorKey door) { return VulkanModel.Parts.of(walls(door)); }

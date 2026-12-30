@@ -96,6 +96,27 @@ uploaded in batches of up to 256, with one final composite draw. There is no har
 hazardous hexes. A small periodic two-channel noise lookup replaces repeated arithmetic noise evaluation; opacity can
 terminate a ray early. There is no per-particle simulation or per-frame mesh construction/allocation.
 
+## Clouds of nuclear and orbital strikes
+
+These are volumes of their own and share nothing with the flames' and smoke hexes' puffs. `data/models/effects/blasts.bin`
+holds recorded flows (a rising cloud with its stem, a dust front, thrown earth), made offline; the card moves them on
+between two recorded moments. Each frame `VulkanSmoke` works out the shape of each cloud in a small grid (`smoke-fill`), the
+sun and sky that reach into it (`smoke-light`), its shadow in the weather's map of sunlight (`smoke-shade`) and one ray for
+each block of pixels (`smoke-march`). `smoke-draw.frag` spreads the rays over the pixels without crossing edges of what
+stands there. `GpuBlastClouds` decides from the blast's clock which clouds there are; the quality preset sets the number of
+rays and steps, not the look.
+
+A game without such a strike reads no file and makes no image, buffer or pipeline for them. `VulkanPlayback` asks for the clouds
+(`VulkanCombat.loadClouds`) as soon as a changed board brings a strike to be played, or one of the markers of a strike that is
+announced (`NUKE_INCOMING`, `ORBITAL_INCOMING`) or has happened (`BLAST_DUST`: a loaded game, a reconnect). They are then made on
+a thread of their own and stay until the window shows no board. A strike never waits for them: until they are there it shows
+its flash, its light and the burnt ground, and the cloud joins at the age it has by then. Without `blasts.bin` it stays at that.
+
+The dust that stays is a picture, not a rule. The server marks ground zero with a `BLAST` special hex (`dust=REACH`), which is
+saved and sent like every marker and ages with the rounds; `BoardMarker.BLAST_DUST` hands its reach and age to the view. It hangs
+low in drifting banks with clear air between them, dense only over the crater, and is gone after two to four rounds. Rain and
+snow, thin air and vacuum shorten or replace it. It never covers a level step, a unit or a hex line, and it is no smoke hex.
+
 ## Limits
 
 The game alone moves or spreads terrain hazards. The renderer samples source height at the hex centre and clips

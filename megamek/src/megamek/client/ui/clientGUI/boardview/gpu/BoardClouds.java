@@ -33,8 +33,6 @@ final class BoardClouds {
         parameters[4] = settings.clouds();
         strength(strength);
         projection.idt();
-        // A vacuum has no layer thickness to project. Keep the wind phase for a return to cloudy weather.
-        if (settings.clouds() == 0) { return; }
         var profile = BoardAtmosphere.clouds(settings);
         // The immutable terrain snapshot owns these elevations. Camera and wind motion leave them unchanged.
         if (tiles.get() != scene.tiles() || level != BoardGeometry.level()) {
@@ -53,7 +51,8 @@ final class BoardClouds {
         float sy = sunY / sunZ;
         float width = BoardGeometry.width();
         float base = highest + profile.altitude() * width;
-        float thickness = profile.thickness() * width;
+        // A clear sky keeps the projection for the shadow of a blast's cloud; a vacuum has no layer thickness of its own.
+        float thickness = Math.max(.5f, profile.thickness()) * width;
         // Include the whole air column as well as the board so shafts and elevated surfaces share the same atlas.
         float margin = width * 2;
         float minX = -margin + Math.min(sx * (base - floor), -sx * thickness);

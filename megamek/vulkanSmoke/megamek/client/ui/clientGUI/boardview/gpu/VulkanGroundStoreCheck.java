@@ -11,6 +11,7 @@ import megamek.common.Hex;
 import megamek.common.NuclearDetonation;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import org.megamek.render.math.Vector3;
 import org.megamek.render.vulkan.VulkanBuffer;
 import org.megamek.render.vulkan.VulkanTarget;
 
@@ -61,7 +62,7 @@ final class VulkanGroundStoreCheck {
                       // The second only deepens the first, which changes the layers and none of the settings.
                       for (float crater : new float[] { 3, 9, 15 }) {
                           view.board().damage().scorch(new GpuGroundDamage.Scorch(BoardGeometry.center(BESIDE, 0),
-                                BoardRelief.metres(12), BoardRelief.metres(crater)));
+                                BoardRelief.metres(12), BoardRelief.metres(crater), Vector3.Zero));
                           compareViews(view, buffer, camera, shown, "crater of " + crater + " m");
                           if (crater == 9) {
                               view.board().look(BoardLook.CINEMATIC);

@@ -68,8 +68,8 @@ class GpuArtilleryBlastTest {
             blasts.detonate(ground, profile, null, 21);
             blasts.detonate(ground, profile, null, 21);
             var scorches = new ArrayList<GpuGroundDamage.Scorch>();
-            blasts.scorches(scorches::add);
-            blasts.scorches(scorches::add);
+            blasts.scorches(scorches::add, BoardAtmosphere.DEFAULTS);
+            blasts.scorches(scorches::add, BoardAtmosphere.DEFAULTS);
             assertEquals(1, scorches.size(), "Repeated contact reports must produce one scorch");
             var stats = AreaEffectHelper.getNukeStats(type);
             assertEquals(GpuArtilleryBlast.nuclearRadius(stats), scorches.getFirst().radius());
@@ -117,10 +117,10 @@ class GpuArtilleryBlastTest {
         assertEquals(0, effects.artilleryBlastCount());
         assertEquals(0, effects.nuclearFlash().intensity());
         var scorches = new ArrayList<GpuGroundDamage.Scorch>();
-        effects.artilleryScorches(scorches::add);
+        effects.artilleryScorches(scorches::add, BoardAtmosphere.DEFAULTS);
         assertTrue(scorches.isEmpty(), "A previous board's strike must not scorch the next one");
         effects.detonate(strike);
-        effects.artilleryScorches(scorches::add);
+        effects.artilleryScorches(scorches::add, BoardAtmosphere.DEFAULTS);
         assertEquals(1, scorches.size(), "The same effects owner remains usable after its board changes");
     }
 

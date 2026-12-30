@@ -152,6 +152,13 @@ vec3 spraySun(vec3 sunlight, float strand) {
     return sunlight * mix(1.0, seen, u_illumination[0].w * mix(.4, 1.0, sunBeam));
 }
 
+// How much silt and ash a strike has left in the water: all near its crater, none at the edge of its scorch, in drifting swirls.
+float strikeMurk(vec2 at, float swirl) {
+    if (damageHeader[5].z <= 0.0) return 0.0;
+    float share = strikeAt(at, u_metre).w;
+    return share <= 0.0 ? 0.0 : smoothstep(.07, .47, share + .5 * (swirl - .5)) * shockReached(at);
+}
+
 void main() {
     bool fall = !stillWater && surface.x > 0.0;
     bool cut = surface.x < 0.0;
@@ -312,6 +319,7 @@ void main() {
         float alpha = 1.0 - (1.0 - waterVeil()) * max(max(kept.r, kept.g), kept.b);
         // The section shows the deep water's own colour, without the light a near bed adds.
         vec3 scatter = waterScatter(palette, 9.0) * light * kept;
+        scatter = mix(scatter, vec3(.040, .048, .041) * light, .8 * strikeMurk(world.xy, broad.g));
         // The opaque snapshot stores untinted rock. A ray through the cut can hit a bed much
         // deeper than the entry point, or leave the board entirely and return no bed light.
         float z = texelFetch(u_depth, ivec2(gl_FragCoord.xy), 0).r;
@@ -333,6 +341,7 @@ void main() {
         float aerated = 0.0, plume = 0.0;
         float swash = 0.0;
         float impactLight = 0.0;
+        float murk = strikeMurk(world.xy, .6 * broad.g + .4 * turbulence.b);
         float crest = 0.0;
         float rainCrest = 0.0;
         float wavelets = 0.0;
@@ -889,6 +898,12 @@ void main() {
             column += light * waterShallows(palette) * (.10 * frothy);
             float suspended = carried.g * smoothstep(.0, .2, optical);
             column = mix(column, light * vec3(.16, .124, .073), .28 * suspended);
+            if (murk > 0.0) {
+                vec3 silt = mix(vec3(.018, .023, .020), vec3(.037, .045, .038), smoothstep(.35, .7, .5 * broad.b + .5 * turbulence.g));
+                // The bed still shows through a ford, without the clear colours of clean water.
+                column = mix(column, dot(column, vec3(.2126, .7152, .0722)) * vec3(.80, .98, .90), .9 * min(3.0 * murk, 1.0));
+                column = mix(column, light * silt * (1.0 + rippleLight), murk * mix(.45, .86, smoothstep(.0, .25, optical)));
+            }
         }
         float through = 0.0;
         if (fall) {
@@ -908,6 +923,12 @@ void main() {
         vec3 water = mix(column, reflection, fresnel) + sun * glint * float(dot(face, L) > 0.0) + localGlint;
         // Thin foam is mostly water full of air, so it keeps the water's pale blue.
         white *= mix(vec3(1.0), mix(vec3(.70, .94, 1.0), vec3(1.0), smoothstep(.05, .75, foam)), palette.x);
+        if (murk > 0.0) {
+            // Ash floats on it in torn mats, matt and grey.
+            float mats = murk * smoothstep(.61, .75, .45 * turbulence.r + .35 * broad.r + .2 * turbulence.b + .16 * small.b) * (1.0 - spill);
+            water = mix(water, light * mix(vec3(.036, .036, .034), vec3(.092, .091, .087), smoothstep(-.3, .5, small.b + small.a)), .6 * mats);
+            white *= 1.0 - .4 * murk;
+        }
         vec3 lit = mix(water, white * froth, foam);
         if (pool) { lit *= mix(grid, 1.0, orthographicView() ? spill : max(spill, .86 * descent * foam)); }
         if (fall) {

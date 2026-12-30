@@ -16,18 +16,34 @@ float shockArrival(float distanceAway, float radius) {
     return SHOCK_SECONDS * share * (2.0 + share) / 3.0;
 }
 
-// 0 where live blasts cover this point and none of their fronts has reached it yet, whose scorch is not there yet; else
-// 1: an earlier blast's scorch stays once its front has passed.
+// How much of the live blasts' scorch shows here: none before a front has reached this point, all of it a third of a second
+// of the front's clock later. 1 where none covers it: an earlier blast's scorch stays.
 float shockReached(vec2 world) {
-    float reached = 1.0;
+    float reached = 0.0;
+    bool covered = false;
     for (int i = 0; i < u_shockCount; i++) {
         vec4 front = SHOCK_FRONT(i);
         float d = distance(world, front.xy);
         if (d >= front.z) { continue; }
-        if (front.w >= shockArrival(d, front.z)) { return 1.0; }
-        reached = 0.0;
+        covered = true;
+        reached = max(reached, clamp((front.w - shockArrival(d, front.z)) / .33, 0.0, 1.0));
     }
-    return reached;
+    return covered ? reached : 1.0;
+}
+
+// The strike whose fire burnt the ground hardest here, of the live ones and those of before in the slots behind them: the way from its
+// ground zero, the metres from it and its share, 1 there and falling off as the scorch does (GpuGroundDamage.Scorch#at). None: 0.
+vec4 strikeAt(vec2 world, float metre) {
+    vec4 strongest = vec4(1.0, 0.0, 0.0, 0.0);
+    for (int i = 0; i < 4; i++) {
+        vec4 strike = SHOCK_FRONT(i);
+        vec2 away = world - strike.xy;
+        float d = length(away);
+        if (d >= strike.z) { continue; }
+        float known = SCORCH_METRES * metre, share = max(1.0 - d / min(strike.z, known * pow(strike.z / known, .35)), .05);
+        if (share > strongest.w) { strongest = vec4(away / max(d, .001), d / metre, share); }
+    }
+    return strongest;
 }
 
 // The blast wind here, horizontal: away from each ground zero within its area, strongest near it, a gust that rises

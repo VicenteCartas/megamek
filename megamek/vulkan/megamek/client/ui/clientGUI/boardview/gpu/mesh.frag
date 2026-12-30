@@ -198,6 +198,14 @@ vec3 materialAt(vec3 uv, float lod, mat2 grad, bool projected, out vec2 normal) 
     return vec3(data.rg, metal);
 }
 
+#if !defined(COVER_PASS) && !defined(IMPOSTOR_PASS)
+// The board's noise layer as cells one unit wide: three independent values for one look. It repeats after 64 cells.
+vec3 cellNoise(vec2 cells) {
+    vec2 at = floor(cells), f = cells - at;
+    return textureLod(u_surfaceNoise, rainNoiseAt((at + f * f * (3.0 - 2.0 * f) + .5) / 64.0), 0.0).rgb;
+}
+#endif
+
 vec3 groundFinish(vec3 uv, mat2 grad, out vec2 normal) {
     vec3 finish = materialAt(uv, 0.0, grad, true, normal);
 #ifdef SOIL_PASS
@@ -1525,6 +1533,7 @@ void main() {
     base.rgb *= textureLod(sampler2DArray(albedoMap, meshFilter), vec3(leafUV, abs(layer) - 1.0), lod).rgb;
     if (layer < 0.0) { base.rgb = snowOnSpray(base.rgb, N.z); }
     base.rgb *= mix(crownPigment(v_impostorTree.xy), vec3(1.0), tint.g);
+    if (u_groundScorch.x > 0.0) { base.rgb = charred(base.rgb, groundScorches(world.xy).x, true); }
     // Unresolved sprays reach unit roughness in branchSurface. Using the baked leaf finish here
     // restores sharp glints at the switch. Keep bark and snow at their solid finish (tint.g).
     vec3 orm = vec3(tint.r, 1.0 - .1 * tint.g, 0.0);
@@ -2228,6 +2237,25 @@ void main() {
         }
     }
 #endif
+#ifndef ROAD_PASS
+    // What stands there, bridges and their rails included, not the ground itself. Units have a shader of their own.
+    if (!projected && u_groundScorch.x > 0.0) {
+        float burnt = groundScorches(world.xy).x;
+        if (burnt > 0.0 && !foliageOnly) {
+            // The side towards the blast is the blackest, and what lay in its shade keeps some of its colour.
+            burnt = clamp(burnt * (1.0 - .55 * dot(N.xy, strikeAt(world.xy, u_boardScale.z).xy)), 0.0, 1.0);
+            // Soot is dull: a slab that kept its finish would mirror the sky, pale among the black ground.
+            orm.g = mix(orm.g, .97, sooted(burnt));
+        }
+        base.rgb = charred(base.rgb, burnt, foliageOnly);
+        // Dust and ash settle on what lies flat.
+        if (burnt > 0.0 && !foliageOnly) {
+            float dust = smoothstep(.62, .92, N.z) * smoothstep(.30, .62, .6 * cellNoise(world.xy / u_boardScale.z / 9.0).r + .4 * cellNoise(world.xy / u_boardScale.z / 2.3).g);
+            base.rgb = mix(base.rgb, vec3(.150, .145, .136), .62 * dust * sooted(burnt));
+        }
+    }
+#endif
+    float ashen = 0.0;
     // Only terrain and road coats receive ground marks. Use the continuous world gradients computed above
     // even at sparse tile boundaries, where adjacent fragments may sample different layers.
     if ((projected || coat) && (u_groundDamageSize.x > 0.0 || u_groundScorch.x > 0.0 || burned > 0.0)) {
@@ -2296,18 +2324,40 @@ void main() {
                 detail = referenceFinish.ba;
             }
             Scorched deposit = scorched(severity, sites, referenceRoughness, height);
+            // A nuclear scorch is the strongest one here: no authored scorch or burn mark covers it.
+            if (scorch.x >= severity) {
+                vec4 strike = strikeAt(world.xy, u_boardScale.z);
+                // A slope towards the blast has burnt more, one behind a rise a little less.
+                // Bare rock shows its soot from the first.
+                float away = dot(slopeNormal.xy, strike.xy), level = smoothstep(.45, .8, slopeNormal.z);
+#ifndef SOIL_PASS
+                // The dust slides off a loose stone.
+                if (!coat) { level *= .4; }
+#endif
+                float share = clamp(scorch.x * (1.0 - (away > 0.0 ? .3 : .5) * away) + .12 * (1.0 - level) * smoothstep(0.0, .1, scorch.x), 0.0, 1.0);
+                // Deep soot is all pores: hardly any sky gets into it. The height moves the patches on along a wall.
+                vec2 metres = (world.xy + world.z * vec2(.71, .53)) / u_boardScale.z;
+                float soot = struck(share, base.rgb, blastLay(strike, metres, scorch.x, level,
+                      max(length(wx.xy), length(wy.xy)) / u_boardScale.z), height, deposit);
+                ao *= 1.0 - .6 * soot;
+                charLight = sqrt(charLight);
+                orm.g = mix(orm.g, .95, smoothstep(0.0, .05, scorch.x));
+            }
             float amount = deposit.coverage;
+            // The pale grey of the Moon's dust and the board's own tint, both laid on below, are not those of the ash.
+#ifdef SOIL_PASS
+            lunar *= 1.0 - amount;
+#endif
+            if (scorch.x >= severity) { ashen = amount; }
             base.rgb = mix(base.rgb, charLight * deposit.albedo, amount);
             orm.r = mix(orm.r, ao, amount);
             orm.g = sqrt(mix(orm.g * orm.g, deposit.roughness * deposit.roughness, amount));
             orm.b *= 1.0 - amount;
+            emission *= 1.0 - amount;
             if (u_normalMaps > .5) {
                 vec3 bump = groundNormal(face, mix(vec2(.5), detail, deposit.detail), 2);
                 N = normalize(mix(N, normalize(bump), amount * smoothstep(.12, .75, severity) * top));
             }
-            float heat = u_groundScorch.y;
-            emission += amount * smoothstep(.78, .97, scorch.x) * top * (1.0 - smoothstep(.04, .12, height))
-                  * heat * heat * 1.1 * vec3(1.0, .12, .01);
         }
     }
 #ifndef ROAD_PASS
@@ -2422,7 +2472,7 @@ void main() {
     if (natural) {
         // Paving keeps its own colour, and bare rock takes less of the tint than the loose ground around it.
         float share = 1.0 - dot(coverShares, vec4(equal(families, ivec4(4))));
-        base.rgb = tintedGround(base.rgb, share * mix(ROCK_TINT, 1.0, smoothstep(.45, .85, slopeNormal.z)));
+        base.rgb = tintedGround(base.rgb, share * (1.0 - ashen) * mix(ROCK_TINT, 1.0, smoothstep(.45, .85, slopeNormal.z)));
     }
 #endif
     if (absorption > 0.0) { base.rgb = wetAlbedo(base.rgb, absorption); }
@@ -2484,8 +2534,8 @@ void main() {
 #else
 #ifndef ROAD_PASS
         // A loose stone is rock of its ground's family. Family 4 is concrete, 6 the Moon.
-        if (int(round(tint.a)) != 4) { base.rgb = tintedGround(base.rgb, ROCK_TINT); }
-        float lunar = float(round(tint.a) == 6.0);
+        if (int(round(tint.a)) != 4) { base.rgb = tintedGround(base.rgb, ROCK_TINT * (1.0 - ashen)); }
+        float lunar = float(round(tint.a) == 6.0) * (1.0 - ashen);
         base.rgb = levelGrade(base.rgb, level, LUNAR_STOPS * lunar, 1.0);
         base.rgb = mix(base.rgb, vec3(dot(base.rgb, vec3(.2126, .7152, .0722))), lunar);
 #else
@@ -2670,6 +2720,22 @@ void main() {
         metal = surface.y * (1.0 - .72 * max(hem.x, hem.y));
     }
 #endif
+    // The glow of a strike's embers fades from round to round: the ground beneath it is kept without it (VulkanGroundStore).
+#ifdef SOIL_PASS
+    if (projected && bankProfile.y >= 0.0) {
+        float bed = smoothstep(.35, .65, face.z);
+#ifdef CRUST_PASS
+        bed *= 1.0 - volcanic;
+#endif
+        emission += bed * smoulder(world.xy, u_boardScale.z);
+    }
+#elif defined(ROAD_PASS)
+    if (coat) { emission += smoulder(world.xy, u_boardScale.z); }
+#endif
+    // Burnt ground throws no red or green light up on the walls and stones there.
+    if (u_groundScorch.x > 0.0 && N.z < .95) {
+        groundReflectance = mix(groundReflectance, vec3(.105, .100, .093), smoothstep(.04, .25, groundScorches(world.xy).x));
+    }
     vec3 linear = boardSurface(base.rgb, N, face, V, rough, metal, orm.r, film) + emission;
     if (!topOnly && projected && texCoord.y > 1.5) {
         float light = smoothstep(0.0, .9, texCoord.y - 2.0);

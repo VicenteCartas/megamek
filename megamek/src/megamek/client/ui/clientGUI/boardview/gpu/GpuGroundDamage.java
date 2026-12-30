@@ -207,6 +207,8 @@ final class GpuGroundDamage {
     private float tileWorldSize;
     private int marks;
     private boolean scorched;
+    /** The last nuclear blasts' scorches, the newest first: their ash lies in streaks away from their ground zeros. */
+    private final List<Scorch> strikes = new ArrayList<>();
     /** Hexes an area round's blast reached ({@link #blast}); cleared with the marks themselves. */
     private final Set<Coords> blastedHexes = new HashSet<>();
     /** The area rounds in flight whose blast areas clear as they land ({@link #await}), and those areas. */
@@ -225,6 +227,12 @@ final class GpuGroundDamage {
     private boolean authoredAny;
     /** The fused crust at Ground Zero cools over about this many seconds. */
     static final float HEAT_SECONDS = 25;
+    /** Of 255: a nuclear scorch weaker than this leaves a hex its bushes, only singed (mesh.frag). */
+    private static final int SINGED = 51;
+    /** Of 255: whatever keeps the heat off, dust and soot still cover the ground at least as far as this. */
+    private static final int SHADED = 77;
+    /** The share of a nuclear scorch that means no more than settled dust (terrain-damage-mask.glsl). */
+    private static final float DUSTED = .06f;
     private int nextSurfaceKey = -1;
 
     /** CPU tiles are allocated only around impacts; their GPU layers have the same fixed ground scale. */
@@ -366,7 +374,8 @@ final class GpuGroundDamage {
 
     /**
      * An area round clears the hexes inside its blast. A nuclear or orbital blast clears hexes touched by the
-     * directory texel's bilinear footprint. Direct-fire marks leave the hex's dressing in place.
+     * directory texel's bilinear footprint, except where its scorch only singes ({@link #SINGED}). Direct-fire marks
+     * leave the hex's dressing in place.
      */
     private boolean blasted(BoardScene scene, BoardScene.Tile tile) { return blasted(scene, tile, null); }
 
@@ -386,8 +395,8 @@ final class GpuGroundDamage {
             for (int x = firstX; x <= lastX; x++) {
                 int key = y * tileColumns + x, address = key % (TILE_SIZE * TILE_SIZE);
                 int pixel = directory.get(key / (TILE_SIZE * TILE_SIZE)).getInt(address * 4);
-                if (Math.max(pixel >>> 8 & 255, ahead == null ? 0 : ahead.at((x + .5f) * tileWorldSize, (y + .5f) * tileWorldSize)) > 0
-                      && BoardBiome.hexDistance(
+                float px = (x + .5f) * tileWorldSize, py = (y + .5f) * tileWorldSize;
+                if (Math.max(pixel >>> 8 & 255, ahead == null ? 0 : ahead.at(px, py)) >= SINGED && BoardBiome.hexDistance(
                       Math.abs((x + .5f) * tileWorldSize - cx), Math.abs((y + .5f) * tileWorldSize - cy))
                       < tileWorldSize * 1.5f) { return true; }
             }
@@ -395,30 +404,57 @@ final class GpuGroundDamage {
         return false;
     }
 
-    /** Ground Zero's glow after the last blast: 1 as it goes off, a third left after {@link #HEAT_SECONDS}. */
+    /** How much still smoulders of what the last nuclear blast burnt (GpuBlastClouds#embers). */
+    float embers;
+
+    /** Ground Zero's glow after the last blast: 1 as it goes off, a third left after {@link #HEAT_SECONDS}, then its embers. */
     float scorchHeat() {
-        return scorched ? (float) Math.exp(-scorchAge / HEAT_SECONDS) : 0;
+        return scorched ? Math.max(embers, (float) Math.exp(-scorchAge / HEAT_SECONDS)) : 0;
     }
 
     /** Ages Ground Zero's glow on the blasts' clock (GpuArtilleryBlast#advance), which pauses with the playback. */
     void advance(float seconds) { scorchAge += seconds; }
 
+    List<Scorch> strikes() { return strikes; }
+
     /**
      * A nuclear blast's scorch (GpuArtilleryBlast): Ground Zero at {@code centre}, the blast area's radius and the
-     * crater's, in world units.
+     * crater's, in world units, and the {@code wind} that carries its ash, a direction in x and y with its strength in z.
      */
-    record Scorch(Vector3 centre, float radius, float crater) {
+    record Scorch(Vector3 centre, float radius, float crater, Vector3 wind) {
+        /** How far the fire burns the ground (terrain-shocks.glsl, strikeAt). */
+        float burnt() {
+            float known = GpuArtilleryBlast.RECORDED_AREA * BoardRelief.metres(1);
+            return Math.min(radius, known * (float) Math.pow(radius / known, .35));
+        }
+
         /** The byte it leaves at {@code x}, {@code y} from the board's upper left corner. */
         int at(float x, float y) {
             float distance = Vector2.len(x - centre.x, y + centre.y);
-            return distance >= radius ? 0 : Math.round((distance <= crater ? 1 : 1 - distance / radius) * 255);
+            if (distance >= radius) { return 0; }
+            if (distance <= crater) { return 255; }
+            float metre = BoardRelief.metres(1), east = x / metre, south = y / metre;
+            float uneven = .5f * BoardRelief.noise(east / 230, south / 230) + .3f * BoardRelief.noise(east / 90, south / 90)
+                  + .2f * BoardRelief.noise(east / 34, south / 34) - .5f;
+            return Math.round(255 * Math.clamp(1 - distance / burnt() * (1 - .9f * uneven),
+                  DUSTED * Math.min(1, 4 * (1 - distance / radius)), 1));
+        }
+
+        /** The byte of what the wind lets fall there: a dark plume within the blast area, never enough to burn the bushes. */
+        int fallout(float x, float y) {
+            float along = ((x - centre.x) * wind.x - (y + centre.y) * wind.y) / burnt();
+            if (along <= 0 || wind.z <= 0) { return 0; }
+            float aside = ((x - centre.x) * wind.y + (y + centre.y) * wind.x) / burnt() / (.10f + .30f * along);
+            float edge = Math.clamp(4 * (1 - Vector2.len(x - centre.x, y + centre.y) / radius), 0, 1);
+            return Math.round((SINGED - 2) * Math.min(1, 2.5f * wind.z) * edge * (float) Math.exp(-aside * aside));
         }
     }
 
     /**
-     * Scorches every 8 m tile within the blast area: each takes the blast's damage there as a share of Ground Zero's,
-     * which falls off linearly to nothing at the edge as the rules' damage does, and the crater takes all of it. The
-     * share lives in the directory texels' blue byte, which the terrain reads with the scars (terrain-damage-mask.glsl);
+     * Scorches every 8 m tile within the blast area. The share falls off linearly from Ground Zero as the rules' damage
+     * does, but the fire of a large warhead burns the ground no farther than its cloud, whose scale is pressed too, shows it to
+     * reach; from there to the edge of the area only a trace is left, the dust. It reaches out unevenly, and the crater
+     * takes all of it. The share lives in the directory texels' blue byte, which the terrain reads with the scars (terrain-damage-mask.glsl);
      * a later blast keeps the stronger scorch, and the authored scorch in the alpha byte stays. It is written once, so even the largest blast costs one pass over its
      * tiles and one directory upload, and nothing per frame.
      */
@@ -431,9 +467,14 @@ final class GpuGroundDamage {
         int lastY = Math.min(tileRows - 1, (int) Math.floor((centreY + radius) / tileWorldSize));
         int pageSize = TILE_SIZE * TILE_SIZE;
         int lastDirty = -1;
+        var shade = shade(blast);
         for (int y = firstY; y <= lastY; y++) {
             for (int x = firstX; x <= lastX; x++) {
-                int value = blast.at((x + .5f) * tileWorldSize, (y + .5f) * tileWorldSize);
+                float px = (x + .5f) * tileWorldSize, py = (y + .5f) * tileWorldSize;
+                int value = blast.at(px, py);
+                // The shade changes the ground's colour alone: what is burnt off in it is gone all the same (#blasted).
+                float left = 1 - shade[y * tileColumns + x];
+                value = Math.max(value < 255 ? Math.max(Math.round(value * left), Math.min(value, SHADED)) : value, blast.fallout(px, py));
                 int key = y * tileColumns + x;
                 int index = key / pageSize;
                 var page = directory.get(index);
@@ -448,8 +489,45 @@ final class GpuGroundDamage {
             }
         }
         scorched = true;
+        strikes.addFirst(blast);
+        if (strikes.size() > GpuArtilleryBlast.MAX_SHOCKS) { strikes.removeLast(); }
         scorchAge = 0;
         scorchRevision++;
+    }
+
+    /**
+     * How much of the heat whatever stands there, even houses as they fall, trees and the edge of a drop, keeps from the ground
+     * behind it: by the directory's tiles, strips of uneven length that narrow away from ground zero.
+     */
+    private float[] shade(Scorch blast) {
+        var shade = new float[tileColumns * tileRows];
+        float metre = BoardRelief.metres(1);
+        for (var tile : groundScene.tiles()) {
+            float x = BoardGeometry.centerX(tile.coords()), y = BoardGeometry.centerY(tile.coords());
+            float wayX = x - blast.centre().x, wayY = y - blast.centre().y, distance = Vector2.len(wayX, wayY);
+            if (distance < 1 || distance > blast.burnt()) { continue; }
+            wayX /= distance;
+            wayY /= distance;
+            var beyond = BoardGeometry.tile(groundScene, x + wayX * BoardGeometry.height(), y + wayY * BoardGeometry.height());
+            int drop = beyond == null ? 0 : tile.elevation() - beyond.elevation();
+            boolean house = tile.footing().objects().stream().anyMatch(one -> switch (one.kind()) {
+                case BUILDING, INDUSTRIAL, FUEL_TANK -> true;
+                default -> false;
+            });
+            float longest = Math.max(house ? 62 : tile.features().stream().anyMatch(one -> one.kind() == BoardScene.FeatureKind.TREE) ? 40 : 0,
+                  drop < 2 ? 0 : Math.min(70, 16 * drop)) * metre * (.6f + .8f * GpuArtilleryBlast.random(tile.coords().hashCode(), 5));
+            for (float along = 0; along < longest; along += .5f * tileWorldSize) {
+                float half = 11 * metre * (1 - .6f * along / longest);
+                for (float aside = -half; aside <= half; aside += .5f * tileWorldSize) {
+                    int column = (int) Math.floor((x + wayX * along - wayY * aside) / tileWorldSize);
+                    int row = (int) Math.floor(-(y + wayY * along + wayX * aside) / tileWorldSize);
+                    if (column < 0 || row < 0 || column >= tileColumns || row >= tileRows) { continue; }
+                    int at = row * tileColumns + column;
+                    shade[at] = Math.max(shade[at], .6f * (1 - along / longest));
+                }
+            }
+        }
+        return shade;
     }
 
     /** A Vulkan device supplies the maximum image array size for this board. */
@@ -1067,6 +1145,7 @@ final class GpuGroundDamage {
         seen.clear();
         marks = 0;
         scorched = false;
+        strikes.clear();
         blastedHexes.clear();
         awaited = Map.of();
         awaitedStrike = null;

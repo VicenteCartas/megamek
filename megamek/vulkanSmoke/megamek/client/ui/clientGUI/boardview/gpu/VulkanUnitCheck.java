@@ -218,6 +218,8 @@ record VulkanUnitCheck(VulkanBoardRenderer board, VulkanTarget target, VulkanCom
         if (view.gpu().memoryUsage().imageBytes() != imageBytes) {
             throw new AssertionError("Damage atlas survived board replacement");
         }
+        // The clouds of nuclear and orbital strikes take much memory and time, which no other game may pay for.
+        if (board.combat().loadsClouds()) { throw new AssertionError("Clouds loaded without a nuclear or orbital strike"); }
     }
 
     private void surfaceImpacts(BoardScene.Combat shot, Path path, String name) throws IOException {

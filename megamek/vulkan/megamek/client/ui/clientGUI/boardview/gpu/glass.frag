@@ -71,6 +71,8 @@ void main() {
     // Glass reflects at full strength through a transparent pane. Bare patches of a stencil reflect nothing.
     bool paint = surface.z < 0.0 || surface.y > 1.0;
     float opacity = surface.z == -2.0 ? 1.0 : base.a;
+    // What is painted on the ground, and the thin fill beneath it, burns off or lies under dust where a strike has scorched it.
+    if (surface.z < 0.0 && u_groundScorch.x > 0.0) { opacity *= 1.0 - .97 * smoothstep(0.0, .06, groundScorches(world.xy).x); }
     vec3 lit = boardSurface(base.rgb * (paint ? 1.0 : opacity), N, face, V, rough, 0.0, finish.r, 0.0);
     outColor = vec4(exposed(lit) * (paint ? opacity : 1.0), opacity);
 }

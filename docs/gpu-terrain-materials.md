@@ -499,8 +499,29 @@ the shader fades to the average burn response to avoid stretching horizontal dep
 `scorched()` in `terrain-damage-mask.glsl` determines the coverage and pigment at a given
 severity. The result is applied before rain, grid lines and elevation grading.
 
-Painted glass is always cold. Only nuclear severity heats the low-height fissures,
-using the existing cooling clock; distant mip levels suppress these small details.
+### What a nuclear strike leaves
+
+Where the nuclear severity is the strongest, `struck()` chars the ground in place of that one burnt brown: the ground keeps
+its own light and dark, loses its colour, and burns more or less deep; pale ash lies on it, and towards the rim it is only
+dusted. Turf that is no more than singed is dull straw and brown there: it has lost its blades, and bare it would be brighter
+than the meadow around it. `blastLay()` says where: patches of every size from a hundred metres to grit, with a faint, broken trace of the way
+from ground zero in some sectors only. `strikeAt()` (`terrain-shocks.glsl`) gives that way and the share of the strike that
+burnt a point the hardest. It reads the four shock slots: live fronts first, then the last strikes that
+`GpuGroundDamage.strikes()` keeps. The plume of fallout downwind and the lighter ground behind houses, woods and drops
+(`GpuGroundDamage.shade()`) are part of the severity itself, written once per strike. Everything that stands there loses its
+colour and turns dull and black (`charred()`), darkest towards the blast, with dust on its flat tops. Paint on the ground
+fades in `glass.frag`. Water takes the same share as silt and an ash film (`strikeMurk()` in `water.frag`) and is clear again
+at the rim. None of it is saved: it comes with the strike's animation, as the nuclear severity itself does. With no strike on
+the board each of these places costs one comparison. Dust and ash lie on what is flat: steep faces and loose stones keep the bare soot.
+The day light of a game is a morning sun 26 to 44 degrees up; judge the scorch in that one, as a high sun leaves the visible
+sides of stones and walls in the shade.
+
+Some patches smoulder on after a strike, by the age of its dust marker. `smoulder()` is added after the ground store, or a
+fading glow would keep half the scorch out of it. Painted glass is always cold.
+
+The wrecks of buildings on such ground come in four shapes per kit, turned by the hex (`BuildingRubble.turn()`). They are made
+ahead on the terrain workers and kept when a preparation is cancelled: one strike can break hundreds of buildings, and
+the flash waits for the new ground.
 A later nuke still restarts that shared clock. Any authored or nuclear scorch
 clears grass blades, a bank's rim blades included. Both also remove
 decorative grass and shrub scatter through the existing chunk rebuild. Affected

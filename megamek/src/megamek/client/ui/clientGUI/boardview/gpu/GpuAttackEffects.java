@@ -450,6 +450,7 @@ final class GpuAttackEffects {
     List<GpuLavaLighting.Source> lights() {
         List<GpuLavaLighting.Source> lights = new ArrayList<>(weaponLights);
         explosions.lights(lights);
+        artilleryBlasts.lights(lights);
         if (lights.size() > MAX_LIGHTS) {
             lights.sort(Comparator.comparingDouble((GpuLavaLighting.Source light) -> light.power() * light.size()
                   * light.size()).reversed());
@@ -472,8 +473,8 @@ final class GpuAttackEffects {
     }
 
     /** Each nuclear blast's scorch over its blast area, once, as it goes off. */
-    void artilleryScorches(Consumer<GpuGroundDamage.Scorch> receiver) {
-        artilleryBlasts.scorches(receiver);
+    void artilleryScorches(Consumer<GpuGroundDamage.Scorch> receiver, BoardAtmosphere.Settings sky) {
+        artilleryBlasts.scorches(receiver, sky);
     }
 
     void setSmokeLight(Color light) {
@@ -482,6 +483,10 @@ final class GpuAttackEffects {
 
     void setLightDirection(Vector3 direction) { explosions.setLightDirection(direction); }
     void setWind(BoardAtmosphere.Effects weather, float windSeconds) { explosions.setWind(weather, windSeconds); }
+
+    java.util.List<GpuBlastClouds.Cloud> clouds(BoardScene scene, BoardAtmosphere.Settings sky) { return artilleryBlasts.clouds(scene, sky); }
+
+    float settled(megamek.common.board.Coords hex) { return artilleryBlasts.settled(hex); }
 
     /** How fuel-air rounds burn in the board's atmosphere, which their blast follows as the rules do. */
     void setFuelAirStrength(AreaEffectHelper.FuelAirStrength strength) { artilleryBlasts.setFuelAirStrength(strength); }
@@ -507,7 +512,8 @@ final class GpuAttackEffects {
         for (var casualty : casualties) {
             casualty.explosions(explosions);
         }
-        collapses.forEach(collapse -> collapse.accept(explosions));
+        // What falls in a nuclear blast falls into the dust its front has raised, and without air raises none.
+        if (!artilleryBlasts.nuclear()) { collapses.forEach(collapse -> collapse.accept(explosions)); }
         for (var shot : volley) {
             if (shot.event.attacker().sensorContact() || (shot.defensive() && shot.interception() != null)) { continue; }
             if (shot.seconds < (shot.death() ? 0 : UnitAttack.ANTICIPATION_SECONDS) && !shot.chargingPpc()

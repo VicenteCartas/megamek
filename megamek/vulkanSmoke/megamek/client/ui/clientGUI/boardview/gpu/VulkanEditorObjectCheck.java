@@ -534,7 +534,7 @@ final class VulkanEditorObjectCheck {
                 }
                 if (!timeline.apply(board, true)) { throw new AssertionError("Unexpected unit reload"); }
                 board.damage().scorch(new GpuGroundDamage.Scorch(BoardGeometry.center(START, 0),
-                      BoardGeometry.width() * .7f, 0));
+                      BoardGeometry.width() * .7f, 0, Vector3.Zero));
             }
             default -> {
                 if (placed != null || z != ground || !picking.scene().tile(START).barren()

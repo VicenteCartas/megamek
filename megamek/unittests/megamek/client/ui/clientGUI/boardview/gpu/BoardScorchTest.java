@@ -57,7 +57,7 @@ class BoardScorchTest {
         int columns = damage.tileColumns();
         float cell = damage.tileWorldSize();
         var centre = new Vector3((page % columns + .5f) * cell, -(page / columns + .5f) * cell, 0);
-        var blast = new GpuGroundDamage.Scorch(centre, 4 * cell, 1.5f * cell);
+        var blast = new GpuGroundDamage.Scorch(centre, 4 * cell, 1.5f * cell, Vector3.Zero);
         damage.scorch(blast);
         assertEquals(2, damage.dirtyLayers());
         damage.write(false, (layer, bytes) -> {
@@ -75,7 +75,7 @@ class BoardScorchTest {
         var damage = new GpuGroundDamage();
         damage.update(source, 256);
         assertSame(source, dressing.apply(source, damage));
-        var blast = new GpuGroundDamage.Scorch(BoardGeometry.center(AT, 0), BoardGeometry.width() * .7f, 0);
+        var blast = new GpuGroundDamage.Scorch(BoardGeometry.center(AT, 0), BoardGeometry.width() * .7f, 0, Vector3.Zero);
         damage.scorch(blast);
         var first = dressing.apply(source, damage);
         assertTrue(first.tile(AT).features().isEmpty());
@@ -84,7 +84,7 @@ class BoardScorchTest {
         damage.scorch(blast);
         assertSame(first.tiles(), dressing.apply(source, damage).tiles());
         var forecast = dressing.forecast();
-        damage.scorch(new GpuGroundDamage.Scorch(BoardGeometry.center(FAR, 0), BoardGeometry.width(), 0));
+        damage.scorch(new GpuGroundDamage.Scorch(BoardGeometry.center(FAR, 0), BoardGeometry.width(), 0, Vector3.Zero));
         var later = forecast.apply(source, damage);
         assertSame(first.tile(AT), later.tile(AT));
         assertTrue(later.tile(FAR).features().isEmpty());
@@ -92,6 +92,37 @@ class BoardScorchTest {
         assertEquals(later.tiles(), dressing.apply(source, damage).tiles());
         damage.clear();
         assertSame(source, dressing.apply(source, damage));
+    }
+
+    @Test
+    void aHexThatIsOnlySingedKeepsItsBushes() throws Exception {
+        var source = BoardScenes.scene(board());
+        var damage = new GpuGroundDamage();
+        damage.update(source, 256);
+        damage.scorch(new GpuGroundDamage.Scorch(BoardGeometry.center(AT, 0), BoardGeometry.width() * 3.5f, 0, Vector3.Zero));
+        var shown = new GpuGroundDamage.Dressing().apply(source, damage);
+        assertTrue(shown.tile(AT).features().isEmpty());
+        assertSame(source.tile(FAR), shown.tile(FAR));
+    }
+
+    /** The wind drops ash beyond what is burnt, but no more bushes burn for it. */
+    @Test
+    void windColoursTheScorchWithoutChangingWhatBurns() {
+        var target = new Coords(12, 12);
+        var open = BoardScenes.sandScene(25, 0, Map.of(), Map.of(), false);
+        var calm = new GpuGroundDamage.Scorch(BoardGeometry.center(target, 0), BoardGeometry.width() * 8, 0, Vector3.Zero);
+        var windy = new GpuGroundDamage.Scorch(calm.centre(), calm.radius(), 0, new Vector3(1, 0, 1));
+        float x = calm.centre().x, y = -calm.centre().y, away = calm.radius() * .93f;
+        assertEquals(0, calm.fallout(x + away, y));
+        assertTrue(windy.fallout(x + away, y) > windy.at(x + away, y), "Ash falls downwind");
+        assertEquals(0, windy.fallout(x - away, y), "and not upwind");
+        var still = new GpuGroundDamage();
+        still.update(open, 256);
+        still.scorch(calm);
+        var blown = new GpuGroundDamage();
+        blown.update(open, 256);
+        blown.scorch(windy);
+        assertEquals(new GpuGroundDamage.Dressing().apply(open, still).tiles(), new GpuGroundDamage.Dressing().apply(open, blown).tiles());
     }
 
     /**

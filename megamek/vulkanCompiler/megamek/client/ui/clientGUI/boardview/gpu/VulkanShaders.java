@@ -46,8 +46,8 @@ public final class VulkanShaders {
     }
 
     private static String shocks() throws IOException {
-        return read("terrain-shocks.glsl").replace("// SHOCK_SECONDS",
-              "#define SHOCK_SECONDS " + GpuArtilleryBlast.SHOCK_SECONDS);
+        return read("terrain-shocks.glsl").replace("// SHOCK_SECONDS", "#define SHOCK_SECONDS " + GpuArtilleryBlast.SHOCK_SECONDS
+              + "\n#define SCORCH_METRES " + GpuArtilleryBlast.RECORDED_AREA);
     }
 
     private static String damage() throws IOException {
@@ -248,7 +248,7 @@ public final class VulkanShaders {
             if (file.equals("spray.frag")) {
                 return prefix + source.replace("// SPRAY_LIGHTING", lighting + "\n" + read("water-column.glsl"));
             }
-            if (file.equals("glass.frag")) { return prefix + source.replace("MODEL_LIGHTING", lighting); }
+            if (file.equals("glass.frag")) { return prefix + source.replace("MODEL_LIGHTING", lighting + "\n" + damage()); }
             if (iceCoat || file.equals("ice.frag")) {
                 prefix += "#define ICE_PASS\n";
                 if (iceCoat) { prefix += "#define ICE_COAT\n"; }
@@ -269,7 +269,7 @@ public final class VulkanShaders {
             if (file.equals("mesh.frag")) { lighting += "\n" + read("model-parallax.glsl"); }
             if (impostor) {
                 prefix += "#define IMPOSTOR_PASS\n";
-                lighting += "\n" + read("board-surface-data.glsl") + "\n" + read("rain-surface.glsl")
+                lighting += "\n" + damage() + "\n" + read("rain-surface.glsl")
                       + "\n" + read("tree-crown.glsl")
                       + "\n" + read("impostor-sample.glsl")
                       .replace("// IMPOSTOR_FRAMES", read("impostor-frames.glsl"))
@@ -278,6 +278,8 @@ public final class VulkanShaders {
                       .replace("flat in vec4 v_impostorTree;", "layout(location=8) flat in vec4 v_impostorTree;");
             } else if (file.equals("water.frag")) {
                 source = source.replace("// WATER_REFLECTION", read("water-reflection.glsl"));
+                // The strikes head the board's light lists too (lava-lighting.glsl).
+                lighting += "\n#define SHOCK_FRONT(i) damageHeader[i]\n#define u_shockCount int(damageHeader[4].w)\n" + shocks();
                 lighting += "\n" + read("liquid-history.glsl");
                 lighting += "\n" + read("rain-surface.glsl");
                 lighting += "\n" + read("water-discharge.glsl") + "\n" + read("water-disturbance.glsl")
@@ -361,6 +363,14 @@ public final class VulkanShaders {
                       mesh(stage, stage.startsWith("mesh."), true));
             }
             compiler.compile("sky-volume", shaderc_compute_shader, read("sky-volume.glsl"));
+            String cloud = "#define LIVE_WIDTH 256.0\n#define LIVE_DEPTH 152.0\n#define MOMENT_SIDE 960\n"
+                  + read("smoke-cloud.glsl");
+            compiler.compile("smoke-noise", shaderc_compute_shader, read("smoke-noise.glsl"));
+            for (String step : new String[] { "smoke-fill", "smoke-light", "smoke-march", "smoke-shade" }) {
+                compiler.compile(step, shaderc_compute_shader, once(read(step + ".glsl"), "// SMOKE_CLOUD", cloud));
+            }
+            compiler.compile("smoke-draw.vert", shaderc_vertex_shader, read("smoke-draw.vert"));
+            compiler.compile("smoke-draw.frag", shaderc_fragment_shader, once(covering("smoke-draw.frag"), "// COLOR", read("tone-curve.glsl")));
             compiler.compile("cloud-field", shaderc_compute_shader,
                   read("cloud-field.glsl").replace("// CLOUD_INTEGRATION", read("cloud-integration.glsl")));
             var cues = read("depth-cues.glsl");

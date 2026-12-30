@@ -975,6 +975,12 @@ final class UnitPlayback {
         return scene;
     }
 
+    /** Whether a strike with clouds of its own waits in the queue or plays: they load meanwhile (VulkanCombat#loadClouds). */
+    boolean strikeAhead() {
+        return Stream.of(pending.stream(), Stream.ofNullable(active), attacks().stream().map(shot -> shot.event))
+              .flatMap(events -> events).anyMatch(GpuArtilleryBlast::raisesClouds);
+    }
+
     /** The detonation under way until it goes off. */
     BoardScene.Detonation incomingStrike() {
         return active instanceof BoardScene.Detonation strike && beforeTerrainRelease() ? strike : null;

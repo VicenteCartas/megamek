@@ -768,6 +768,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         if (combat != null) {
             // Unit poses and impact points are final. Gather the same fronts for the light, camera and ground.
             combat.unitLinks = unitLinks;
+            combat.quality(switches.preset());
             combat.collect(board, units, damage, seconds, magmaSeconds(seconds),
                   eid || board.tactical() ? null : weather.surfaceWind);
         }
@@ -833,7 +834,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
                   Math.max(VulkanWater.REFRACTION_PIXELS, radius));
             visibleIce = regions.include(iceBoxes, camera, board.camera, target.width(), target.height(), 1);
         }
-        var clouds = eid || tacticalShadow ? null : weather.prepareClouds(cmd, visibleWater && waterEffects);
+        var clouds = eid || tacticalShadow ? null : weather.prepareClouds(cmd, visibleWater && waterEffects, combat);
         float[] projection = weather.clouds.projection.val;
         boolean specularAA = switches.on(BoardSwitch.SPECULAR_ANTI_ALIASING);
         boolean softShadows = switches.on(BoardSwitch.CONTACT_SHADOWS);

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.function.BiConsumer;
@@ -358,6 +359,8 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
     static final class EditCache {
         private Snapshot last;
         private final GpuRoads.Masks masks = new GpuRoads.Masks();
+        /** Broken buildings from builds that were cancelled. A finished one keeps its own with the other models. */
+        private final Map<VulkanProps.RuinKey, VulkanModel.Parts> ruins = new ConcurrentHashMap<>();
         int reused() { return last == null ? 0 : last.reused; }
         int keptRoads() { return last == null ? 0 : last.keptRoads; }
     }
@@ -824,6 +827,8 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
                 GpuBuilding.readKits(tile);
                 load.progress.task.advance();
             }))).join();
+            var ruins = cache == null ? new ConcurrentHashMap<VulkanProps.RuinKey, VulkanModel.Parts>() : cache.ruins;
+            workers.submit(() -> props.breakBuildings(scene, ruins, settings, load::check)).join();
             // Sample the terrain and building footprints alongside the chunks. The GPU searches the horizons.
             var roofs = snapshot != null && load.playing && !load.classic ? snapshot.roofs : null;
             var heights = workers.submit(() -> settings.call(() -> builder.backdropOnly
@@ -902,6 +907,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
             snapshot.water = water.layout;
             snapshot.keptRoads = roads.retained();
             cache.last = snapshot;
+            cache.ruins.clear();
         }
         return revision;
     }

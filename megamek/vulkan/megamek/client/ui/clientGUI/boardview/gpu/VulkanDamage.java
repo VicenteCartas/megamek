@@ -2,6 +2,7 @@
 package megamek.client.ui.clientGUI.boardview.gpu;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -145,6 +146,18 @@ final class VulkanDamage implements AutoCloseable {
         boolean marked = ground.tileCount() != 0;
         boolean scorched = ground.scorchShown();
         if (shocks > 0) { System.arraycopy(fronts, 0, parameters, 0, shocks * 4); }
+        // The strikes of before follow the live fronts, as far as there is room (terrain-shocks.glsl, strikeAt).
+        int slot = shocks * 4;
+        for (var strike : ground.strikes()) {
+            boolean live = false;
+            for (int i = 0; i < shocks * 4; i += 4) { live |= fronts[i] == strike.centre().x && fronts[i + 1] == strike.centre().y; }
+            if (live || slot == 16) { continue; }
+            parameters[slot++] = strike.centre().x;
+            parameters[slot++] = strike.centre().y;
+            parameters[slot++] = strike.radius();
+            parameters[slot++] = 0;
+        }
+        Arrays.fill(parameters, slot, 16, 0);
         // Leave a clean board on its static bindings. An untouched directory needs no GPU image.
         if (!marked && !scorched && shocks == 0) {
             if (atlas != null) { atlas.retire(cmd); }

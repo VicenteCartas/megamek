@@ -129,8 +129,8 @@ final class VulkanWeather implements AutoCloseable {
         layer[50] = sun.b * exposure;
         layer[52] = lighting.shadowStrength();
         direct = lighting.hasDirectLight();
+        clouds.configure(settings, lighting, scene, cloudy ? clouds.strength() : 0);
         if (cloudy) {
-            clouds.configure(settings, lighting, scene, clouds.strength());
             // BoardClouds projects X and Y along height. Pack the eight variable coefficients
             // to leave two light rows without exceeding the minimum vertex attribute count.
             float[] cloud = clouds.projection.val;
@@ -147,7 +147,13 @@ final class VulkanWeather implements AutoCloseable {
         if (settings.effects().hasParticles()) { precipitation.configure(settings.effects(), lighting, exposure); }
     }
 
-    VulkanCloudField prepareClouds(VkCommandBuffer cmd, boolean water) {
+    /** The sunlight the weather's clouds and those of live blasts let through. Null when all of it arrives. */
+    VulkanCloudField prepareClouds(VkCommandBuffer cmd, boolean water, VulkanCombat combat) {
+        if (direct && combat != null && combat.cloudCount() > 0) {
+            field.update(cmd, clouds.parameters, water);
+            combat.shade(cmd, field, clouds);
+            return field;
+        }
         if (!cloudy || (!water && (!direct || clouds.strength() == 0 && options.rays() == 0))) { return null; }
         field.update(cmd, clouds.parameters, water);
         return field;

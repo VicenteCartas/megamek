@@ -12,13 +12,17 @@ import java.util.function.DoubleFunction;
 import java.util.function.Function;
 
 import jakarta.annotation.Nullable;
+import megamek.client.ui.clientGUI.boardview.gpu.GpuBlastClouds.Cloud;
+import megamek.client.ui.clientGUI.boardview.gpu.GpuBlastClouds.Flow;
 import megamek.client.ui.clientGUI.boardview.gpu.GpuExplosionEffects.Look;
+import megamek.common.NuclearDetonation;
 import megamek.common.ResolvedAttack;
 import megamek.common.board.Coords;
 import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.WeaponType;
 import megamek.common.equipment.enums.BombType;
+import megamek.common.planetaryConditions.Atmosphere;
 import megamek.common.weapons.handlers.AreaEffectHelper;
 import megamek.common.weapons.handlers.DamageFalloff;
 import megamek.common.weapons.handlers.NukeStats;
@@ -251,6 +255,8 @@ final class GpuArtilleryBlast {
          * a round's blast.
          */
         megamek.common.NuclearDetonation.Kind kind;
+        /** How far the ground its cloud stands on lies over the floor of its crater, unknown until its first cloud. */
+        float crater = Float.NaN;
         /** Its scorch has been handed to the terrain (scorches). */
         boolean scorched;
 
@@ -420,6 +426,12 @@ final class GpuArtilleryBlast {
         Integer type = profile.nuclearType();
         if (type == null && profile.munitions().contains("M_DAVY_CROCKETT_M")) { type = DAVY_CROCKETT_TYPE; }
         return type == null ? null : AreaEffectHelper.getNukeStats(type);
+    }
+
+    /** Whether the blast's clouds are played from recorded flows (GpuBlastClouds): a nuclear strike's or round's, or an orbital bombardment's. */
+    static boolean raisesClouds(BoardScene.Animation event) {
+        return event instanceof BoardScene.Detonation strike ? strike.result().kind() != NuclearDetonation.Kind.EXPLOSION
+              : event instanceof BoardScene.Combat attack && nuclearStats(attack.result().shot()) != null;
     }
 
     /** Where an artillery shell came down; null for any other attack. */
@@ -778,22 +790,22 @@ final class GpuArtilleryBlast {
      * over its Degradation in hexes, where the damage reaches nothing, and its crater twice its Crater Depth (the rules'
      * one level less every two hexes).
      */
-    void scorches(Consumer<GpuGroundDamage.Scorch> receiver) {
+    void scorches(Consumer<GpuGroundDamage.Scorch> receiver, BoardAtmosphere.Settings sky) {
         for (Blast blast : blasts) {
             if (!nuclear(blast) || blast.scorched || blast.seconds < 0) { continue; }
             blast.scorched = true;
-            receiver.accept(scorch(blast.ground.cpy(), blast.nuke));
+            receiver.accept(scorch(blast.ground.cpy(), blast.nuke, sky.effects().windVector(new Vector3())));
         }
     }
 
     /** The scorch a scheduled strike leaves as it goes off; none by a conventional explosion. */
     static GpuGroundDamage.Scorch scorch(megamek.common.NuclearDetonation strike) {
         return strike.kind() == megamek.common.NuclearDetonation.Kind.EXPLOSION ? null
-              : scorch(BoardGeometry.center(strike.coords(), strike.elevation()), strike.stats());
+              : scorch(BoardGeometry.center(strike.coords(), strike.elevation()), strike.stats(), Vector3.Zero);
     }
 
-    private static GpuGroundDamage.Scorch scorch(Vector3 ground, NukeStats nuke) {
-        return new GpuGroundDamage.Scorch(ground, nuclearRadius(nuke), 2 * nuke.craterDepth * BoardGeometry.height());
+    private static GpuGroundDamage.Scorch scorch(Vector3 ground, NukeStats nuke, Vector3 wind) {
+        return new GpuGroundDamage.Scorch(ground, nuclearRadius(nuke), 2 * nuke.craterDepth * BoardGeometry.height(), wind);
     }
 
     /**
@@ -805,16 +817,16 @@ final class GpuArtilleryBlast {
     }
 
     /**
-     * The brightest nuclear flash now: most of it gone in a second as the fireball takes over, a warm afterglow fading
-     * over the next few. It blinds from the strike's very first frame, the one that also brings the changed ground
-     * (UnitPlayback#advance): nothing of the result is to be seen before it.
+     * The brightest nuclear flash now (#pulse): most of it gone in a second as the fireball takes over, a warm
+     * afterglow fading over the next few. It whites out the view from the strike's very first frame, the one that also
+     * brings the changed ground (UnitPlayback#advance): nothing of the result is to be seen before it.
      */
     Flash flash() {
         Flash brightest = Flash.NONE;
         for (Blast blast : blasts) {
             float seconds = blast.seconds;
-            if (!nuclear(blast) || seconds < 0 || seconds > 6) { continue; }
-            float intensity = 6 * (.8f * (float) Math.exp(-seconds / .18f) + .2f * (float) Math.exp(-seconds / 1.2f));
+            if (!nuclear(blast) || seconds > 6) { continue; }
+            float intensity = 5 * pulse(seconds) + .35f * (float) Math.exp(-seconds / .7f);
             if (intensity > brightest.intensity()) {
                 float radius = nuclearRadius(blast.nuke);
                 brightest = new Flash(intensity, Math.clamp(seconds / 1.2f, 0, 1),
@@ -888,7 +900,113 @@ final class GpuArtilleryBlast {
 
     int size() { return blasts.size(); }
 
+    /** Whether a nuclear blast is live. */
+    boolean nuclear() { return blasts.stream().anyMatch(GpuArtilleryBlast::nuclear); }
+
     void clear() { blasts.clear(); }
+
+    /**
+     * The clouds of the live nuclear blasts: the dust wall behind each front and the cloud over ground zero, white over
+     * water. Thin air lifts less dust, and so does ground wet with rain or under falling snow. Without air there is no
+     * front and nothing billows: the soil flies up and falls back on its own arcs, the slower the lighter the world.
+     */
+    List<Cloud> clouds(BoardScene scene, BoardAtmosphere.Settings sky) {
+        boolean air = sky.pressure().isDenserThan(Atmosphere.TRACE);
+        float lifted = (sky.pressure().isThin() ? .55f : 1) * (1 - .6f * Math.max(sky.effects().rain(), sky.effects().snow()));
+        var clouds = new ArrayList<Cloud>();
+        for (Blast blast : blasts) {
+            // Its very first frame is all flash.
+            if (!nuclear(blast) || blast.seconds <= 0) { continue; }
+            float radius = nuclearRadius(blast.nuke), metre = BoardRelief.metres(1);
+            float scale = cloudScale(radius / metre);
+            // In its second half the dust spreads, sinks and thins, always by the same share, or a thick cloud would go all
+            // at once. The mushroom does so two seconds later.
+            float gone = Math.clamp(2 * blast.seconds / NUCLEAR_SECONDS - 1, 0, 1), late = Math.clamp((blast.seconds - 11) / (NUCLEAR_SECONDS - 11), 0, 1);
+            float left = (float) Math.exp(-4.2 * Math.pow(late, 1.3)) * fadeOut(late, .8f);
+            float fade = (float) Math.exp(-2.5 * gone) * fadeOut(gone, .7f);
+            float wall = Math.min(scale, radius / metre / RECORDED_AREA);
+            // The recorded front runs with this blast's own (#shockReach) until it leaves the recording, then on in real time.
+            float edge = RECORDED_AREA * wall * metre, reach = Math.min(1, shockReach(blast.seconds, radius) / edge);
+            float clock = reach < 1 ? shockSeconds(RECORDED_AREA * metre) * reach * (2 + reach) / 3
+                  : shockSeconds(RECORDED_AREA * metre) + blast.seconds - shockArrival(edge, radius);
+            var tile = BoardGeometry.tile(scene, blast.ground.x, blast.ground.y);
+            boolean water = tile != null && tile.waterDepth() > 0;
+            float own = blast.seconds / (float) Math.sqrt(scale);
+            if (Float.isNaN(blast.crater)) {
+                int deep = blast.nuke.craterDepth;
+                blast.crater = tile == null ? 0 : Math.clamp(GpuBlastClouds.around(scene, tile.coords(), 4 * deep + 1) * BoardGeometry.level() - blast.ground.z, 0, deep * BoardGeometry.level());
+            }
+            var foot = blast.ground.cpy().add(0, 0, blast.crater);
+            if (!air) {
+                clouds.add(new Cloud(Flow.CURTAIN, foot, own * (float) Math.sqrt(Math.max(.02f, sky.gravity())),
+                      scale * metre, tile == null ? blast.drawSeed : tile.coords().hashCode(), fadeOut(gone, .5f), GpuBlastClouds.VAPOUR, 1, 1, 0, 0));
+                continue;
+            }
+            // A front many times the recorded one stays a low sheet.
+            clouds.add(new Cloud(Flow.FRONT, blast.ground, clock, wall * metre, blast.drawSeed, fade * lifted, GpuBlastClouds.VAPOUR, Math.clamp(1.8f / wall, .4f, 1), 0, 0, gone));
+            // The mushroom rises ever slower and so keeps its cap and stem; as its fire goes out it pales, and the dirt falls out of it.
+            float risen = own < 7 ? own : 7 + (own - 7) * .5f, pale = Math.clamp((own - 4.5f) / 4.5f, 0, 1);
+            var smoke = water ? GpuBlastClouds.SPRAY : (blast.kind == NuclearDetonation.Kind.ORBITAL ? GpuBlastClouds.EARTH : GpuBlastClouds.VAPOUR).cpy().lerp(GpuBlastClouds.PALE, pale);
+            // A warhead of kilotons is more than a larger copy: its cloud stands taller and burns longer, and what falls back
+            // out of its stem rolls out from the foot as a second skirt of dust.
+            float big = Math.clamp((float) Math.log(radius / metre / RECORDED_AREA) / 2.1f, 0, 1);
+            float surge = own - 1.8f;
+            if (big > .1f && surge > 0) {
+                clouds.add(new Cloud(Flow.FRONT, blast.ground, surge * .55f, .4f * scale * metre, blast.drawSeed + 1,
+                      .6f * Math.min(1, 4 * big) * fade * lifted, GpuBlastClouds.VAPOUR, 1, 1, water ? 0 : .5f, gone));
+            }
+            clouds.add(new Cloud(Flow.NUCLEAR, foot, risen, scale * metre * (1 + .2f * late), blast.drawSeed, left, smoke,
+                  (1 + .3f * big) * (1 - .35f * late), (1 + .35f * big) * (1 - .45f * pale), water ? 0 : .5f - .2f * pale, late));
+        }
+        return clouds;
+    }
+
+    /** How much of a live blast's cloud in this hex has turned into the dust it leaves behind; all of it where none is live. */
+    float settled(Coords hex) {
+        var centre = BoardGeometry.center(hex, 0);
+        float least = 1;
+        for (Blast blast : blasts) {
+            if (Math.hypot(blast.ground.x - centre.x, blast.ground.y - centre.y) > BoardGeometry.height() * .3f) { continue; }
+            least = Math.min(least, 1 - fadeOut(blast.seconds / (nuclear(blast) ? NUCLEAR_SECONDS : SECONDS) / .92f, .5f));
+        }
+        return least;
+    }
+
+    /**
+     * The light the live nuclear fireballs throw on the board: white and over the whole blast area in the first moments,
+     * then orange and dying down as the fireball climbs and its smoke closes over it.
+     */
+    void lights(List<GpuLavaLighting.Source> into) {
+        for (Blast blast : blasts) {
+            if (!nuclear(blast) || blast.seconds > 9) { continue; }
+            float scale = cloudScale(nuclearRadius(blast.nuke) / BoardRelief.metres(1));
+            float t = blast.seconds / (float) Math.sqrt(scale);
+            float power = 14 * pulse(t) + 6 * (float) Math.exp(-t / 2.6f);
+            float cool = Math.clamp(t / 3.5f, 0, 1);
+            var centre = blast.ground.cpy().add(0, 0, (Float.isNaN(blast.crater) ? 0 : blast.crater) + BoardRelief.metres(scale * (28 + 24 * t)));
+            into.add(new GpuLavaLighting.Source(-1, centre, power, new Vector3(1.5f, 1.35f - .75f * cool, 1.15f - 1.02f * cool),
+                  BoardRelief.metres(scale * (430 - 190 * cool))));
+        }
+    }
+
+    /**
+     * The two pulses of a nuclear flash: a first glint, dimmed for a moment by the shock front's own glow, then the longer
+     * second one. The view stays white between them.
+     */
+    static float pulse(float t) {
+        float first = (float) Math.exp(-Math.pow(Math.max(0, t - .05) / .025, 2));
+        float second = t < .05f ? 0 : (1 - (float) Math.exp(-(t - .05f) / .04f)) * (float) Math.exp(-(t - .05f) / .12f);
+        return Math.max(first, second);
+    }
+
+    /** The recorded strike's blast area in metres: half a kiloton's twenty hexes. */
+    static final float RECORDED_AREA = 600;
+
+    /**
+     * How large a strike's cloud is beside the recorded one. A true cloud grows with the blast area; on a board of a
+     * kilometre a large one would stand far out of the picture, so the scale is pressed.
+     */
+    static float cloudScale(float area) { return Math.clamp(1.15f * (float) Math.pow(area / RECORDED_AREA, .28), .75f, 2.1f); }
 
     /** Queues the volumes of every live blast. */
     void emit(GpuExplosionEffects explosions) {
@@ -1354,32 +1472,14 @@ final class GpuArtilleryBlast {
     private void nuclear(GpuExplosionEffects explosions, Vector3 ground, float radius, float seconds, int seed,
           boolean orbital) {
         if (seconds < 0 || seconds >= NUCLEAR_SECONDS) { return; }
-        float lance = seconds / .5f;
+        float lance = seconds / .15f;
         if (orbital && lance < 1) {
-            // An orbital bombardment comes down from the sky as a lance of fire, gone into its fireball within half a second.
+            // An orbital bombardment comes down from the sky as a lance of fire, gone into its fireball at once.
             for (int puff = 0; puff < 6; puff++) {
                 point.set(ground).add(0, 0, radius * (.08f + .22f * puff) * (1 - lance * .8f));
                 explosions.add(point, radius * (.05f - .005f * puff), lance, 1, fadeOut(lance, .4f), seed + 61 + puff,
                       BRIGHT_FIRE, Vector3.Zero);
             }
-        }
-        float flash = seconds / 1.8f;
-        if (flash < 1) {
-            float swell = 1 - (float) Math.exp(-seconds * 5);
-            point.set(ground).add(0, 0, radius * (.06f + .1f * flash));
-            explosions.add(point, radius * (.05f + .13f * swell), flash * .5f, 1, fadeOut(flash, .5f), seed,
-                  BRIGHT_FIRE, Vector3.Zero);
-            // Its white-hot core, the blinding first instant.
-            explosions.add(point, radius * (.03f + .07f * swell), flash * .2f, 1, fadeOut(flash, .25f), seed + 3,
-                  BRIGHT_FIRE, Vector3.Zero);
-        }
-        if (!orbital) { mushroom(explosions, ground, radius * .42f, seconds * SECONDS / NUCLEAR_SECONDS, seed); }
-        shockRing(explosions, ground, radius, seconds, seed, 96, .5f);
-        float ring = (seconds - .3f) / 2.6f;
-        if (!orbital && ring > 0 && ring < 1) {
-            point.set(ground).add(0, 0, radius * .3f);
-            explosions.addFlat(point, radius * (.15f + .2f * ring), ring, 0, .5f * MathUtils.sin(ring * MathUtils.PI),
-                  seed + 41, FUEL_HAZE, .1f);
         }
     }
 

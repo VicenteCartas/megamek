@@ -67,6 +67,23 @@ public final class VulkanCloudField implements AutoCloseable {
     }
 
     long view() { return field.view(); }
+    long base() { return field.alternateView(); }
+    int groups() { return groups; }
+
+    /** Open the sunlight map for the blast clouds' shadow and close it again. The next update writes it afresh. */
+    void edit(VkCommandBuffer cmd, MemoryStack stack, boolean open) {
+        int read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, general = VK_IMAGE_LAYOUT_GENERAL;
+        int compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, all = compute | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        var image = VkImageMemoryBarrier.calloc(1, stack).sType$Default().image(field.handle())
+              .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+              .oldLayout(open ? read : general).newLayout(open ? general : read)
+              .srcAccessMask(open ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_SHADER_WRITE_BIT)
+              .dstAccessMask(open ? VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT);
+        image.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+        vkCmdPipelineBarrier(cmd, open ? all : compute, open ? compute : all, 0, null, null, image);
+        ready = false;
+        readable = true;
+    }
 
     /** Clear weather skips generation. The shader's unused sampler still needs a legal image layout. */
     void prepareSampling(VkCommandBuffer cmd, MemoryStack stack) {
