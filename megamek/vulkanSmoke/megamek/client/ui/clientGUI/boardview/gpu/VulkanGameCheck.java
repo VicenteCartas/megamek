@@ -336,6 +336,8 @@ final class VulkanGameCheck {
                 browsed.setHex(AT, new Hex(3));
                 VulkanUiCheck.onSwing(() -> {
                     launcher = new JFrame("Map windows");
+                    // The person at this computer keeps the keyboard and the front window.
+                    launcher.setFocusableWindowState(false);
                     // Displayable but hidden: only a closed editor shows it.
                     launcher.pack();
                     panel = new JPanel();
