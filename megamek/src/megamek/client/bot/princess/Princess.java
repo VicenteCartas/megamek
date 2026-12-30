@@ -1349,8 +1349,11 @@ public class Princess extends BotClient {
         return decentFacing;
     }
 
-    /** A height in a hex to deploy at, and how hazardous it is there ({@link BasicPathRanker#checkPathForHazards}). */
-    private record DeploymentPlace(Coords hex, int height, double hazard) { }
+    /**
+     * A height in a hex to deploy at, how hazardous it is there ({@link BasicPathRanker#checkPathForHazards}), and its
+     * {@link #rankKernel}: null where the hex has no other height, so that nothing has asked for it.
+     */
+    private record DeploymentPlace(Coords hex, int height, double hazard, @Nullable Double rank) { }
 
     /** Without the heights the unit could not leave again ({@link WayDown}). A train stands on the ground, as its trailers do. */
     @Override
@@ -1370,13 +1373,12 @@ public class Princess extends BotClient {
     private @Nullable DeploymentPlace deploymentPlace(Entity unit, Coords hex) {
         List<Integer> heights = deploymentHeights(unit, hex);
         DeploymentPlace best = null;
-        double bestRank = 0;
         for (int height : heights) {
-            DeploymentPlace place = new DeploymentPlace(hex, height, deploymentHazard(unit, hex, height));
-            double rank = heights.size() == 1 ? 0 : rankKernel(unit, place);
-            if ((best == null) || (place.hazard() < best.hazard()) || ((place.hazard() == best.hazard()) && (rank < bestRank))) {
+            DeploymentPlace place = new DeploymentPlace(hex, height, deploymentHazard(unit, hex, height),
+                  heights.size() == 1 ? null : rankKernel(unit, hex, height));
+            if ((best == null) || (place.hazard() < best.hazard())
+                  || ((place.hazard() == best.hazard()) && (place.rank() < best.rank()))) {
                 best = place;
-                bestRank = rank;
             }
         }
         return best;
@@ -1396,8 +1398,8 @@ public class Princess extends BotClient {
     }
 
     /** {@link #rankKernelAroundCoords} from the place. A unit that cannot move takes none of the paths it scores. */
-    private double rankKernel(Entity unit, DeploymentPlace place) {
-        return cannotMove(unit) ? 0 : WayDown.stoodAt(unit, place.hex(), place.height(), () -> {
+    private double rankKernel(Entity unit, Coords hex, int height) {
+        return cannotMove(unit) ? 0 : WayDown.stoodAt(unit, hex, height, () -> {
             MovePath path = new MovePath(game, unit);
             path.addStep((unit.getAnyTypeMaxJumpMP() == 0) ? MoveStepType.NONE : MoveStepType.START_JUMP);
             return rankKernelAroundCoords(path, unit, DEPLOYMENT_RADIUS, (BasicPathRanker) getPathRanker(unit));
@@ -1786,7 +1788,8 @@ public class Princess extends BotClient {
                 double current;
                 ArrayList<DeploymentPlace> candidates = rankedPlaces.get(bestRank);
                 for (DeploymentPlace place : candidates) {
-                    current = bestRank - rankKernel(deployedUnit, place);
+                    current = bestRank - (place.rank() != null ? place.rank()
+                          : rankKernel(deployedUnit, place.hex(), place.height()));
                     if (current > scoreToBeat) {
                         scoreToBeat = current;
                         bestCandidate = place.hex();

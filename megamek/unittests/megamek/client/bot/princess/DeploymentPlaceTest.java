@@ -9,7 +9,9 @@ import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import megamek.common.Player;
 import megamek.common.board.Board;
@@ -19,6 +21,7 @@ import megamek.common.equipment.EquipmentType;
 import megamek.common.game.Game;
 import megamek.common.game.GameTurn;
 import megamek.common.loaders.MekFileParser;
+import megamek.common.moves.MovePath;
 import megamek.common.units.Entity;
 import megamek.utils.BoardLoader;
 import org.apache.logging.log4j.Level;
@@ -57,7 +60,15 @@ class DeploymentPlaceTest {
         Precognition getPrecognition() {
             return walksOn == null ? super.getPrecognition() : walksOn;
         }
+
+        @Override
+        protected double rankKernelAroundCoords(MovePath start, Entity unit, int radius, BasicPathRanker ranker) {
+            ranked.add(start.getFinalCoords() + " at " + unit.getElevation());
+            return super.rankKernelAroundCoords(start, unit, radius, ranker);
+        }
     };
+    /** The places the bot has ranked. */
+    private final List<String> ranked = new ArrayList<>();
     private final Game game = princess.getGame();
     private Entity next;
     /** Knows no path: a unit walks on at the place it was given. */
@@ -157,6 +168,18 @@ class DeploymentPlaceTest {
         play("", STRONG);
         deploys(JUMPER);
         assertEquals(0, height);
+    }
+
+    @Test
+    void eachPlaceIsRankedOnce() {
+        play("", STRONG);
+        List<Coords> zone = new ArrayList<>();
+        for (int x = FROM; x <= TO; x++) {
+            for (int y = FROM; y <= TO; y++) { zone.add(new Coords(x, y)); }
+        }
+        assertTrue(zone.contains(princess.rankDeploymentCoords(unit(JUMPER), zone)));
+        assertEquals(2 * zone.size(), ranked.size());
+        assertEquals(ranked.size(), Set.copyOf(ranked).size());
     }
 
     @Test
