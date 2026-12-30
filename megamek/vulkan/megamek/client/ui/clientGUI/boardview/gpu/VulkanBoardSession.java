@@ -532,10 +532,8 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
     boolean present() { return present(null, null); }
 
     boolean present(BoardSource source, BoardSource.Frame frame) {
-        if (!chain.present(target, this)) {
-            input.discardClick();
-            return false;
-        }
+        // On a busy card the screen can give no image back in time. A click then waits for the next frame.
+        if (!chain.present(target, this)) { return false; }
         input.pick(window, board, source, frame);
         return true;
     }
