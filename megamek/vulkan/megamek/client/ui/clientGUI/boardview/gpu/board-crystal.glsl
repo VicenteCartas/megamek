@@ -128,10 +128,6 @@ vec3 crystalTransport(vec3 pigment, vec3 normal, vec3 view, float roughness, flo
     float lit = smoothstep(.40, .70, textureLod(u_surfaceNoise, rainNoiseAt(vec2(dot(middle, axis) * .5, middle.x + middle.y) / 150.0), 0.0).g
           + .35 * rubyRoot(middle) - .1);
     vec3 light = u_illumination[1].rgb + .5 * sunlightAt(world);
-    // Clouded growth close under the skin sends the sky's light straight back. It keeps a shard red in the shade, and
-    // when the view runs down its length, where no light from behind gets through.
-    float down = dot(normalize(volume * view), axis);
-    vec3 clouded = 1.7 * u_illumination[1].rgb * pigment * (.4 + .6 * down * down) * (.6 + .4 * lit);
-    return clouded + 0.95 * growth * rubyTransport(pigment, normal, view, roughness, world, crystalLocal, volume, facets, 3.6 * mix(1.5, .45, lit) * scale)
+    return 0.95 * growth * rubyTransport(pigment, normal, view, roughness, world, crystalLocal, volume, facets, 3.6 * mix(1.5, .45, lit) * scale)
           + 0.65 * light * rubyFlecks(crystalLocal, inward, inside, scale, pixel, axis);
 }

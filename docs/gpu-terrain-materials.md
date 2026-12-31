@@ -845,8 +845,8 @@ mesh at every LOD. Native board captures cover Thunder Rift and Crystalline Cany
 `tools/board-models/crystal/build_crystals.py` in mm-data builds the shards; the giants follow the clusters printed on the
 Crystalline Canyon map. `board-crystal.glsl` traces light through each closed prism. Growth lines run up a shard and healed
 cracks lie on ragged sheets inside it, each at its own depth, so both shift behind the facets as the view turns; most
-cracks sit near the foot. No light enters through the foot, which stands in the ground (`ruby-transport.glsl`). Clouded
-growth close under the skin returns some skylight (`clouded`), so a shard stays red in the shade and from straight above.
+cracks sit near the foot. No light enters through the foot, which stands in the ground (`ruby-transport.glsl`). The stone
+is meant to look black: red shows only where light passes through it, and nothing brightens a shard in the shade.
 
 ## Ultra-sublevel pits
 
