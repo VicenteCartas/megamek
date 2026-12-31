@@ -60,7 +60,8 @@ public final class VulkanMaterials implements AutoCloseable {
     private static final int SEARCHLIGHT_OFFSET = REFLECTION_OFFSET + 20;
     private static final int LIGHTNING_OFFSET = SEARCHLIGHT_OFFSET + MAX_SEARCHLIGHTS * 12;
     private static final int ENVIRONMENT_OFFSET = LIGHTNING_OFFSET + 4;
-    private static final int TINT_OFFSET = ENVIRONMENT_OFFSET + 4, COVER_OFFSET = TINT_OFFSET + 8;
+    private static final int TINT_OFFSET = ENVIRONMENT_OFFSET + 4, PAN_OFFSET = TINT_OFFSET + 8;
+    private static final int COVER_OFFSET = PAN_OFFSET + 4;
     private static final float[] UNOBSTRUCTED = new float[8];
     private static final int STORE_WORDS = 8;
     private VulkanGroundStore store;
@@ -747,12 +748,14 @@ public final class VulkanMaterials implements AutoCloseable {
      * {@code tints} holds the linear gains on the board's ground, then on its clear water, four floats each. The fourth
      * of the ground is the strength of the split tone, that of the water how far the darkest shades are lifted.
      */
-    public void boardView(float gridShade, float detailTime, float lamps, float[] tints) {
+    public void boardView(float gridShade, float detailTime, float lamps, float[] tints, int panX, int panY) {
         var board = current.board.mapped();
         for (int i = 0; i < 8; i++) { board.putFloat((TINT_OFFSET + i) * Float.BYTES, tints[i]); }
         board.putFloat((REFLECTION_OFFSET + 2) * Float.BYTES, gridShade);
         board.putFloat((ENVIRONMENT_OFFSET + 1) * Float.BYTES, detailTime);
         board.putFloat((ENVIRONMENT_OFFSET + 3) * Float.BYTES, lamps);
+        // The picture counts its rows downward.
+        board.putFloat(PAN_OFFSET * Float.BYTES, -panX).putFloat((PAN_OFFSET + 1) * Float.BYTES, panY);
     }
 
     /** Ice and magma have their own maps but read this command slot's board light lists directly. */

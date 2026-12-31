@@ -851,7 +851,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         tints[3] = board.tactical() ? 0 : sourceLight.split(brightGround, overcast);
         tints[7] = look.film().lift();
         float lamps = look.night().lamps();
-        materials.boardView(BoardGeometry.gridShade(), detailTime, lamps, tints);
+        materials.boardView(BoardGeometry.gridShade(), detailTime, lamps, tints, board.camera.panX, board.camera.panY);
         int[] hidden = lights == null ? null : lights.hidden(units.scene().fieldOfView());
         flashes.write(materials, hidden, combat == null ? List.of() : combat.lights(),
               MathUtils.lerp(1, GpuAttackEffects.DAY_LIGHT, daylight));
@@ -887,7 +887,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
             ice.materials.lighting(cmd, light, camera.camera, nearShadow, shadowCrop, clouds, projection,
                   null, 0, 0, daylight, contrast, normalMaps, false, specularAA, softShadows);
             ice.materials.environment(radiance, sourceLight.environmentGain());
-            ice.materials.boardView(BoardGeometry.gridShade(), detailTime, lamps, tints);
+            ice.materials.boardView(BoardGeometry.gridShade(), detailTime, lamps, tints, 0, 0);
             ice.materials.borrowLights(switches.on(BoardSwitch.DETAILED_SKY) ? materials : null);
             units.searchlights.write(ice.materials);
             weather.storm.illuminate(ice.materials);
@@ -899,7 +899,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
             magma.materials().lighting(cmd, light, camera.camera, nearShadow, shadowCrop, clouds, projection,
                   null, 0, 0, 1, contrast, normalMaps, false, specularAA, softShadows);
             magma.materials().environment(radiance, sourceLight.environmentGain());
-            magma.materials().boardView(BoardGeometry.gridShade(), detailTime, lamps, tints);
+            magma.materials().boardView(BoardGeometry.gridShade(), detailTime, lamps, tints, 0, 0);
             magma.materials().borrowLights(materials);
             units.searchlights.write(magma.materials());
             magma.materials().transport(cmd, flowTime, 0, 0, 0);

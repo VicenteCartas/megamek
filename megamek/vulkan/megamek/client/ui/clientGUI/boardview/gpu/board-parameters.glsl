@@ -60,6 +60,7 @@ layout(std140, binding=5) uniform Board {
     float u_split; // Cool shades, zero in the Tactical View and without air.
     vec3 u_waterTint;
     float u_lift; // How far the darkest shades rise again, against the contrast.
+    vec2 u_pan; // Leads from a pixel to the one that showed the same place before a parallel view was moved.
 #if defined(COVER_PASS) || defined(SOIL_PASS)
     vec4 u_coverLight[3];
     vec4 u_coverParams;
@@ -112,6 +113,15 @@ const bool dryLight = false;
 #define u_wetness (dryLight ? 0.0 : boardWetness)
 #endif
 #define u_specularAA float(int(u_filters) & 1)
+
+// Thresholds that spread evenly at every scale (interleaved gradient noise). They go along with a moving view, so that a
+// plant keeps the pixels they gave it.
+float ditherThreshold(vec2 pixel) {
+    pixel += u_pan;
+    // Contraction can move a threshold across the same value on different shader backends.
+    precise float gradient = pixel.x * .06711056 + pixel.y * .00583715;
+    return fract(52.9829189 * fract(gradient));
+}
 
 // The six low bits are the main material slot, followed by four packed family IDs.
 ivec4 terrainFamilies(int palette) {

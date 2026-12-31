@@ -42,7 +42,7 @@ void main() {
 #ifdef REED_PASS
     // Sample before any discard. Adjacent detail levels own complementary intervals of the same pixel mask.
     vec4 plant = texture(sampler2DArray(albedoMap, plantFilter), vec3(texCoord, u_groundMap.y));
-    float coverage = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056, .00583715))));
+    float coverage = ditherThreshold(gl_FragCoord.xy);
     if (coverage < v_coverFade.x || coverage >= v_coverFade.y || plant.a < .32) { discard; }
     // The bent clump supplies the material frame, even on the camera-facing distant card.
     if (facing < 0.0) { N = -N; }

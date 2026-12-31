@@ -291,6 +291,11 @@ Solid models can provide an authored footprint. Editing an image binding therefo
 render. `VulkanCanopyCheck` measures a pine, palms, a winter birch, ferns, shrubs and a fungal cup
 across eight bearings.
 
+Each pixel shows one of the four views nearest to the camera's, chosen by `ditherThreshold` (`board-parameters.glsl`). In a
+parallel view that pattern goes along with a pan, in the same whole pixels as the stored ground: fixed to the screen it
+made distant trees flicker with every step. Trees and structures that change level, the fade of reeds and the holes in
+waterfalls share it.
+
 The cup, pod and mycelium shaders read the emission map separately from the daytime tint,
 even when both use the same PNG. `VulkanTextures.modelSurface` supplies the emission colour and
 energy to the mesh and distant view. The fourth component of the light record points to the

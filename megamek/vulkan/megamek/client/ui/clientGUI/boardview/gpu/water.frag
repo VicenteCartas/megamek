@@ -933,7 +933,7 @@ void main() {
         if (pool) { lit *= mix(grid, 1.0, orthographicView() ? spill : max(spill, .86 * descent * foam)); }
         if (fall) {
             coverage = edge * (1.0 - through);
-            if (!blendStreams && coverage <= dissolveThreshold()) discard;
+            if (!blendStreams && coverage <= ditherThreshold(gl_FragCoord.xy)) discard;
             color = lit / (1.0 - through);
             if (blendStreams && !loose) {
                 // A hole must not hide the fold of the curtain behind it. The wet rock in it stands in the shade of the water.

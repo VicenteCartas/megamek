@@ -37,8 +37,8 @@ vec3 impostorNormal(vec3 n) {
 // square holds the impostor's sphere, so its border texels are empty.
 vec2 impostorUV(out vec2 gradX, out vec2 gradY, out vec3 frameView) {
     vec2 cell = floor(v_impostorFrame.xy), share = v_impostorFrame.xy - cell;
-    float across = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(19.0, 47.0), vec2(.06711056, .00583715))));
-    float along = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(71.0, 13.0), vec2(.06711056, .00583715))));
+    float across = ditherThreshold(gl_FragCoord.xy + vec2(19.0, 47.0));
+    float along = ditherThreshold(gl_FragCoord.xy + vec2(71.0, 13.0));
     float column = mod(cell.x + (across < share.x ? 1.0 : 0.0), IMPOSTOR_AZIMUTHS);
     float row = min(cell.y + (along < share.y ? 1.0 : 0.0), IMPOSTOR_ROWS - 1.0);
     float azimuth = column * (IMPOSTOR_TURN / IMPOSTOR_AZIMUTHS), elevation = IMPOSTOR_ELEVATIONS[int(row)];
