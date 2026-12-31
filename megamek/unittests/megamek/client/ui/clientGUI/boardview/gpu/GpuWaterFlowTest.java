@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +47,14 @@ class GpuWaterFlowTest {
         assertFalse(field.still(mouth), "The mouth needs the river shader");
         assertFalse(field.still(mouth.translated(3, 3)), "So does the tail of its ripples");
         assertTrue(field.still(mouth.translated(3, 6)), "Water beyond them stands still");
+        // A puddle's field ends inside its hex.
+        var middle = BoardGeometry.center(mouth, 0);
+        byte[] calm = new byte[4 * 4 * 4], moving = new byte[calm.length];
+        Arrays.fill(calm, WaterDetail.unorm8(.5f));
+        Arrays.fill(moving, WaterDetail.unorm8(.6f));
+        int column = (int) (middle.x / field.spacing()), row = (int) (middle.y / field.spacing());
+        assertTrue(new WaterField(4, 4, field.spacing(), column, row, calm, null).still(mouth));
+        assertFalse(new WaterField(4, 4, field.spacing(), column, row, moving, null).still(mouth));
         var left = new WaterField.Pools(scene, spread, Map.of(mouth, new BoardSurface(scene, scene.tile(mouth))));
         Coords lake = mouth.translated(3, 3);
         var right = new WaterField.Pools(scene, spread, Map.of(lake, new BoardSurface(scene, scene.tile(lake))));
