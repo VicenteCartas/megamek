@@ -106,11 +106,17 @@ final class GpuBlastClouds {
     private float aged = Float.NaN;
     private boolean airless;
     private int bomblets;
+    /** How long the dust in the air takes to have the colour of changed ground. */
+    private static final float RECOLOUR_SECONDS = 5;
     /** The board whose ground colours the dust has, and that map's lower edge and size in the world; it begins at x 0. */
     private BoardScene mapped;
     private float mapY, mapWidth, mapHeight;
     private final ByteBuffer soils = ByteBuffer.allocateDirect(2 * SOILS * SOILS * 4);
     private final float[][] colour = new float[3][SOILS * SOILS];
+    /** The colours of the map as the ground gives them and as the dust has them by now, three to a cell. */
+    private final float[] wanted = new float[2 * SOILS * SOILS * 3], shown = new float[wanted.length];
+    /** For how many more seconds the dust takes on the colours of changed ground, and when it last did. */
+    private float recolouring, recoloured;
     private final float[] sums = new float[SOILS + 1];
 
     GpuBlastClouds(Path file, Recordings wanted) throws IOException {
@@ -213,18 +219,34 @@ final class GpuBlastClouds {
     /**
      * The board from above as its dust knows it, or null while nothing has changed: the dust's colour and the ground's level
      * plus 64, a byte each. Dust that has travelled is mixed: the colours run into one another over some 60 m, and in the
-     * second half of the map over four times that.
+     * second half of the map over four times that. Where the ground changes under it, as when a town falls, the dust in the
+     * air takes on the new colour over {@link #RECOLOUR_SECONDS}.
      */
-    ByteBuffer soils(BoardScene scene) {
-        if (scene == mapped) { return null; }
+    ByteBuffer soils(BoardScene scene, float seconds) {
         boolean same = mapped != null && scene.width() == mapped.width() && scene.height() == mapped.height();
-        for (int i = 0; same && i < scene.tiles().size(); i++) {
+        float passed = same ? Math.max(0, seconds - recoloured) : RECOLOUR_SECONDS;
+        recoloured = seconds;
+        for (int i = 0; same && scene != mapped && i < scene.tiles().size(); i++) {
             var now = scene.tiles().get(i);
             var then = mapped.tiles().get(i);
             same = now == then || now.ground() == then.ground() && now.footing() == then.footing() && now.waterDepth() == then.waterDepth();
         }
         mapped = scene;
-        if (same) { return null; }
+        if (!same) {
+            map(scene);
+            recolouring = RECOLOUR_SECONDS;
+        }
+        if (recolouring <= 0 || passed == 0) { return null; }
+        float share = Math.min(1, passed / recolouring);
+        recolouring -= passed;
+        for (int i = 0; i < shown.length; i++) {
+            shown[i] += (wanted[i] - shown[i]) * share;
+            soils.put(i / 3 * 4 + i % 3, (byte) (255 * shown[i]));
+        }
+        return soils;
+    }
+
+    private void map(BoardScene scene) {
         mapY = BoardGeometry.centerY(new Coords(0, scene.height()));
         mapWidth = BoardGeometry.centerX(new Coords(scene.width(), 0));
         mapHeight = -mapY;
@@ -250,10 +272,9 @@ final class GpuBlastClouds {
                     mix(colour[c], 1, SOILS, Math.max(1, Math.round(metres * across)));
                     mix(colour[c], SOILS, 1, Math.max(1, Math.round(metres * up)));
                 }
-                for (int at = 0; at < SOILS * SOILS; at++) { soils.put(4 * (half * SOILS * SOILS + at) + c, (byte) (255 * colour[c][at])); }
+                for (int at = 0; at < SOILS * SOILS; at++) { wanted[3 * (half * SOILS * SOILS + at) + c] = colour[c][at]; }
             }
         }
-        return soils;
     }
 
     /** Gives every cell of a line the mean of those within {@code radius}, for all lines. */

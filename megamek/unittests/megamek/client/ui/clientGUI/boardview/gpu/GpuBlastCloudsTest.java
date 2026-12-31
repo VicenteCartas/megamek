@@ -46,20 +46,22 @@ class GpuBlastCloudsTest {
         return new GpuBlastClouds(Files.write(folder.resolve("blast.bin"), data.array()), Recordings.ALL);
     }
 
-    private static BoardAtmosphere.Settings air(Atmosphere pressure) {
+    static BoardAtmosphere.Settings air(Atmosphere pressure) {
         return new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0, new BoardAtmosphere.Effects(0, 0, 0, 0, 0, 0, 0), pressure);
     }
 
     private static BoardScene struck(Coords at) throws Exception { return struck(at, 20); }
 
-    private static BoardScene struck(Coords at, int reach) throws Exception {
+    private static BoardScene struck(Coords at, int reach) throws Exception { return struck(at, reach, "pavement:1"); }
+
+    private static BoardScene struck(Coords at, int reach, String corner) throws Exception {
         Hex[] hexes = new Hex[42];
         Arrays.setAll(hexes, index -> new Hex(0));
         // A lake and a paved place three hexes wide around the two that are looked at.
         for (int x = 0; x < 7; x++) {
             for (int y = 0; y < 6; y++) {
                 if (new Coords(x, y).distance(WATER) <= 1) { hexes[x + y * 7] = new Hex(0, "water:2", ""); }
-                if (new Coords(x, y).distance(new Coords(0, 0)) <= 1) { hexes[x + y * 7] = new Hex(0, "pavement:1", ""); }
+                if (new Coords(x, y).distance(new Coords(0, 0)) <= 1) { hexes[x + y * 7] = new Hex(0, corner, ""); }
             }
         }
         Board board = new Board();
@@ -133,7 +135,7 @@ class GpuBlastCloudsTest {
         for (var pressure : new Atmosphere[] { Atmosphere.STANDARD, Atmosphere.VACUUM }) {
             var clouds = clouds();
             for (int i = 0; i < 40; i++) { clouds.settle(scene, air(pressure), i * .1f, hex -> 1); }
-            clouds.soils(scene);
+            clouds.soils(scene, 1);
             var out = new float[GpuBlastClouds.LIST + 4 * GpuBlastClouds.BOMBLETS];
             assertEquals(1, clouds.pack(List.of(), List.of(), true, BoardAtmosphere.lighting(air(pressure)), air(pressure), 1, 1, out, new BoundingBox()));
             assertEquals(pressure == Atmosphere.STANDARD ? 5 : GpuBlastClouds.Flow.CURTAIN.kind, out[GpuBlastClouds.HEADER + 11], "a layer of dust, or a recording");
@@ -189,7 +191,7 @@ class GpuBlastCloudsTest {
     void dustHasTheColourOfTheGroundUnderIt() throws Exception {
         BoardScene scene = struck(LAND);
         var clouds = clouds();
-        ByteBuffer soils = clouds.soils(scene);
+        ByteBuffer soils = clouds.soils(scene, 1);
         for (var expected : java.util.Map.of(new Coords(0, 0), GpuBlastClouds.MASONRY, WATER, GpuBlastClouds.SPRAY).entrySet()) {
             // Colours run into one another over 40 m, over 150 m in the second half: that is dust which has travelled.
             float own = 255 * expected.getValue().r, plain = 255 * GpuBlastClouds.soil(scene.tile(new Coords(3, 1))).r;
@@ -197,7 +199,28 @@ class GpuBlastCloudsTest {
             assertTrue(near < .2f * Math.abs(plain - own), expected + " is " + near + " off, plain ground " + Math.abs(plain - own));
             assertTrue(near < far, expected + " is " + near + " off, and " + far + " where the dust has travelled");
         }
-        assertNull(clouds.soils(scene), "Nothing goes to the card while the ground is as it was");
+        assertNull(clouds.soils(scene, 2), "Nothing goes to the card while the ground is as it was");
+    }
+
+    /** Dust over a town that falls must not turn from grey to brown within one frame. Stone and spray differ more here. */
+    @Test
+    void dustTakesOnChangedGroundGradually() throws Exception {
+        BoardScene town = struck(LAND), ruins = struck(LAND, 20, "water:2");
+        var there = new Coords(0, 0);
+        int after = red(clouds().soils(ruins, 0), there, 0);
+        var clouds = clouds();
+        int before = red(clouds.soils(town, 10), there, 0), last = before;
+        assertTrue(Math.abs(after - before) > 10, before + " to " + after);
+        for (float seconds = 10.02f; seconds < 16; seconds += .02f) {
+            var soils = clouds.soils(ruins, seconds);
+            if (soils == null) { continue; }
+            int now = red(soils, there, 0);
+            assertTrue(Math.abs(now - last) <= 2, "from " + last + " to " + now + " at " + seconds);
+            last = now;
+        }
+        assertEquals(after, last, 1);
+        // Where no dust has been drawn for a while there is nothing to turn.
+        assertEquals(before, red(clouds.soils(town, 60), there, 0), 1);
     }
 
     /** A shell lifts one burst and a cluster round one carpet, which knows where and when each bomblet comes down. */
@@ -218,7 +241,7 @@ class GpuBlastCloudsTest {
                   live.stream().map(GpuBlastClouds.Cloud::flow).toList());
             assertEquals(4 * 55, live.getLast().bomblets().length);
             var clouds = clouds();
-            clouds.soils(scene);
+            clouds.soils(scene, 1);
             var out = new float[GpuBlastClouds.LIST + 4 * GpuBlastClouds.BOMBLETS];
             assertEquals(2, clouds.pack(live, List.of(), false, BoardAtmosphere.lighting(air(pressure)), air(pressure), 1, 1, out, new BoundingBox()));
             assertEquals(55, clouds.bomblets());

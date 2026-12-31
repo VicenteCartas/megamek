@@ -202,7 +202,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         var live = active ? effects.clouds(scene, atmosphere) : List.<GpuBlastClouds.Cloud>of();
         settledOnly = live.isEmpty();
         if (settledOnly && !(scenic && clouds.dusty())) { return; }
-        var changed = clouds.soils(scene);
+        var changed = clouds.soils(scene, windSeconds);
         if (changed != null) { soils = changed; }
         cloudCount = clouds.pack(live, settledOnly ? List.of() : effects.lights(), scenic, sun, atmosphere, settledOnly ? windSeconds : live.getFirst().seconds(), windSeconds, cloudData, cloudBounds);
     }
