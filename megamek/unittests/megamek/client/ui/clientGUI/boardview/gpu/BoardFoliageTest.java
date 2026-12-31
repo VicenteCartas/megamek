@@ -148,7 +148,7 @@ class BoardFoliageTest {
             }
             assertTrue(triangles > 0 && triangles < previous);
             boolean authored = !family.equals("jungle");
-            assertTrue(triangles <= (authored ? List.of(24000, 8000, 2200, 12) : List.of(1300, 240, 96, 12)).get(lod));
+            assertTrue(triangles <= (authored ? List.of(21000, 5900, 1700, 12) : List.of(750, 160, 96, 12)).get(lod));
             // The impostor's quad lies flat about the crown's middle until the game turns it toward the camera.
             if (lod < 3) {
                 assertEquals(0, low, .001f, "All mesh levels remain grounded");

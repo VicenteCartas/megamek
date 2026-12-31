@@ -587,15 +587,14 @@ Leaves, needles and other cutouts used to draw twice. The solid pass kept only t
 rest over it as a soft edge. Both are gone: every cutout uses its file's threshold at every distance and quality, and its edges are hard. Soft edges
 on some trees would have looked blurred beside the others, and stones and buildings have hard edges too.
 
-RTX 4070 Laptop, 3840x2160, Medium, `16x17 Heavy Forest 1`, graphics time per frame in ms. Measured with only the second pass left out, so the solid
-pass still used the old threshold:
+RTX 4070 Laptop, 3840x2160, Medium, `16x17 Heavy Forest 1`, graphics time per frame in ms:
 
 | View | With soft edges | Without |
 | --- | ---: | ---: |
-| Whole board | 7.3 to 7.7 | 4.7 to 5.3 |
-| 18 hexes across | 10.2 to 10.5 | 6.8 to 6.9 |
-| 12 hexes across | 16.3 to 17.1 | 11.2 to 11.3 |
-| 7 hexes across | 13.1 to 15.6 | 8.9 to 9.8 |
+| Whole board | 7.2 to 7.5 | 4.9 to 5.1 |
+| 18 hexes across | 10.4 to 10.8 | 6.9 to 7.3 |
+| 12 hexes across | 16.9 to 17.7 | 11.8 to 12.2 |
+| 7 hexes across | 13.4 to 14.3 | 9.3 to 9.5 |
 
 Edges flicker slightly more in motion: 15.5 instead of 14.2 % of the pixels in a forest jump strongly for a single frame in a turn, 18.3 instead of
 17.0 % in a pan.

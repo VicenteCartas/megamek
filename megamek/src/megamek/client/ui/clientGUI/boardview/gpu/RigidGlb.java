@@ -695,7 +695,7 @@ final class RigidGlb {
         result.images.put(base.key(), base);
         var target = new ModelMaterial(id, new Color(Color.WHITE));
         target.textures.add(new ModelTexture(ModelTexture.USAGE_DIFFUSE, base.key()));
-        result.surfaces.put(id, boardSurface(board, base, target, result, false));
+        result.surfaces.put(id, boardSurface(board, base, target, result));
         if (board.blended()) { result.blends.put(id, board.blendMode()); }
         result.materials.add(target);
     }
@@ -754,8 +754,7 @@ final class RigidGlb {
      * leaves out, each sampled as the base colour is. Its factors and maps replace the GLB's own metallic-roughness.
      * Its metadata says when it glows, unless the GLB's material has already said so, and whether its alpha is a paint mask.
      */
-    private static Surface boardSurface(GodotMaterial board, Image base, ModelMaterial target, Data result,
-          boolean useGltfCutoff) {
+    private static Surface boardSurface(GodotMaterial board, Image base, ModelMaterial target, Data result) {
         String emission = board.text("metadata/mmEmission");
         result.emissions.putIfAbsent(target.id, emission == null ? Emission.ALWAYS : Emission.of(emission));
         if (board.flag("metadata/mmPaintMask", false)) { result.paintMasks.add(target.id); }
@@ -784,13 +783,11 @@ final class RigidGlb {
               finish.depthV(), finish.minimumLayers(), finish.maximumLayers());
         // An authored lamp/window may choose its own colour on a shared glass finish. Do not add the
         // library's default window glow to that explicit glTF emission (e.g. a cool stadium floodlight lens).
-        var card = board.card();
-        if (card != null && useGltfCutoff) { card = card.withGltfCutoff(); }
         return new Surface(finish.roughness(), finish.metallic(), finish.scatter(),
               finish.map() == null ? null : image.apply(finish.map()), finish.tint(), ownGlow ? new float[3] : finish.glow(), relief,
               GpuMaterialMaps.name(board, GpuMaterialMaps.boardTextures()),
               board.subsurfaceEnabled() && board.subsurfaceStrength() > 0 && board.metallic() == 0,
-              card, board.fittings());
+              board.card(), board.fittings());
     }
 
     /** Textures found inside their root. Hundreds of models share a few, and resolving a file's links is slow. */
@@ -810,8 +807,7 @@ final class RigidGlb {
      * {@code snow} reads each material's {@code mmSnow} extras instead of its own
      * values where they name them: {@code name}, {@code textures} by role ({@code baseColor}, {@code normal},
      * {@code occlusion}, {@code emissive}), {@code colourScale} (linear factors on its triangles' vertex colours) and {@code colours}
-     * (its one primitive's linear vertex colours). A winter crown sharing a card with sparser trees can set
-     * {@code useGltfCutoff} to retain the model's alpha cutoff at every mesh level. The bare species' GLB carries them.
+     * (its one primitive's linear vertex colours). The bare species' GLB carries them.
      */
     private static ModelData convert(File file, String id, Asset asset, List<NodeModel> roots, boolean snow) {
         try {
@@ -900,7 +896,7 @@ final class RigidGlb {
                 var board = base == null || base.file() == null ? null
                       : GpuMaterialMaps.boardMaterial(new File(base.file()), GpuMaterialMaps.boardTextures());
                 result.surfaces.put(target.id, board == null ? new Surface(roughness, metallic, surfaceMap)
-                      : boardSurface(board, base, target, result, Boolean.TRUE.equals(changes.get("useGltfCutoff"))));
+                      : boardSurface(board, base, target, result));
                 // Glass: blended in its board material's .tres mode, so premultiplied glass keeps its whole reflection.
                 if (material.getAlphaMode() == MaterialModelV2.AlphaMode.BLEND) {
                     require(board != null && board.blended(), "Only a board material whose .tres blends (glass) may blend");

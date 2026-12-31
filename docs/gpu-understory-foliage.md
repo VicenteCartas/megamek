@@ -58,7 +58,7 @@ jungle terrain.
 
 The three meshes share the same root and scale. Leaf cards use the same supplier
 maps at all levels. Their thresholds account for the number of overlapping sprays.
-Folded leaf geometry has explicit back faces.
+A leaf card is one face, drawn from both sides.
 
 ## Desert topology
 
