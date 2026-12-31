@@ -183,7 +183,6 @@ final class VulkanGameCheck {
                     source.refresh();
                 });
                 step = Step.SAVED;
-                modelDeadline = System.nanoTime() + 30_000_000_000L;
                 return;
             }
             var scene = frame.scene();
@@ -191,9 +190,12 @@ final class VulkanGameCheck {
                 throw new AssertionError("Lost the deployed unit");
             }
             if (session.units().modelsDrawn() != 2) {
-                // The first interactive installation streams the rigs. Once present, keep checking
-                // them on every frame through the edit and preset replacement.
-                if (step == Step.SAVED && System.nanoTime() < modelDeadline) { return; }
+                // The first interactive installation streams the rigs from the board's first frame on. Once present,
+                // keep checking them on every frame through the edit and preset replacement.
+                if (step == Step.SAVED) {
+                    if (modelDeadline == 0) { modelDeadline = System.nanoTime() + 30_000_000_000L; }
+                    if (System.nanoTime() < modelDeadline) { return; }
+                }
                 throw new AssertionError("Expected two identified Atlas rigs, got " + session.units().modelsDrawn());
             }
             var progress = session.input().battle().tuning.terrainRows().<Label>findActor("terrain-build-progress");
