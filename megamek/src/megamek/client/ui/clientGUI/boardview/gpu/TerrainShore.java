@@ -19,9 +19,9 @@ final class TerrainShore {
     static final String BEACH_MATERIAL = "beach-ground";
     /**
      * What a shore record is for, in its last component (terrain-beach.glsl): an edge of a beach holds its slope alone
-     * (-1, 0 or 1), one of the sandy floor's border adds this to it, and FLOOR marks the floor itself.
+     * (-1, 0 or 1), one of the sandy floor's border or of a wet hex's shore adds this to it, and FLOOR marks the floor.
      */
-    private static final int FLOOR = 2, FLOOR_EDGE = 4;
+    private static final int FLOOR = 2, FLOOR_EDGE = 4, WET_EDGE = 8;
 
     /** The tile itself when it holds open water that can cover a face; frozen, molten and dry tiles do not. */
     static BoardScene.Tile openWater(BoardScene.Tile tile) {
@@ -166,11 +166,12 @@ final class TerrainShore {
               || (land.surface() != BoardScene.Surface.GRASS && land.surface() != BoardScene.Surface.DIRT
               && land.surface() != BoardScene.Surface.TROPICAL && land.surface() != BoardScene.Surface.DESERT
               && land.groundCover().sand() == 0)) { return; }
+        int kind = BoardBiome.wet(BoardBiome.kind(land)) ? WET_EDGE : 0;
         for (int edge = 0; edge < 6; edge++) {
             BoardScene.Tile water = scene.neighbor(land, BoardGeometry.edgeDirection(edge));
             if (water == null || !sea.get(scene.index(water.coords())) || land.elevation() < water.elevation()
                   || land.elevation() > water.elevation() + 1) { continue; }
-            appendEdge(land, edge, water.elevation(), 0, edges);
+            appendEdge(land, edge, water.elevation(), kind, edges);
         }
     }
 

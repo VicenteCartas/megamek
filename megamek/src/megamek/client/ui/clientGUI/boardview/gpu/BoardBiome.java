@@ -43,6 +43,10 @@ final class BoardBiome {
               + .30f * BoardRelief.noise(px / 2 + 19, py / 2 - 7) + .15f * BoardRelief.noise(px / .65f, py / .65f);
     }
 
+    static boolean wet(BoardScene.Biome biome) {
+        return biome == BoardScene.Biome.MARSH || biome == BoardScene.Biome.QUICKSAND || biome == BoardScene.Biome.MUD;
+    }
+
     /** How fully ground at height {@code z} belongs to a biome floor at {@code floor}; banks and steps fade it out. */
     static float sameLevel(float z, float floor) {
         return 1 - BoardRelief.smooth((Math.abs(z - floor) / BoardRelief.metres(1) - .15f) / 1.1f);
@@ -71,8 +75,8 @@ final class BoardBiome {
      * answered alike, without being kept.
      */
     static final class Coverage {
-        /** A hex's centre, its biome ({@link #kind}) and, with one, its ground. */
-        private record Cell(float x, float y, BoardScene.Biome biome, float floor) { }
+        /** A hex's centre, its biome ({@link #kind}) and, with one, its ground; {@code liquid} also stands for no hex. */
+        private record Cell(float x, float y, BoardScene.Biome biome, float floor, boolean liquid) { }
 
         private static final int REACH = 3, SPAN = 2 * REACH + 1;
         private final BoardScene scene;
@@ -93,7 +97,8 @@ final class BoardBiome {
                 var tile = scene.tile(coords);
                 var biome = kind(tile);
                 cell = new Cell(BoardGeometry.centerX(coords), BoardGeometry.centerY(coords), biome,
-                      biome == BoardScene.Biome.NONE ? 0 : BoardGeometry.groundZ(tile));
+                      biome == BoardScene.Biome.NONE ? 0 : BoardGeometry.groundZ(tile),
+                      tile == null || GpuBiomeSurface.aqueous(tile));
                 if (near) { cells[i * SPAN + j] = cell; }
             }
             return cell;
@@ -105,12 +110,13 @@ final class BoardBiome {
             float width = BoardRelief.metres(marsh || tundra ? WET_EDGE_METRES : EDGE_METRES);
             float fieldWidth = BoardRelief.metres(EDGE_METRES);
             float metre = BoardRelief.metres(1);
-            float edgeNoise = tundra ? BoardRelief.noise(x / metre / 3.2f + 41, y / metre / 3.2f + 41) : 0;
+            float edgeNoise = marsh || tundra ? BoardRelief.noise(x / metre / 3.2f + 41, y / metre / 3.2f + 41) : 0;
             float down = 1.4f + (Math.max(3.6f, BoardGeometry.level() / metre * 1.4f) - 1.4f)
                   * BoardRelief.smooth((edgeNoise - .15f) / .7f);
             int col = (int) Math.floor(x / (BoardGeometry.width() * .75f));
             float sum = 0, covered = 0, wet = 0, field = 0, fieldSum = 0;
             float tundraTiles = 0, tundraAbove = 0, tundraBelow = 0;
+            float land = 0, swamp = 0;
             for (int dx = -1; dx <= 1; dx++) {
                 int cx = col + dx;
                 int row = (int) Math.floor(-y / BoardGeometry.height() - (cx & 1) * .5f);
@@ -122,6 +128,10 @@ final class BoardBiome {
                     sum += w;
                     fieldSum += fw;
                     var biome = cell.biome();
+                    if (marsh) {
+                        float near = 1 - BoardRelief.smooth((distance / metre + 8) / 16);
+                        if (wet(biome)) { swamp += near; } else if (!cell.liquid()) { land += near; }
+                    }
                     if (biome != BoardScene.Biome.NONE) {
                         float floor = cell.floor();
                         float sameLevel = sameLevel(z, floor);
@@ -135,7 +145,7 @@ final class BoardBiome {
                             } else { covered += w * sameLevel; }
                         }
                         if (biome == BoardScene.Biome.FIELD) { field += fw * sameLevel; }
-                        else if (biome != BoardScene.Biome.TUNDRA) { wet += w * sameLevel; }
+                        else if (wet(biome)) { wet += w * sameLevel; }
                     }
                 }
             }
@@ -146,7 +156,12 @@ final class BoardBiome {
             }
             // Match the ground shader's wet-bank reach and its cultivated-row priority in the same bounded stencil.
             if (marsh && wet > 0) {
-                result *= Math.min(3, sum / wet) * (1 - field / Math.max(fieldSum, .0001f));
+                // Between dry land and wet ground the nearer one wins, along an uneven border.
+                float share = land / (land + swamp + .05f);
+                share += share * (1 - share)
+                      * (2.4f * (BoardRelief.noise(x / metre / 9 + 5, y / metre / 9 + 5) - .5f) + 1.2f * (edgeNoise - .5f));
+                float dry = BoardRelief.smooth((share - .3f) / .5f);
+                result *= Math.min(3 * (1 - dry), sum / wet) * (1 - field / Math.max(fieldSum, .0001f));
             }
             return result;
         }

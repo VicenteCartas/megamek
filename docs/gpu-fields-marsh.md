@@ -55,6 +55,10 @@ saturation and pools are procedural combinations of those shared materials.
 
 Land-owned and water-owned banks evaluate the same coverage and slope gate.
 Emergent cover stops at the actual waterline rather than the original hex edge.
+Wet ground joins across water and banks with a 14 m wide blend. Between dry land and wet ground the nearer one wins
+instead, along an uneven border near the hex line (`terrainCoverage`, mirrored in `BoardBiome.Coverage`): six wet hexes
+would add up and leave a dry one between them only a round clearing a third of its width. A wet hex's shore has no beach:
+a dry neighbour's sand narrows to nothing towards it (`TerrainShore.appendBank`, `beachCover`).
 A wider soil/peat fringe reaches slope toes and downhill ground; pools require
 nearly level ground and retreat before a downhill lip. Crop rows and moss fade
 on steep faces. Adjacent wetlands at different elevations share peat over their

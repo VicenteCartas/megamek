@@ -69,6 +69,20 @@ class BoardShoreTest {
         assertEquals(4, beside[7], 1);
     }
 
+    @Test
+    void aMarshHasNoBeach() {
+        var center = BoardScenes.CENTER;
+        Coords marsh = center.translated(0, 3), dry = center.translated(3, 3);
+        var scene = BoardScenes.scene(c -> c.distance(center) <= 2 ? BoardScenes.tile(c, BoardScene.Surface.GRASS, 0, 1, 0)
+              : BoardScenes.tile(c, c.equals(marsh) ? BoardScene.Biome.MARSH : BoardScene.Biome.NONE, 0));
+        for (var at : List.of(marsh, dry)) {
+            var edges = new FloatArray();
+            TerrainShore.appendBank(scene, scene.tile(at), TerrainShore.openWaters(scene), edges);
+            assertEquals(4, edges.size, "One side at the water");
+            assertEquals(at.equals(marsh) ? 8 : 0, edges.items[3], 1, "The marsh's side is marked");
+        }
+    }
+
     private static float[] floor(BoardScene scene, Coords at, BitSet sea) {
         var edges = new FloatArray();
         TerrainShore.appendFloor(scene, scene.tile(at), sea, edges);

@@ -106,9 +106,32 @@ class BoardBiomeTest {
             var single = BoardScenes.scene(c -> BoardScenes.tile(c, c.equals(center) ? kind : BoardScene.Biome.NONE, 1));
             var p = BoardGeometry.center(center, 1);
             assertEquals(1, BoardBiome.coverage(single, kind, p.x, p.y, p.z), .00001);
+            // A marsh's border is uneven: aDryHexInASwampKeepsMostOfItsGround.
+            if (kind == BoardScene.Biome.MARSH) { continue; }
             p.lerp(BoardGeometry.center(center.translated(2), 1), .5f);
-            assertEquals(kind == BoardScene.Biome.MARSH ? 1 : .5,
-                  BoardBiome.coverage(single, kind, p.x, p.y, p.z), .00001);
+            assertEquals(.5, BoardBiome.coverage(single, kind, p.x, p.y, p.z), .00001);
+        }
+    }
+
+    @Test
+    void aDryHexInASwampKeepsMostOfItsGround() {
+        Coords center = new Coords(4, 4);
+        var scene = BoardScenes.scene(c -> BoardScenes.tile(c,
+              c.equals(center) ? BoardScene.Biome.NONE : BoardScene.Biome.MARSH, 1));
+        var middle = BoardGeometry.center(center, 1);
+        float dry = 0, points = 0;
+        for (float x = -.5f; x <= .5f; x += .02f) {
+            for (float y = -.5f; y <= .5f; y += .02f) {
+                float px = x * BoardGeometry.width(), py = y * BoardGeometry.height();
+                if (BoardBiome.hexDistance(Math.abs(px), Math.abs(py)) > 0) { continue; }
+                points++;
+                dry += 1 - BoardBiome.coverage(scene, BoardScene.Biome.MARSH, middle.x + px, middle.y + py, middle.z);
+            }
+        }
+        assertTrue(dry > .55f * points && dry < points, "Dry share " + dry / points);
+        for (int direction = 0; direction < 6; direction++) {
+            var next = BoardGeometry.center(center.translated(direction), 1);
+            assertEquals(1, BoardBiome.coverage(scene, BoardScene.Biome.MARSH, next.x, next.y, next.z), .00001);
         }
     }
 

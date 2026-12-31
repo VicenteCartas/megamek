@@ -96,6 +96,7 @@ void terrainCoverage(vec3 world, float edge, float waterLevel, float fineMix, ou
     // Keep this field independent of screen derivatives so vegetation can use it on the CPU as well.
     float tundraDown = mix(1.4, max(3.6, u_levelHeight / u_metre * 1.4), smoothstep(.15, .85, edgeNoise));
     float total = 0.0, fieldTotal = 0.0, fringeTotal = 0.0;
+    float land = 0.0, swamp = 0.0;
     // A field's border swings some metres either way of the hex line, as a plough turns.
     vec2 tilled = world.xy + 3.4 * (vec2(biomeNoise(world.xy / 17.0 - 23.0), biomeNoise(world.xy / 17.0 + 37.0)) - .5)
           + 1.3 * (vec2(edgeNoise, biomeNoise(world.xy / 2.6 - 11.0)) - .5);
@@ -121,7 +122,10 @@ void terrainCoverage(vec3 world, float edge, float waterLevel, float fineMix, ou
                 vec4 tile = boardHex(ivec2(x, y));
                 float level = tile.a * 255.0 - 64.0;
                 float z = level * u_levelHeight / u_metre;
-                int kind = int(tile.r * 255.0 + .5) & 15;
+                int kind = int(tile.r * 255.0 + .5) & 15, liquid = int(tile.g * 255.0 + .5) & 15;
+                float near = 1.0 - smoothstep(-8.0, 8.0, distance);
+                if (kind >= 2 && kind <= 4) swamp += near;
+                else if (liquid == 0) land += near;
                 float tw = float(kind == 5) * w;
                 float tundraReach = world.z < z ? tundraDown : 2.8 + edgeNoise * .8;
                 tundra += tw * (1.0 - smoothstep(.15, tundraReach, abs(world.z - z)));
@@ -139,7 +143,6 @@ void terrainCoverage(vec3 world, float edge, float waterLevel, float fineMix, ou
                 float wetWeight = dot(wet, vec3(1.0));
                 wetAbove += wetWeight * step(world.z + .15, z);
                 wetBelow += wetWeight * step(z + .15, world.z);
-                int liquid = int(tile.g * 255.0 + .5) & 15;
                 if (liquid != 0) {
                     float dz = level - world.z * u_metre / u_levelHeight;
                     channel += w * (1.0 - smoothstep(1.0, 1.5, abs(dz))) * vec3(1.0, dz, dz * dz);
@@ -162,6 +165,14 @@ void terrainCoverage(vec3 world, float edge, float waterLevel, float fineMix, ou
     float change = max(0.0, channel.x * channel.z - channel.y * channel.y);
     float stream = smoothstep(0.0, .0225, change / max(total * total, .0001));
     fringe.yzw = max(fringe.yzw, wetTiles / max(total, .0001) * max(connected, stream));
+    // The broad edge joins wet ground across water and banks. Between dry land and wet ground the nearer one wins, along
+    // an uneven border, or the wet hexes round a single dry one would add up and leave it a small round clearing.
+    // BoardBiome.Coverage does the same.
+    float share = land / (land + swamp + .05);
+    float dry = smoothstep(.3, .8, share + share * (1.0 - share)
+          * (2.4 * (biomeNoise(world.xy / 9.0 + 5.0) - .5) + 1.2 * (edgeNoise - .5)));
+    cover.yzw *= 1.0 - dry;
+    fringe.yzw *= 1.0 - dry;
     liquids /= max(dot(liquids, vec4(1.0)), .0001);
 }
 
