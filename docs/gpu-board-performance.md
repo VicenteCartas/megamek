@@ -599,6 +599,36 @@ RTX 4070 Laptop, 3840x2160, Medium, `16x17 Heavy Forest 1`, graphics time per fr
 Edges flicker slightly more in motion: 15.5 instead of 14.2 % of the pixels in a forest jump strongly for a single frame in a turn, 18.3 instead of
 17.0 % in a pan.
 
+## Models read their placement from a buffer (2026-12-31)
+
+Every placed model, tree and stone has a record of four vectors: place, turn, wind and hex (`InstancePass`). They used to be per-instance vertex
+attributes. Intel's guide for the Iris Xe says its vertex cache does not keep those, so the chip fetched all four again for every vertex. The vertex
+stages of the models and plants, in color and in the depth pass, now read them from a storage buffer at `gl_InstanceIndex` (`INSTANCE_RECORDS` in
+`mesh.vert`, baked as `record-*.vert`). Vertices stay attributes: read from a buffer as well, they lost the gain.
+
+`VulkanSpirv.models` picks the stage. A card that cannot start an indirect draw at a given instance (`drawIndirectFirstInstance`) keeps the
+attributes, as does `-PexplicitOffsets=true`. `VulkanMeshPass` sees which it got by the descriptor set the stage reads. The culled draws read the
+visible records, the editor's side view the source records (`VulkanIndexedBatch.bindSource`). Shadows, distant tree pictures, roads, water, ice,
+soil and units still use attributes.
+
+Graphics time per frame at rest in ms, Medium, two runs each by turns:
+
+| View | Iris Xe, 1920x1080, before | After | RTX 4070 Laptop, 3840x2160, before | After |
+| --- | ---: | ---: | ---: | ---: |
+| `16x17 Heavy Forest 1`, whole board | 32.4, 30.6 | 21.2, 17.7 | 4.7, 4.7 | 4.7, 4.7 |
+| `16x17 Heavy Forest 1`, 18 hexes across | 38.1, 31.6 | 27.9, 21.5 | 6.6, 6.7 | 6.7, 6.6 |
+| `48x48.board`, whole board | 55.4, 54.7 | 43.9, 43.7 | 7.3, 7.2 | 7.3, 7.2 |
+| `48x48.board`, 18 hexes across | 46.0, 41.2 | 42.1, 35.6 | 8.3, 8.2 | 8.2, 8.2 |
+| `16x17 Industrial Park 1`, whole board | 14.3 | 13.1, 13.3 | | |
+| `16x17 Industrial Park 1`, 18 hexes across | 16.6 | 17.4, 18.2 | | |
+
+The industrial park has few plants and stays level: its soil, which did not change, moved as much as the total. The Iris Xe's clock wanders, so its
+runs differ by up to a quarter; the order never changed on the other two boards. Other programs used the processor meanwhile.
+
+The pictures are the same as before on both cards, compared on a forest and an industrial park, and on the RTX 4070 also on a swamp and a crystal
+board. Two runs of one build already differ in a few pixels (up to 91 of 3.7 million in a forest on the Iris Xe), as do the two builds. The side
+view is identical.
+
 ## Full-screen passes in Vulkan (2026-12-28)
 
 At 3840x2160 a full-screen pass costs even where it changes nothing. Sun shafts are walked at a quarter of the width and height and blended by depth,

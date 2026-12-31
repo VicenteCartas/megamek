@@ -24,6 +24,9 @@ import org.megamek.render.vulkan.VulkanInstancePass.Slice;
 public final class VulkanIndexedBatch implements AutoCloseable {
     private static final int USAGE = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
           | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    /** What reads the source records: the cull and direct draws. */
+    private static final int RECORD_STAGES = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT
+          | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
     static final int MESH_USAGE = USAGE | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     private static final int VERTEX_FLOATS = 16;
     private static final int VERTEX_BYTES = VERTEX_FLOATS * Float.BYTES;
@@ -38,7 +41,7 @@ public final class VulkanIndexedBatch implements AutoCloseable {
     private final VulkanInstancePass visibility;
     private final VulkanWireframe wire;
     private final long[] pages;
-    private long descriptor, wireDescriptor;
+    private long descriptor, wireDescriptor, records;
     private final Layout layout;
     private final int count, boundVectors, vertexCount, indexCount;
     private final int[] firstInstances, offsets;
@@ -308,7 +311,7 @@ public final class VulkanIndexedBatch implements AutoCloseable {
         if (count == 0) { return; }
         reserveUpdates(Math.max(layout.runs - layout.source, layout.commands - layout.spheres));
         updateBarrier(cmd, arena, layout.source, layout.commands - layout.source,
-              VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+              VK_PIPELINE_STAGE_TRANSFER_BIT | RECORD_STAGES,
               VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT,
               VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     }
@@ -385,8 +388,7 @@ public final class VulkanIndexedBatch implements AutoCloseable {
         if (count == 0) { return; }
         updateBarrier(cmd, arena, layout.source, layout.commands - layout.source,
               VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+              RECORD_STAGES, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
     }
 
     static void updateBarrier(VkCommandBuffer cmd, VulkanBuffer buffer, int offset, int bytes, int from, int sourceAccess,
@@ -489,6 +491,11 @@ public final class VulkanIndexedBatch implements AutoCloseable {
         mesh.drawOverlay(cmd, first, length, baseVertex, parameters);
     }
 
+    /** Before {@link #drawSource} with a pass that reads its records itself. */
+    public void bindSource(VkCommandBuffer cmd, VulkanMeshPass mesh) {
+        if (mesh.readsRecords() && count > 0) { mesh.bindRecords(cmd, descriptor); }
+    }
+
     /**
      * Draw an indexed range once with its source instance, independent of the last cull.
      * Bind the indexed mesh pipeline first. Uploads, endUpdates and updateVertices publish to vertex input.
@@ -498,12 +505,11 @@ public final class VulkanIndexedBatch implements AutoCloseable {
         Objects.checkIndex(firstInstance, firstInstances[count]);
         Objects.checkIndex(baseVertex, vertexCount);
         if (indexCount == 0) { return; }
-        long source = sourceOffset(firstInstance);
         long buffer = meshData.handle();
         try (var stack = MemoryStack.stackPush()) {
-            vkCmdBindVertexBuffers(cmd, 0, stack.longs(buffer, arena.handle()), stack.longs(0, source));
+            vkCmdBindVertexBuffers(cmd, 0, stack.longs(buffer, arena.handle()), stack.longs(0, layout.source));
             vkCmdBindIndexBuffer(cmd, buffer, layout.indices, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(cmd, indexCount, 1, firstIndex, baseVertex, 0);
+            vkCmdDrawIndexed(cmd, indexCount, 1, firstIndex, baseVertex, firstInstance);
         }
     }
 
@@ -528,6 +534,13 @@ public final class VulkanIndexedBatch implements AutoCloseable {
         if (mesh.wireframe()) { throw new IllegalArgumentException("Expected indexed pass"); }
         Objects.checkFromIndexSize(first, length, count);
         if (length == 0) { return 0; }
+        if (mesh.readsRecords()) {
+            if (offsets != null) { throw new IllegalStateException("These commands do not carry their first instance"); }
+            if (records == 0) {
+                records = visibility.vertices(new Slice(arena.handle(), layout.visible, layout.size - layout.visible));
+            }
+            mesh.bindRecords(cmd, records);
+        }
         return mesh.draw(cmd, arena.handle(), meshData.handle(), layout.indices, layout.visible, layout.commands, first,
               first + length, offsets);
     }
@@ -543,6 +556,10 @@ public final class VulkanIndexedBatch implements AutoCloseable {
         if (wireDescriptor != 0) {
             visibility.release(wireDescriptor);
             wireDescriptor = 0;
+        }
+        if (records != 0) {
+            visibility.release(records);
+            records = 0;
         }
         if (descriptor != 0) {
             visibility.release(descriptor);

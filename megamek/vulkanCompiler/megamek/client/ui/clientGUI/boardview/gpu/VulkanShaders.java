@@ -14,6 +14,9 @@ import org.megamek.render.vulkan.tools.SpirvCompiler;
 
 /** Build-time compiler. Use the shipped placement source, independent of any local editor overrides. */
 public final class VulkanShaders {
+    /** Before the name of a model vertex stage that reads its instance records from a buffer (VulkanSpirv.models). */
+    private static final String RECORDS = "record-";
+
     private VulkanShaders() { }
 
     private static String placement() throws IOException {
@@ -68,6 +71,10 @@ public final class VulkanShaders {
         if (file.startsWith("early-")) {
             file = file.substring("early-".length());
             prefix += "#define EARLY_DEPTH\n";
+        }
+        if (file.startsWith(RECORDS)) {
+            file = file.substring(RECORDS.length());
+            prefix += "#define INSTANCE_RECORDS\n";
         }
         boolean crystal = file.startsWith("crystal.");
         if (crystal) {
@@ -363,6 +370,7 @@ public final class VulkanShaders {
                 compiler.compile("depth-" + stage, stage.endsWith(".vert") ? shaderc_vertex_shader : shaderc_fragment_shader,
                       mesh(stage, stage.startsWith("mesh."), true));
             }
+            compiler.compile(RECORDS + "depth-mesh.vert", shaderc_vertex_shader, mesh(RECORDS + "mesh.vert", true, true));
             compiler.compile("sky-volume", shaderc_compute_shader, read("sky-volume.glsl"));
             String cloud = "#define LIVE_WIDTH 256.0\n#define LIVE_DEPTH 152.0\n#define MOMENT_SIDE 960\n"
                   + read("smoke-cloud.glsl");
@@ -516,7 +524,8 @@ public final class VulkanShaders {
                 compiler.compile(name + ".vert", shaderc_vertex_shader, mesh("mesh.vert", shadow));
                 compiler.compile(name + ".frag", shaderc_fragment_shader, mesh("mesh.frag", shadow));
             }
-            for (String name : new String[] { "crystal.vert", "crystal.frag", "early-mesh.frag", "early-crystal.frag",
+            for (String name : new String[] { RECORDS + "mesh.vert", RECORDS + "crystal.vert", "crystal.vert",
+                         "crystal.frag", "early-mesh.frag", "early-crystal.frag",
                   "impostor.vert", "impostor.frag",
                   "transmission.vert", "transmission.frag", "ice.vert", "ice.frag", "ice-coat.frag",
                   "water.vert", "water.frag", "magma.vert", "magma.frag", "eid.vert", "eid.frag",

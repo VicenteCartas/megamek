@@ -17,6 +17,14 @@ final class VulkanSpirv {
 
     static synchronized void reload() { STAGES.clear(); }
 
+    /**
+     * A vertex stage of the board's models. It reads the instance records itself where each command of a draw can carry
+     * its first instance; without that ({@code offsets}, or by the card) they are vertex attributes.
+     */
+    static ByteBuffer models(VulkanDevice gpu, boolean offsets, String name) throws IOException {
+        return shader(offsets || !gpu.indirectFirstInstance() ? name : "record-" + name);
+    }
+
     static synchronized ByteBuffer shader(String name) throws IOException {
         var bytes = STAGES.get(name);
         if (bytes == null) {

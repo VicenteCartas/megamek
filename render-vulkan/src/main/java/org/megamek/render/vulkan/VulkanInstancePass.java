@@ -40,15 +40,7 @@ public final class VulkanInstancePass implements AutoCloseable {
             vkGetPhysicalDeviceProperties(device.getPhysicalDevice(), properties);
             alignment = properties.limits().minStorageBufferOffsetAlignment();
             maxRange = Integer.toUnsignedLong(properties.limits().maxStorageBufferRange());
-            var bindings = VkDescriptorSetLayoutBinding.calloc(STORAGE_COUNT, stack);
-            for (int i = 0; i < STORAGE_COUNT; i++) {
-                bindings.get(i).binding(SLOTS[i]).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                      .descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT
-                            | (SLOTS[i] == InstancePass.SOURCE ? VK_SHADER_STAGE_VERTEX_BIT : 0));
-            }
-            check(vkCreateDescriptorSetLayout(device, VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default()
-                  .pBindings(bindings), null, result), "Create instance descriptor layout");
-            setLayout = result.get(0);
+            setLayout = createLayout(device);
 
             var sizes = VkDescriptorPoolSize.calloc(1, stack).type(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
                   .descriptorCount(Math.multiplyExact(STORAGE_COUNT, sets));
@@ -70,7 +62,25 @@ public final class VulkanInstancePass implements AutoCloseable {
         }
     }
 
-    /** The wireframe vertex shader reads just the source binding, pointing at the current vertex page. */
+    static long createLayout(VkDevice device) {
+        try (var stack = MemoryStack.stackPush()) {
+            var result = stack.mallocLong(1);
+            var bindings = VkDescriptorSetLayoutBinding.calloc(STORAGE_COUNT, stack);
+            for (int i = 0; i < STORAGE_COUNT; i++) {
+                bindings.get(i).binding(SLOTS[i]).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                      .descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT
+                            | (SLOTS[i] == InstancePass.SOURCE ? VK_SHADER_STAGE_VERTEX_BIT : 0));
+            }
+            check(vkCreateDescriptorSetLayout(device, VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default()
+                  .pBindings(bindings), null, result), "Create instance descriptor layout");
+            return result.get(0);
+        }
+    }
+
+    /**
+     * A vertex shader reads just the source binding: the wireframe's points at the current vertex page, a mesh's at
+     * its instance records.
+     */
     public long vertexLayout() { return setLayout; }
 
     long vertices(Slice page) { return allocate(page); }
@@ -184,7 +194,8 @@ public final class VulkanInstancePass implements AutoCloseable {
             var barrier = VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
                   .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
-                  | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, barrier, null, null);
+                  | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, barrier, null, null);
         }
     }
 
@@ -192,10 +203,10 @@ public final class VulkanInstancePass implements AutoCloseable {
     public static void beforeDraw(VkCommandBuffer cmd) {
         try (var stack = MemoryStack.stackPush()) {
             var barrier = VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
-                  .dstAccessMask(VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT
+                  .dstAccessMask(VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDEX_READ_BIT
                         | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                  VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, barrier, null, null);
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT
+                  | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, barrier, null, null);
         }
     }
 

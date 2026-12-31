@@ -27,6 +27,8 @@ public final class VulkanMeshPass implements AutoCloseable {
      * including equal-depth ties for picking.
      */
     private static final int PREPASS_BIAS = -4;
+    /** The descriptor set in which a vertex stage reads the instance records itself, instead of as vertex attributes. */
+    private static final int RECORDS = 2;
     private static final int PUSH_STAGES = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     private final VkDevice device;
     private final int limit;
@@ -36,7 +38,7 @@ public final class VulkanMeshPass implements AutoCloseable {
         TRANSMISSION, TRANSLUCENT, OVERLAY, FRAGMENTS
     }
     private final IdentityHashMap<VkCommandBuffer, Pieces> fragments;
-    private final boolean wireframe, template, overlay, units, receiver, rated;
+    private final boolean wireframe, template, overlay, units, receiver, rated, records;
     private long layout, pipeline;
     private final VulkanTarget pipelineTarget;
     private Program reusable;
@@ -137,17 +139,36 @@ public final class VulkanMeshPass implements AutoCloseable {
     }
 
     public static long rigidLayout(VulkanDevice gpu, VulkanMaterials textures) {
-        return createLayout(gpu.handle(), textures, textures.occlusionLayout());
+        return createLayout(gpu.handle(), textures, textures.occlusionLayout(), false);
     }
 
-    private static long createLayout(VkDevice device, VulkanMaterials textures, long set1Layout) {
+    /** Whether SPIR-V decorates anything with {@link #RECORDS}. Decorations stand before the first function. */
+    private static boolean readsRecords(ByteBuffer code) {
+        final int header = 5 * Integer.BYTES, function = 54, decorate = 71, descriptorSet = 34;
+        for (int at = code.position() + header; at < code.limit(); at += (code.getInt(at) >>> 16) * Integer.BYTES) {
+            int operation = code.getInt(at) & 0xffff;
+            if (operation == function) { break; }
+            if (operation == decorate && code.getInt(at + 8) == descriptorSet && code.getInt(at + 12) == RECORDS) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static long createLayout(VkDevice device, VulkanMaterials textures, long set1Layout, boolean records) {
+        // Nothing reads a set layout again once a pipeline layout is made of it.
+        long recordLayout = records ? VulkanInstancePass.createLayout(device) : 0;
         try (var stack = MemoryStack.stackPush()) {
             var result = stack.mallocLong(1);
             var range = VkPushConstantRange.calloc(1, stack).stageFlags(PUSH_STAGES).size(CAMERA_BYTES);
-            var sets = set1Layout == 0 ? stack.longs(textures.layout()) : stack.longs(textures.layout(), set1Layout);
+            var sets = records ? stack.longs(textures.layout(),
+                  set1Layout == 0 ? textures.occlusionLayout() : set1Layout, recordLayout)
+                  : set1Layout == 0 ? stack.longs(textures.layout()) : stack.longs(textures.layout(), set1Layout);
             check(vkCreatePipelineLayout(device, VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
                   .pSetLayouts(sets).pPushConstantRanges(range), null, result), "Create mesh layout");
             return result.get(0);
+        } finally {
+            vkDestroyDescriptorSetLayout(device, recordLayout, null);
         }
     }
 
@@ -233,6 +254,15 @@ public final class VulkanMeshPass implements AutoCloseable {
 
     boolean wireframe() { return wireframe; }
 
+    boolean readsRecords() { return records; }
+
+    /** After {@link #bind}, for a pass that reads its records itself. */
+    void bindRecords(VkCommandBuffer cmd, long set) {
+        try (var stack = MemoryStack.stackPush()) {
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, RECORDS, stack.longs(set), null);
+        }
+    }
+
     private VulkanMeshPass(VulkanDevice gpu, long cache, long renderPass, VulkanMaterials textures,
           ByteBuffer vertex, ByteBuffer fragment, boolean depthOnly, long set1Layout, Input input, int... constants) {
         this(gpu, cache, renderPass, textures, 0, vertex, fragment, depthOnly, set1Layout, input, constants);
@@ -250,6 +280,7 @@ public final class VulkanMeshPass implements AutoCloseable {
               && (input == Input.MESH || input == Input.PRIMED
               || input == Input.COVERAGE || input == Input.RIGID);
         rated = input == Input.RIGID && gpu.shadingRates();
+        records = readsRecords(vertex);
         // Only target-owned passes and fixed material/receiver layouts. External sets can change independently.
         pipelineTarget = !depthOnly && set1Layout == 0 && textures.pipelineTarget != null
               && textures.pipelineTarget.ownsMeshPass(gpu, renderPass)
@@ -267,7 +298,7 @@ public final class VulkanMeshPass implements AutoCloseable {
                 return;
             }
         }
-        layout = finishedLayout == 0 ? createLayout(device, textures, set1Layout) : finishedLayout;
+        layout = finishedLayout == 0 ? createLayout(device, textures, set1Layout, records) : finishedLayout;
         try (var stack = MemoryStack.stackPush()) {
             boolean solidDepth = depthOnly && input == Input.UNIT;
             var bindings = VkVertexInputBindingDescription.calloc(2, stack);
@@ -294,6 +325,10 @@ public final class VulkanMeshPass implements AutoCloseable {
             if (extra) {
                 attributes.get(instance + 3).binding(1).location(13).offset(32).format(VK_FORMAT_R32G32B32A32_SFLOAT);
             }
+            if (records) {
+                bindings.limit(1);
+                attributes.limit(instance);
+            }
             if (overlay) {
                 bindings.limit(1);
                 attributes.limit(2);
@@ -314,9 +349,10 @@ public final class VulkanMeshPass implements AutoCloseable {
                 for (int i = 0; i < 4; i++) { attributes.get(i + 1).set(attributes.get(instance + i)); }
                 attributes.limit(5);
             } else if (depthOnly) {
-                // Depth passes omit normals but still need the per-instance deformation record.
-                attributes.get(1).set(attributes.get(8));
-                attributes.limit(8);
+                // Depth passes omit normals.
+                int last = attributes.limit() - 1;
+                attributes.get(1).set(attributes.get(last));
+                attributes.limit(last);
             }
             var inputs = VkPipelineVertexInputStateCreateInfo.calloc(stack).sType$Default()
                   .pVertexBindingDescriptions(bindings).pVertexAttributeDescriptions(attributes);

@@ -3,8 +3,15 @@ layout(location=0) in vec3 position;
 layout(location=2) in vec2 uv;
 layout(location=3) in vec4 color;
 layout(location=4) in vec4 material;
+#ifdef INSTANCE_RECORDS
+// Intel's chips fetch instance attributes again for every vertex. These are the same four vectors of InstancePass.
+layout(std430, set=2, binding=0) readonly buffer Records { vec4 records[]; };
+vec4 place, turn, crownWavesData, recordData;
+#else
 layout(location=14) in vec4 place;
 layout(location=15) in vec4 turn;
+layout(location=12) in vec4 recordData;
+#endif
 layout(location=2) out vec2 texCoord;
 layout(location=3) out vec4 tint;
 layout(location=4) flat out vec4 surface;
@@ -16,7 +23,6 @@ layout(location=10) flat out vec4 crystalFrame;
 layout(location=8) out vec4 bankProfile;
 layout(location=10) out vec4 lowerCover;
 #endif
-layout(location=12) in vec4 recordData;
 #ifdef CAMERA_DEPTH
 layout(location=7) flat out float v_levelDissolve;
 #elif !defined(SHADOW_PASS)
@@ -34,7 +40,9 @@ layout(location=10) flat out vec2 stoneTurn;
 #endif
 #if !defined(SOIL_PASS) && !defined(LIQUID_PASS)
 #define CROWN_WIND
+#ifndef INSTANCE_RECORDS
 layout(location=13) in vec4 crownWavesData;
+#endif
 // The triangles this pipeline draws: 0 for all, 1 for the solid ones of settled instances, 2 for the rest: cutouts,
 // open sky and both levels of a dissolve. Their holes rule out a depth write before the fragment stage.
 layout(constant_id=2) const int share = 0;
@@ -45,6 +53,13 @@ layout(location=12) flat out vec2 structure;
 INSTANCE_PLACE
 invariant gl_Position;
 void main() {
+#ifdef INSTANCE_RECORDS
+    int first = 4 * gl_InstanceIndex;
+    place = records[first];
+    turn = records[first + 1];
+    crownWavesData = records[first + 2];
+    recordData = records[first + 3];
+#endif
 #ifdef CROWN_WIND
     if (share != 0) {
         bool holes = turn.w != 0.0 || material.w >= 0.0 && (material.z != 0.0 || material.y == -10.0);

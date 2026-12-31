@@ -308,7 +308,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                   dynamic || revision.falls().present());
             var vertex = shader("mesh.vert");
             boolean crystals = revision.textures().crystals();
-            var modelVertex = crystals ? shader("crystal.vert") : vertex;
+            var modelVertex = VulkanSpirv.models(gpu, offsets, crystals ? "crystal.vert" : "mesh.vert");
             var fragment = shader(crystals ? "crystal.frag" : "mesh.frag");
             var early = shader(crystals ? "early-crystal.frag" : "early-mesh.frag");
             int foliageRange = revision.treeSurfaceTable() ? FOLIAGE : PLAIN_FOLIAGE;
@@ -335,7 +335,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
             }
             try (var ignored = TerrainSettings.use(revision.picking().settings());
                   var visibility = new VulkanInstancePass(gpu.handle(), cache.handle(),
-                        3 + revision.batch().wire().pages() + (dynamic ? VulkanMaterials.EXTRA_UNIT_PAGES : 0),
+                        4 + revision.batch().wire().pages() + (dynamic ? VulkanMaterials.EXTRA_UNIT_PAGES : 0),
                         shader("compact"), shader("cull"));
                   var wake = refractive && dynamic ? new VulkanWake(gpu, cache.handle(), revision, assets.wake) : null;
                   var units = new VulkanUnits(revision.picking(), ui.unitDisplayMode(), assets.models,
@@ -408,7 +408,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                               glass, edges, paneEdges, new VulkanBoardRenderer.Actors(units, tokens, ghost, unitDepth),
                               shadow, depth, solidShadow, background, filters, weather, effects ? combat : null, damage),
                         offsets, retain ? assets.geometry : null)) {
-                board.prepareDepth(target.depthPass());
+                board.prepareDepth(target.depthPass(), offsets);
                 if (dynamic) { units.casualtyPass(gpu, cache.handle(), target, materials); }
                 target.releaseUnusedPipelines();
                 if (retain) {

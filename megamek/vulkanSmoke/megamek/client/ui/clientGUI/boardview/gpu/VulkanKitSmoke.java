@@ -43,7 +43,7 @@ public final class VulkanKitSmoke {
         }
         var light = VulkanCamera.illumination(BoardAtmosphere.lighting(BoardAtmosphere.DEFAULTS), BoardAtmosphere.DEFAULTS);
         long packed = System.nanoTime();
-        boolean show = Boolean.getBoolean("showWindow");
+        boolean show = Boolean.getBoolean("showWindow"), offsets = Boolean.getBoolean("explicitOffsets");
         try (var window = present ? VulkanWindow.standalone("MegaMek kits", WIDTH, HEIGHT, show) : null;
               var gpu = present ? window.openDevice(filter) : VulkanDevice.open(filter);
               var cache = new VulkanPipelineCache(gpu, Path.of("cache"));
@@ -54,12 +54,12 @@ public final class VulkanKitSmoke {
               var openSky = new VulkanSkyVisibility(gpu);
               var materials = new VulkanMaterials(gpu, textures.layout(), shadow,
                     new VulkanMaterials.Sky(openSky, new float[8]), textures.surfaceData());
-              var compute = new VulkanInstancePass(gpu.handle(), cache.handle(), 2,
+              var compute = new VulkanInstancePass(gpu.handle(), cache.handle(), 4,
                     shader("compact"), shader("cull"));
               var structures = new VulkanMeshPass(gpu, cache.handle(), target.renderPass(), materials,
-                    shader("mesh.vert"), shader("mesh.frag"), false);
+                    VulkanSpirv.models(gpu, offsets, "mesh.vert"), shader("mesh.frag"), false);
               var foliage = VulkanMeshPass.specialized(gpu, cache.handle(), target.renderPass(), materials,
-                    shader("mesh.vert"), shader("mesh.frag"), 1);
+                    VulkanSpirv.models(gpu, offsets, "mesh.vert"), shader("mesh.frag"), 1);
               var depth = new VulkanMeshPass(gpu, cache.handle(), shadow.renderPass(), materials,
                     shader("shadow.vert"), shader("shadow.frag"), true);
               var swapchain = present ? new VulkanSwapchain(gpu) : null;
@@ -69,7 +69,6 @@ public final class VulkanKitSmoke {
                     VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
             materials.parameters(new float[0], BoardGeometry.width(), BoardGeometry.level(), light,
                   BoardRelief.metres(1), -1, null);
-            boolean offsets = Boolean.getBoolean("explicitOffsets");
             System.out.printf("%s, firstInstance %s, indirect limit %d, pipeline cache loaded %s, saved %s%n",
                   gpu.name(), gpu.indirectFirstInstance(), gpu.indirectLimit(), cache.loaded(), cache.save());
             System.out.printf("Kit preparation ms: geometry %.1f, textures %.1f (%d layers, %d staging bytes)%n",
@@ -270,8 +269,8 @@ public final class VulkanKitSmoke {
         var cmd = commands.begin();
         target.begin(cmd);
         mesh.bind(cmd, WIDTH, HEIGHT, view.camera);
-        view.drawVisible(cmd, current);
-        if (old != null) { previous.drawVisible(cmd, old); }
+        view.drawVisible(cmd, current, mesh);
+        if (old != null) { previous.drawVisible(cmd, old, mesh); }
         target.end(cmd);
         read(cmd, target, reference, commands);
         KitPixels.verify(label, WIDTH, HEIGHT, readback.mapped(), reference.mapped(), view.objects, output);

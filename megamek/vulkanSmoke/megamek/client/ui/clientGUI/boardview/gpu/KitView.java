@@ -7,6 +7,7 @@ import org.megamek.render.math.Vector3;
 import org.megamek.render.vulkan.VulkanDevice;
 import org.megamek.render.vulkan.VulkanIndexedBatch;
 import org.megamek.render.vulkan.VulkanInstancePass;
+import org.megamek.render.vulkan.VulkanMeshPass;
 import org.megamek.render.vulkan.VulkanUploads;
 
 /** Deterministic board-camera views and a known set of visible instances. */
@@ -97,7 +98,8 @@ final class KitView {
     }
 
     /** Draw only the known visible source records. Each row starts with one rejected instance. */
-    void drawVisible(VkCommandBuffer cmd, VulkanIndexedBatch batch) {
+    void drawVisible(VkCommandBuffer cmd, VulkanIndexedBatch batch, VulkanMeshPass mesh) {
+        batch.bindSource(cmd, mesh);
         for (int i = 0; i < objects; i++) {
             batch.drawSource(cmd, 0, indices.length, i + 1 + i / columns, 0);
         }

@@ -1177,17 +1177,22 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     }
 
     /** Link the depth passes of the installed models for the target's depth pass. */
-    void prepareDepth(long pass) throws IOException {
+    void prepareDepth(long pass, boolean offsets) throws IOException {
         if (hasSpaceTiles || meshDraws == 0) { return; }
-        solidDepth = VulkanMeshPass.prepass(gpu, filters.cache(), pass, materials, shader("depth-mesh.vert"), null,
+        var vertex = VulkanSpirv.models(gpu, offsets, "depth-mesh.vert");
+        solidDepth = VulkanMeshPass.prepass(gpu, filters.cache(), pass, materials, vertex, null,
               0, 0, VulkanBoardSession.SOLID);
-        holeDepth = depthPipeline(pass, "mesh", 0, 0, VulkanBoardSession.HOLES);
+        holeDepth = VulkanMeshPass.prepass(gpu, filters.cache(), pass, materials, vertex, shader("depth-mesh.frag"),
+              0, 0, VulkanBoardSession.HOLES);
         if (foliage != null) {
             plantDepth = VulkanMeshPass.exactDepth(gpu, filters.cache(), pass, materials,
-                  shader("depth-mesh.vert"), shader("depth-mesh.frag"));
+                  vertex, shader("depth-mesh.frag"));
             leaves = primedLeaves.get();
         }
-        if (impostors != null) { impostorDepth = depthPipeline(pass, "impostor"); }
+        if (impostors != null) {
+            impostorDepth = VulkanMeshPass.prepass(gpu, filters.cache(), pass, materials,
+                  shader("depth-impostor.vert"), shader("depth-impostor.frag"));
+        }
         prepareOcclusion();
     }
 
@@ -1196,11 +1201,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         if (occlusion == null && solidDepth != null && switches.on(BoardSwitch.AMBIENT_OCCLUSION)) {
             occlusion = filters.shadows().ambient(gpu, filters.cache());
         }
-    }
-
-    private VulkanMeshPass depthPipeline(long pass, String name, int... constants) throws IOException {
-        return VulkanMeshPass.prepass(gpu, filters.cache(), pass, materials,
-              shader("depth-" + name + ".vert"), shader("depth-" + name + ".frag"), constants);
     }
 
     // Detect subpixel radii before allocating images or recording the pre-pass for a distant board.
@@ -1328,12 +1328,12 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         System.arraycopy(camera.camera, 19, view, 19, 13);
         target.begin(cmd, .035f, .055f, .062f);
         if (cover != null && cover.hasSoil()) { cover.bindSoil(cmd, target, view); }
-        else { mesh.bind(cmd, width, height, view); }
+        else { bindSource(cmd, mesh, width, height, view); }
         cut.draw(cmd, batch, 0, firstRoad);
-        mesh.bind(cmd, width, height, view);
+        bindSource(cmd, mesh, width, height, view);
         cut.draw(cmd, batch, afterRoad, trees.firstDraw());
         if (foliage != null) {
-            foliage.bind(cmd, width, height, view);
+            bindSource(cmd, foliage, width, height, view);
             cut.draw(cmd, batch, trees.firstDraw(), meshDraws);
         }
         if (roads != null) {
@@ -1371,6 +1371,11 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
             cut.draw(cmd, batch, transparent, totalDraws);
             target.end(cmd);
         }
+    }
+
+    private void bindSource(VkCommandBuffer cmd, VulkanMeshPass pass, int width, int height, float[] view) {
+        pass.bind(cmd, width, height, view);
+        batch.bindSource(cmd, pass);
     }
 
     /** Opaque faces hide edges behind them. Glass contributes only its edges after the solid shell. */
