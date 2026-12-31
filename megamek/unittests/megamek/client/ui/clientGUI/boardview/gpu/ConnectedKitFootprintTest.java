@@ -67,6 +67,34 @@ class ConnectedKitFootprintTest {
         assertTrue(hit.x < hit.y, "Balcony opens into the adjacent window at " + hit);
     }
 
+    @Test
+    void aSquareRoofsEquipmentStandsAlongItsWalls() {
+        for (String weight : List.of("medium", "heavy", "hard", "castle-brian")) {
+            var kit = GpuBuilding.kit("buildings/standard/building-" + weight + "-square");
+            int north = 0, east = 0;
+            for (long seed = 0; seed < 12; seed++) {
+                var equipment = ConnectedKit.placements(kit, 0, 2, new int[6], 0, seed).stream()
+                      .filter(placement -> placement.node().contains("-fit-")).toList();
+                assertEquals(1, equipment.size());
+                var faces = triangles(kit, 0, equipment);
+                double along = 0, upright = 0;
+                for (int i = 0; i < faces.size(); i += 3) {
+                    var normal = faces.get(i + 1).cpy().sub(faces.get(i)).crs(faces.get(i + 2).cpy().sub(faces.get(i)));
+                    double area = Math.hypot(normal.x, normal.y);
+                    if (area < 3 * Math.abs(normal.z)) { continue; }
+                    upright += area;
+                    if (Math.min(Math.abs(normal.x), Math.abs(normal.y)) < .02 * area) { along += area; }
+                }
+                assertTrue(along > .6 * upright, weight + " " + equipment.getFirst().node() + " " + along / upright);
+                // Its two rows stand on either side of a clear strip, which runs the way they do.
+                double clearX = faces.stream().mapToDouble(at -> Math.abs(at.x)).min().orElseThrow();
+                double clearY = faces.stream().mapToDouble(at -> Math.abs(at.y)).min().orElseThrow();
+                if (clearX > clearY) { north++; } else { east++; }
+            }
+            assertTrue(north > 0 && east > 0, weight + " runs both ways: " + north + " and " + east);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = { 4, 9 })
     void raisedStoreysKeepTheirConnectedFootprint(int height) {

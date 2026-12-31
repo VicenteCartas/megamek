@@ -150,7 +150,8 @@ whole: `RoofPlan.lay` finds the hexes whose roofs stand level, the way of their 
 it, in each the longest run its way for the main feature and the rows beside it two by two in patches, what stands on
 one between its two rows, one in three bare, alike from each hex; the renderer keeps the result by hex while it
 builds. Every piece lies on its own hex, so a hex that falls (`VulkanFalls`, before any new terrain) changes nothing
-beside it. Hexes with objects placed by hand and roofs set to `clean` carry nothing.
+beside it. Hexes with objects placed by hand and roofs set to `clean` carry nothing. An `alone` layout may lie along any
+wall of an Angled building; on a Square one what would lie along a slanted wall stands along the north and south walls.
 `ConnectedKit.placements` turns it the way the building runs (`way`: through the hex where it can, else to its first
 neighbour), either way round, by the hex's seed (`Kit.roof`). Before, a layout was built into the roof piece and
 stood the same way on every hex, whichever way the building ran, and a turned corner piece carried it along.

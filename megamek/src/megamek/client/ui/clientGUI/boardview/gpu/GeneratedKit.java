@@ -381,12 +381,15 @@ final class GeneratedKit {
      * ({@link ConnectedKit#placements}). {@code across}, {@code along}: how far the layouts named {@code alone} move in on
      * a compact building by itself, their pieces keeping their own size.
      */
-    record Equipment(Map<String, Map<String, List<double[]>>> layouts, IntToDoubleFunction deck, double across, double along) {
-        static final Equipment NONE = new Equipment(Map.of(), null, 1, 1);
+    record Equipment(Map<String, Map<String, List<double[]>>> layouts, IntToDoubleFunction deck, double across, double along,
+                     boolean straight) {
+        static final Equipment NONE = new Equipment(Map.of(), null, 1, 1, false);
 
         /**
          * The {@code fittings} each hex picks from, by number and again for a lone hex ({@code N-alone}), or the
          * {@code plan}'s. {@code halfLength}: the lone hex's, against which a compact building's outline is measured.
+         * A plan's pieces on a Square roof stand {@code straight}: what lies along a slanted wall of an Angled one lies
+         * along its north or south wall.
          */
         static Equipment of(BayKit.Fittings fittings, RoofPlan plan, boolean square, IntToDoubleFunction deck,
               float footprintScale, double halfLength) {
@@ -397,7 +400,7 @@ final class GeneratedKit {
                 layouts.put(k + "-alone", fittings.of(square).get(k));
             }
             return new Equipment(layouts, deck, footprintScale,
-                  KitOutline.loneHalfLength(square, footprintScale) / halfLength);
+                  KitOutline.loneHalfLength(square, footprintScale) / halfLength, square && plan != null);
         }
 
         private void build(Map<String, GeneratedMesh> nodes, String kit, List<ModelData> modelled, int lod) {
@@ -411,7 +414,9 @@ final class GeneratedKit {
             layout.forEach((name, places) -> places.forEach(at -> {
                 var frame = new Matrix4().setToTranslation((float) (at[0] * across), (float) (at[1] * along),
                       (float) deck.applyAsDouble(lod));
-                if (at.length > 2 && at[2] != 0) { frame.rotate(new Quaternion(Vector3.Z, (float) at[2])); }
+                double turn = at.length > 2 ? at[2] : 0;
+                if (straight) { turn = 90 * Math.rint(turn / 90); }
+                if (turn != 0) { frame.rotate(new Quaternion(Vector3.Z, (float) turn)); }
                 piece(geometry, modelled, lod, name, frame, 0);
             }));
             return geometry;
