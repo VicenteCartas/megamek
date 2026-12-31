@@ -46,8 +46,10 @@ final class FallForm {
     static final float LUMP_LEVELS = 3, LUMP_TURN = 1.7f;
     /** Standard gravity on the table, and how fast a piece on the ground loses its speed and its spin, per second. */
     static final float GRAVITY = 450, GROUND_DRAG = 24, GROUND_SPIN_DRAG = 16;
-    /** A pile rests this long once the terrain shows the rubble under it, then sinks into it over SINK_SECONDS. */
+    /** A pile rests this long once the terrain shows rubble in its place, then sinks into it over SINK_SECONDS. */
     static final float REST_SECONDS = .75f, SINK_SECONDS = .6f;
+    /** Whole storeys, hollow between their walls, are crushed under what comes down on them this long after they reach the ground. */
+    static final float CRUSH_SECONDS = .3f;
     /** Rubble rises as the falling pieces settle under the dust. */
     static final float RISE_DELAY = .6f, RISE_SECONDS = .3f;
     /** Includes the rebound of a trunk about its foot after the front reaches it. */
@@ -107,6 +109,8 @@ final class FallForm {
     final Quaternion turn = new Quaternion();
     /** Its size: 1, less as it shrinks away past the board's edge. */
     float scale;
+    /** What is left of its height as it stood: less than 1 for storeys that are crushed. */
+    float upright;
     /** When it starts to move, and how long after that it touches down; never, where it flies past the board's edge. */
     float begins, landing;
     private float gravity, spinRate;
@@ -117,7 +121,7 @@ final class FallForm {
     /** The box's first side as the piece stood, level. */
     private float alongX, alongY;
     private float share, pile, height, siteX, siteY, siteZ, sinks, floored;
-    private boolean beyond;
+    private boolean beyond, storeys;
     private final Vector3 scratch = new Vector3();
     private final Quaternion lean = new Quaternion();
 
@@ -165,6 +169,7 @@ final class FallForm {
     boolean topple(float clock) {
         float t = clock - begins;
         if (t <= 0) { return false; }
+        upright = 1;
         float share = Math.min(1, t / landing), after = Math.max(0, t - landing);
         float angle = 1.45f * share * share - .1f * (float) (Math.exp(-9 * after) * Math.sin(22 * after));
         turn.setFromAxisRad(spin, angle);
@@ -182,6 +187,9 @@ final class FallForm {
         float row = hy + (float) Math.floor(.5f * hx);
         return hx < 0 || hx >= columns || row < 0 || row >= rows;
     }
+
+    /** Whether a piece of this size is made of storeys or a corner of them, hollow inside, and no slab, panel or beam. */
+    static boolean storeys(float wide, float deep, float high) { return Math.min(high, Math.min(wide, deep)) > .4f * BoardGeometry.level(); }
 
     /** Compute the pivot, box and repeatable throw seed once, before the shock front reaches this piece. */
     void place(Matrix4 pose, BoundingBox box) {
@@ -254,6 +262,7 @@ final class FallForm {
         float strength = (float) Math.hypot(slot[2], slot[3]);
         float pushX = strength > 1e-4f ? slot[2] / strength : 0, pushY = strength > 1e-4f ? slot[3] / strength : 0;
         pile = burst ? 0 : 1;
+        storeys = !burst && storeys(2 * extent.x, 2 * extent.y, 2 * extent.z);
         begins = slot[0];
         if ((flags & BLAST) != 0) {
             float fromX = lump.x - slot[9], fromY = lump.y - slot[10], far = (float) Math.hypot(fromX, fromY);
@@ -369,15 +378,21 @@ final class FallForm {
             position.add(lump).mulAdd(lumpVelocity, t);
             position.z -= .5f * gravity * t * t;
         }
+        upright = 1;
+        if (storeys) {
+            float crushed = Math.min(1, slide / CRUSH_SECONDS);
+            upright -= crushed * crushed * (3 - 2 * crushed) * (.92f - .17f * noise(seed, 12));
+        }
         if (slide > 0) {
-            // Landed, it topples onto its flattest side as it skids to rest.
-            if (extent.z <= Math.min(extent.x, extent.y)) { scratch.set(0, 0, 1); }
+            // Landed, it topples onto its flattest side as it skids to rest. Crushed storeys lie on top
+            // of one another, a little askew: on their side their floors would stand there like a row of walls.
+            if (storeys || extent.z <= Math.min(extent.x, extent.y)) { scratch.set(0, 0, 1); }
             else if (extent.x < extent.y) { scratch.set(alongX, alongY, 0); }
             else { scratch.set(-alongY, alongX, 0); }
             float thinZ = turn.transform(scratch).z;
             float leaning = scratch.crs(0, 0, thinZ < 0 ? -1 : 1).len();
             if (leaning > 1e-4f) {
-                lean.setFromAxisRad(scratch, MathUtils.atan2(leaning, Math.abs(thinZ)) * settle);
+                lean.setFromAxisRad(scratch, MathUtils.atan2(leaning, Math.abs(thinZ)) * settle * (storeys ? .8f : 1));
                 turn.mulLeft(lean);
             }
         }
@@ -385,7 +400,7 @@ final class FallForm {
         scratch.set(0, 0, 1);
         lean.set(turn).conjugate().transform(scratch);
         float below = Math.abs(scratch.x * alongX + scratch.y * alongY) * extent.x
-              + Math.abs(-scratch.x * alongY + scratch.y * alongX) * extent.y + Math.abs(scratch.z) * extent.z;
+              + Math.abs(-scratch.x * alongY + scratch.y * alongX) * extent.y + Math.abs(scratch.z) * extent.z * upright;
         float liesX = position.x - siteX, liesY = position.y - siteY;
         float rest = siteZ + below + mound(liesX * liesX + liesY * liesY);
         scale = 1;

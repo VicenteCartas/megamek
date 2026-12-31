@@ -96,6 +96,24 @@ class FallFormTest {
         assertTrue(held > 100);
     }
 
+    /** The ground floor has nowhere to fall and must not stay as an empty box, nor a tower's floors as a row of walls. */
+    @Test
+    void storeysAreCrushedAndNeverStandOnTheirSide() {
+        float level = BoardGeometry.level(), roof = 6 * level;
+        float sinks = FallForm.settleTime(roof, FallForm.GRAVITY, false) + FallForm.REST_SECONDS;
+        for (int storeys : new int[] { 1, 6 }) {
+            for (int site = 0; site < 40; site++) {
+                var form = new FallForm();
+                form.board(FallForm.GRAVITY, 0, 0);
+                form.place(new Matrix4().setToTranslation(500 + site, 0, 0), new BoundingBox(new Vector3(-level, -level, 0), new Vector3(level, level, storeys * level)));
+                form.start(new float[] { 0, FallForm.BLAST, 3, 0, 500 + site, 0, 0, roof, sinks, 0, 0, 0 });
+                assertTrue(form.at(sinks));
+                assertTrue(storeys * level * form.upright < 1.6f * level, storeys + " storeys are left " + storeys * form.upright + " high");
+                assertTrue(Math.abs(form.turn.transform(new Vector3(0, 0, 1)).z) > .85f, "They lie on top of one another");
+            }
+        }
+    }
+
     @Test
     void eachStoreySettlesOnItsFlattestSideBeforeSinkingEvenWithZeroGravity() {
         var box = new BoundingBox(new Vector3(-6, -1, -4), new Vector3(6, 1, 4));

@@ -258,11 +258,11 @@ final class VulkanFalls {
               .thenComparingInt(s -> s.treeOrder));
         for (var site : ordered) {
             // A second terrain change must not fracture a moving wall a second time or change its pivot.
-            if (cuts > 0 && moving(old, site.key) == null) {
+            if (moving(old, site.key) == null) {
                 var parts = new ArrayList<Part>();
-                int budget = site.key.tree() == null ? cuts : 1;
                 for (var part : site.parts) {
-                    var split = pieces.computeIfAbsent(part.model(), model -> VulkanBreakup.cut(model, budget));
+                    var split = pieces.computeIfAbsent(part.model(), model -> VulkanBreakup.cut(model,
+                          site.key.tree() == null ? Math.max(cuts, corners(part)) : Math.min(cuts, 1)));
                     for (var piece : split) {
                         parts.add(new Part(piece, part.pose(), part.paint(), part.power()));
                     }
@@ -281,6 +281,14 @@ final class VulkanFalls {
             append.accept(model, initial);
         });
         records = new float[bodies.size() * STRIDE];
+    }
+
+    /** However many fall, a storey comes apart into its corners: as one box it would stand there again. */
+    private static int corners(Part part) {
+        float[] m = part.pose().val;
+        float wide = (float) Math.hypot(m[Matrix4.M00], m[Matrix4.M10]);
+        var box = part.model().box();
+        return FallForm.storeys(wide * box.getWidth(), wide * box.getHeight(), Math.abs(m[Matrix4.M22]) * box.getDepth()) ? 2 : 0;
     }
 
     private static Moving moving(Source old, Key key) { return old == null ? null : old.moving().get(key); }
@@ -531,7 +539,7 @@ final class VulkanFalls {
         var placement = part.pose();
         if (body.started == site.event && (body.tree ? motion.topple(time) : motion.at(time))) {
             if (site.key.deck()) { motion.position.z -= sunk(body); }
-            pose.setToTranslation(motion.position).rotate(motion.turn).scale(motion.scale, motion.scale, motion.scale)
+            pose.setToTranslation(motion.position).rotate(motion.turn).scale(motion.scale, motion.scale, motion.scale * motion.upright)
                   .translate(-motion.centre.x, -motion.centre.y, -motion.centre.z).mul(part.pose());
             placement = pose;
         }
