@@ -315,7 +315,7 @@ class UnitPlaybackTest {
 
     private static HexStructure building(int x, int y) { return new HexStructure(new Coords(x, y), 0, false); }
 
-    private static BoardScene.Combat bringsDown(BoardScene.Combat shot, Coords at) {
+    static BoardScene.Combat bringsDown(BoardScene.Combat shot, Coords at) {
         var tile = BoardScenes.newTile(at, 0, -1, false, 0, null, List.of(), List.of());
         return new BoardScene.Combat(shot.result(), shot.attacker(), shot.target(), shot.destination(), false, false, false,
               null, List.of(new BoardScene.TileTransition.Collapse(
@@ -481,6 +481,48 @@ class UnitPlaybackTest {
         assertEquals(UnitPlayback.arrival(strike, far.location().coords()), died.get(2) - flash, 2 * step);
         assertTrue(died.get(2) - flash < UnitPlayback.duration(strike), "While the strike still plays");
         assertTrue(playback.present(after).units().isEmpty());
+    }
+
+    /**
+     * So do those of a nuclear round, which has no target but its hex: they never hold up the ground it lays bare, nor
+     * play one after another behind it.
+     */
+    @Test
+    void aNuclearRoundsCasualtiesDieAsItsFrontReachesThemAndNeverHoldItsGround() {
+        var gun = UnitPlaybackFixture.unit(1, 0);
+        var near = UnitPlaybackFixture.unit(2, 7);
+        var far = UnitPlaybackFixture.unit(3, 40);
+        var landing = new UnitLocation(gun.id(), new Coords(0, 5), 0, 0, 0);
+        var round = new BoardScene.Combat(new ResolvedAttack(UUID.randomUUID(), ResolvedAttack.Kind.SHOT, landing, landing,
+              megamek.common.units.Targetable.TYPE_HEX_ARTILLERY, 0, "ISArrowIV", 4, true, null,
+              new ResolvedAttack.Shot("", Set.of("M_DAVY_CROCKETT_M"), true, false, 1, 0, true).withTrajectory(landing, landing)),
+              gun, null, gun.location());
+        var before = UnitPlaybackFixture.scene(gun, near, far);
+        var after = before.withTiles(List.of(BoardScenes.newTile(new Coords(0, 0), -1, -1, false, 0, null, List.of(), List.of())))
+              .withUnits(List.of(gun));
+        var playback = new UnitPlayback();
+        playback.accept(List.of(new BoardScene.SceneUpdate(before), round,
+              UnitPlaybackFixture.attack(near, near, ResolvedAttack.Kind.DEATH, true),
+              UnitPlaybackFixture.attack(far, far, ResolvedAttack.Kind.DEATH, true), new BoardScene.SceneUpdate(after)), after, ignored -> false);
+        double step = 1 / 480.0, clock = 0, contact = new UnitAttack(round).contactSeconds, shown = -1;
+        java.util.Map<Integer, Double> died = new java.util.HashMap<>();
+        while (playback.busy() && clock < 20) {
+            playback.advance(step / UnitMotion.Speed.NORMAL.rate, UnitMotion.Speed.NORMAL);
+            clock += step;
+            var scene = playback.present(after);
+            if (shown < 0 && scene.tiles().equals(after.tiles())) { shown = clock; }
+            for (var attack : playback.attacks()) {
+                if (!attack.death()) { continue; }
+                if (attack.seconds >= 0) { died.putIfAbsent(attack.event.entityId(), clock); }
+                if (attack.seconds < attack.duration) {
+                    assertTrue(scene.units().stream().anyMatch(unit -> unit.id() == attack.event.entityId()));
+                }
+            }
+        }
+        assertEquals(contact, shown, 2 * step, "The ground changes as the round lands");
+        assertEquals(contact + UnitPlayback.arrival(round.result(), near.location().coords()), died.get(2), 2 * step);
+        assertEquals(contact + UnitPlayback.arrival(round.result(), far.location().coords()), died.get(3), 2 * step);
+        assertTrue(died.get(3) > died.get(2));
     }
 
     @Test

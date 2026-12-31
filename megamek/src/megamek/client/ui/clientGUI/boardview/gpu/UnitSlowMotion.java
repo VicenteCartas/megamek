@@ -22,7 +22,8 @@ final class UnitSlowMotion {
         for (var attack : attacks) {
             if (BULLET_TIME && attack.landing(BULLET_TIME_LEAD_SECONDS)) { bulletRate = BULLET_TIME_RATE; }
             if (!dramaticDeath || !attack.death() || attack.seconds >= 0 || attack.event.result().crewLoss()
-                  || attack.cause == null || !attack.cause.shot()) { continue; }
+                  || attack.cause == null || !attack.cause.shot()
+                  || !attack.cause.aimedAt(attack.event.entityId())) { continue; }
             float remaining = -attack.seconds / DEATH_LEAD_SECONDS;
             approach = Math.min(approach, MathUtils.lerp(DEATH_RATE, 1, UnitAttack.smooth(remaining)));
         }

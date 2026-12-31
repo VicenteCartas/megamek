@@ -865,7 +865,8 @@ final class UnitPlayback {
     /**
      * Adjacent shots from the same pose or flight pass form one volley; movement and physical actions are barriers, but
      * not a unit's fall with what one of the shots brings down (#collectFalls).
-     * A death that directly follows the hit that caused it joins that hit's action and plays from its landing.
+     * A death that directly follows the hit that caused it joins that hit's action and plays from its landing; those a
+     * nuclear round causes, as its front reaches them.
      */
     private void collectVolley() {
         if (attack == null || attack.death()) { return; }
@@ -903,7 +904,8 @@ final class UnitPlayback {
             for (var death : attacks) {
                 if (death.cause == null) { continue; }
                 // The volley may move a hit's landing while it schedules more shots.
-                death.delay = death.cause.delay + death.cause.contactSeconds;
+                death.delay = death.cause.delay + death.cause.contactSeconds
+                      + (float) arrival(death.cause.event.result(), death.event.attacker().location().coords());
                 death.seconds = Math.min(death.duration, (float) combatSeconds - death.delay);
             }
             combatDuration = attacks.stream().mapToDouble(item -> item.delay + item.duration).max().orElseThrow();
@@ -916,11 +918,11 @@ final class UnitPlayback {
         }
     }
 
-    /** The hit that killed the casualty, when the casualty directly follows it: the last attack collected. */
+    /** The hit that killed the casualty, when the casualty directly follows it: one on the unit itself, or a blast, which can kill several. */
     private UnitAttack killer(BoardScene.Combat casualty) {
-        var last = attacks.getLast();
-        return !last.death() && !last.defensive() && last.event.result().hit() && last.event.target() != null
-              && last.event.target().id() == casualty.entityId() ? last : null;
+        var last = attacks.reversed().stream().filter(item -> !item.death()).findFirst().orElseThrow();
+        return !last.defensive() && (GpuArtilleryBlast.explodes(last.event.result().shot())
+              || last.event.result().hit() && last.aimedAt(casualty.entityId())) ? last : null;
     }
 
     private boolean beforeImpact() {
@@ -1123,11 +1125,22 @@ final class UnitPlayback {
 
     /** Playback seconds from {@code cause}'s flash until its front reaches the hex; beyond its reach, as it ends. */
     static double arrival(megamek.common.NuclearDetonation cause, megamek.common.board.Coords at) {
-        float radius = GpuArtilleryBlast.nuclearRadius(cause.stats());
-        var from = BoardGeometry.center(cause.coords(), 0);
+        return arrival(cause.stats(), cause.coords(), at, duration(cause));
+    }
+
+    /** Playback seconds from the shot's landing until a nuclear round's front reaches the hex; none for any other shot. */
+    static double arrival(megamek.common.ResolvedAttack cause, megamek.common.board.Coords at) {
+        var stats = GpuArtilleryBlast.nuclearStats(cause.shot());
+        return stats == null ? 0 : arrival(stats, GpuArtilleryBlast.impact(cause), at, GpuArtilleryBlast.SHOCK_SECONDS);
+    }
+
+    private static double arrival(megamek.common.weapons.handlers.NukeStats blast, megamek.common.board.Coords centre,
+          megamek.common.board.Coords at, double beyond) {
+        float radius = GpuArtilleryBlast.nuclearRadius(blast);
+        var from = BoardGeometry.center(centre, 0);
         var to = BoardGeometry.center(at, 0);
         float distance = org.megamek.render.math.Vector2.dst(from.x, from.y, to.x, to.y);
-        return distance > radius ? duration(cause)
+        return distance > radius ? beyond
               : GpuArtilleryBlast.shockArrival(distance, radius) / GpuArtilleryBlast.SECONDS_PER_PLAYBACK;
     }
 
@@ -1421,11 +1434,10 @@ final class UnitPlayback {
         arrived.values().forEach(movement -> holdUnits(movement, shown, true));
         attacks.stream().filter(shot -> shot.pushedOff() && shot.seconds < shot.duration)
               .forEach(shot -> hold(shown, shot.event.target()));
-        if (attack == null) {
-            // A strike's casualties (#collectCasualties) stay, as they were, until their deaths have played.
-            attacks.stream().filter(shot -> shot.death() && shot.seconds < shot.duration)
-                  .forEach(shot -> holdUnits(shot.event, shown, true));
-        }
+        // The casualties of a strike or a blast, gone from the board at once, stay as they were until their deaths have played.
+        attacks.stream().filter(shot -> shot.death() && shot.seconds < shot.duration
+                    && (attack == null || shot.cause != null && !shot.cause.aimedAt(shot.event.entityId())))
+              .forEach(shot -> holdUnits(shot.event, shown, true));
         if (attachment != null && attachment.progress() < 1) {
             // Keep the released figures until they reach the resolved endpoint, even when damage removes them.
             var change = attachment.event;

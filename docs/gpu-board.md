@@ -142,7 +142,8 @@ Artillery and bombs use the actual landing, including scatter. Fuel-air rounds w
 Scheduled strikes use their reported base damage. Duds, mines and illumination rounds give no kick.
 
 A `DEATH` that directly follows the hit that caused it joins that hit's action and plays
-from its landing; one no hit caused plays as its own action. The server reports a death
+from its landing. So do all those a shell's blast causes, a nuclear round's as its front reaches each unit,
+so the ground the round changes shows as it lands. One no hit caused plays as its own action. The server reports a death
 before the movement or fall it happened in: `GpuBoardSource` queues it once the game shows
 the unit destroyed, after that movement, and the playback plays it as the movement ends,
 when the fall lands. An action in which a unit died holds

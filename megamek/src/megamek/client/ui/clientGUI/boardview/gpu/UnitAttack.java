@@ -191,6 +191,8 @@ final class UnitAttack {
 
     boolean death() { return event.result().kind() == ResolvedAttack.Kind.DEATH; }
 
+    boolean aimedAt(int unit) { return event.target() != null && event.target().id() == unit; }
+
     boolean charge() { return event.result().kind() == ResolvedAttack.Kind.CHARGE; }
 
     boolean dfa() { return event.result().kind() == ResolvedAttack.Kind.DFA; }
