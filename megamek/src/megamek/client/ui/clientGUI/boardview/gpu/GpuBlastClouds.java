@@ -240,8 +240,10 @@ final class GpuBlastClouds {
     int pack(List<Cloud> clouds, List<GpuLavaLighting.Source> fires, boolean withDust, BoardAtmosphere.Lighting light, BoardAtmosphere.Settings sky, float seconds, float windSeconds, float[] out, BoundingBox bounds) {
         Vector3 sun = light.direction();
         put(out, 16, -sun.x, -sun.y, -sun.z, BoardGeometry.level());
+        // The colours of the clouds are set for a day. At night the view opens up for the ground, and has to for them too.
+        float eye = Math.max(1, light.exposure(sky.exposure()) / 1.4f);
         Color direct = light.direct(), above = light.ambient(), ground = light.groundLight();
-        put(out, 20, direct.r, direct.g, direct.b, 1 / BoardRelief.metres(1));
+        put(out, 20, direct.r * eye, direct.g * eye, direct.b * eye, 1 / BoardRelief.metres(1));
         if (withDust && airless) { clouds = withRays(clouds); }
         int count = Math.min(FLOWING, clouds.size());
         var fire = fires.stream().max(Comparator.comparingDouble(GpuLavaLighting.Source::power)).orElse(null);
@@ -251,7 +253,7 @@ final class GpuBlastClouds {
             put(out, 40, fire.color().x, fire.color().y, fire.color().z, fire.power());
         }
         put(out, 32, 0, mapY, 1 / mapWidth, 1 / mapHeight);
-        put(out, 28, ground.r * .2f, ground.g * .18f, ground.b * .13f, seconds % 3600);
+        put(out, 28, ground.r * .2f * eye, ground.g * .18f * eye, ground.b * .13f * eye, seconds % 3600);
         var wind = sky.effects().windVector(new Vector3());
         int small = 0, flat = 0;
         boolean tall = false;
@@ -313,7 +315,7 @@ final class GpuBlastClouds {
                   cloud.foot.z + height * cloud.scale * cloud.tall);
         }
         if (withDust && !airless) { count = pack(count, wind, sky, windSeconds, out, bounds); }
-        put(out, 24, above.r, above.g, above.b, count);
+        put(out, 24, above.r * eye, above.g * eye, above.b * eye, count);
         return count;
     }
 
