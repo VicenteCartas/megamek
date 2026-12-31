@@ -12,6 +12,8 @@ import org.megamek.render.WindowMetrics;
 
 /** Main-thread GLFW window. Close its presentation device and surface before closing this wrapper. */
 public final class VulkanWindow implements AutoCloseable {
+    /** Enough to follow the board behind another window. */
+    private static final long BACKGROUND_FRAME = 1_000_000_000L / 30;
     private final int[] pixelWidth = new int[1], pixelHeight = new int[1];
     private final int[] logicalWidth = new int[1], logicalHeight = new int[1];
     private final float[] dpiX = new float[1], dpiY = new float[1];
@@ -22,6 +24,7 @@ public final class VulkanWindow implements AutoCloseable {
     private Boolean requestedFullscreen;
     private int normalX, normalY, normalWidth, normalHeight;
     private boolean maximized;
+    private long rested = System.nanoTime();
 
     private VulkanWindow(long window, boolean ownsGlfw) {
         this.window = window;
@@ -190,6 +193,13 @@ public final class VulkanWindow implements AutoCloseable {
         requireOpen();
         glfwPollEvents();
         return !glfwWindowShouldClose(handle());
+    }
+
+    /** Once a frame: without the focus, wait for the background rate. Any event, such as the pointer passing over, ends it. */
+    public void rest() {
+        long wait = rested + BACKGROUND_FRAME - System.nanoTime();
+        if (wait > 0 && glfwGetWindowAttrib(handle(), GLFW_FOCUSED) != GLFW_TRUE) { glfwWaitEventsTimeout(wait * 1e-9); }
+        rested = System.nanoTime();
     }
 
     /** Refresh after the host pumps events. A minimized window leaves the last usable target intact. */

@@ -629,6 +629,19 @@ A slower card never waits here: by the time it is done, the screen has given an 
 before and now) and on the Iris Xe. The window thread uses 2 to 4 ms of processor a picture, as before. In a visible window only parts of one run can
 be used, because another program drew on the card meanwhile: there the spread of the camera's steps fell from 35 to 9 %.
 
+## Fewer pictures behind another window (2026-12-31)
+
+While its window doesn't have the focus, the board draws about 30 pictures a second (`VulkanWindow.rest`). Any event ends the wait, so the full rate
+is back as long as the pointer passes over the board. A board being printed keeps the full rate. RTX 4070 Laptop, Medium at 3840x2160, VSync at 60 Hz,
+Grassland 3 at rest, eight seconds each:
+
+| | In front | Behind another window | Behind, events arriving as from a pointer |
+| --- | ---: | ---: | ---: |
+| Pictures a second | 60 | 31 to 32 | 60 |
+| Card's power | 39 W | 17 W | 46 W |
+
+The card took some seconds to lower its clock: in the first eight seconds in the background it still drew 43 W.
+
 ## The ground's material kept per pixel (2026-12-28)
 
 At 3840x2160 the ground takes up to 15 of 22 ms, nearly all of it for its material: layers, blends, relief, wear. Under a parallel view

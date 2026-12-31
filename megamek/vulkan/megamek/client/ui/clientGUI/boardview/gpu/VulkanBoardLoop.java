@@ -137,6 +137,8 @@ final class VulkanBoardLoop {
     }
 
     private boolean poll(VulkanBoardSession view) {
+        // A print advances with the frames, so it keeps the full rate.
+        if (limit == 0 && view.printer().current() == null) { window.rest(); }
         view.chain().awaitFrame();
         while (!source.isClosed() && events(view)) {
             if (window.updateTarget(view.target(), view.chain())) { return true; }
