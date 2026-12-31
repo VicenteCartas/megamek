@@ -119,13 +119,13 @@ class NuclearTerrainTest {
         }
     }
 
-    @Test void aBuildingsWreckIsGoneNearTheCraterAndStaysFartherOutOnPlainRough() throws Exception {
+    @Test void aBuildingsWreckIsGoneInTheCraterAndStaysOutsideItOnPlainRough() throws Exception {
         var manager = new TWGameManager() {
             @Override public void send(Packet packet) { }
         };
         Board original = Board.createEmptyBoard(41, 5);
-        Coords near = new Coords(5, 2), far = new Coords(22, 2), cleared = new Coords(24, 2);
-        for (var at : List.of(near, far, cleared)) {
+        Coords crater = new Coords(3, 2), near = new Coords(5, 2), cleared = new Coords(24, 2);
+        for (var at : List.of(crater, near, cleared)) {
             original.setHex(at, new Hex(0, "building:2;bldg_elev:2;bldg_cf:40;road:1:9;rail:1:9", ""));
         }
         // Native loading also initializes the buildings themselves, used by blast damage.
@@ -136,17 +136,18 @@ class NuclearTerrainTest {
         // The rubble of this one was cleared long ago, so nothing of it comes back.
         board.getHex(cleared).ruinStructure();
         manager.doNuclearExplosion(new Coords(2, 2), 1000, 23, 43, 1, new Vector<>());
-        for (var at : List.of(near, far, cleared)) {
+        assertNull(board.getHex(crater).getRuin(Terrains.BUILDING));
+        for (var at : List.of(near, cleared)) {
             Hex hex = board.getHex(at);
             assertArrayEquals(new int[] { Terrains.ROUGH }, hex.getTerrainTypes(), at.toString());
             assertEquals(1, hex.terrainLevel(Terrains.ROUGH));
-            assertEquals(at == far, hex.getRuin(Terrains.BUILDING) != null, at.toString());
-            assertEquals(at == far, hex.getRuin(Terrains.BLDG_ELEV) != null, at.toString());
+            assertEquals(at == near, hex.getRuin(Terrains.BUILDING) != null, at.toString());
+            assertEquals(at == near, hex.getRuin(Terrains.BLDG_ELEV) != null, at.toString());
             assertNotNull(hex.getRuin(Terrains.ROAD), at.toString());
             assertNotNull(hex.getRuin(Terrains.RAIL), at.toString());
         }
         bytes.reset(); BoardFile.write(board, bytes);
-        Hex saved = BoardFile.readNative(bytes.toString(StandardCharsets.UTF_8)).getHex(far);
+        Hex saved = BoardFile.readNative(bytes.toString(StandardCharsets.UTF_8)).getHex(near);
         assertEquals(2, saved.getRuin(Terrains.BUILDING).getLevel(), "A board file keeps the wreck");
         assertArrayEquals(new int[] { Terrains.ROUGH }, saved.getTerrainTypes());
     }

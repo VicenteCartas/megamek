@@ -21156,9 +21156,6 @@ public class TWGameManager extends AbstractGameManager {
         }
     }
 
-    /** A nuclear blast of so many times a building's usual CF leaves no wreckage of it to be seen. */
-    private static final int WRECKAGE_CARRIED_OFF = 20;
-
     private void resolveNuclearExplosion(Coords position, int baseDamage, int degradation, int secondaryRadius,
           int craterDepth, Vector<Report> vDesc) {
         // Just in case.
@@ -21337,14 +21334,10 @@ public class TWGameManager extends AbstractGameManager {
                     if ((damageAtRange >= 200) && (!myHex.containsTerrain(Terrains.WATER))) {
                         myHex.destroyRoad(game.getBoard()::getHex);
                         RailRoute.destroyAll(myHex, originalLevel);
-                        // The wreck of a building that the blast does not carry off stays, for the picture alone (Hex#getRuins).
+                        // The wreck of a building outside the crater stays, for the picture alone (Hex#getRuins).
                         boolean cleared = !myHex.containsAnyTerrainOf(Terrains.BUILDING, Terrains.RUBBLE);
                         myHex.ruinStructure(false);
-                        Terrain wreck = myHex.getRuin(Terrains.BUILDING);
-                        if (cleared || (wreck == null) || (damageAtRange
-                              >= WRECKAGE_CARRIED_OFF * BuildingType.getType(wreck.getLevel()).getDefaultCF())) {
-                            myHex.removeBuildingRuin();
-                        }
+                        if (cleared) { myHex.removeBuildingRuin(); }
                         myHex.removeAllTerrains();
                         myHex.clearExits();
                         myHex.addTerrain(new Terrain(Terrains.ROUGH, 1));
