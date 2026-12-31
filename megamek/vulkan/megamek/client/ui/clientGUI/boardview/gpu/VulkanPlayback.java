@@ -51,14 +51,19 @@ final class VulkanPlayback {
     }
 
     /**
-     * Whether a board that shows the strike's terrain change is at hand: the one prepared for it or, as the ground its
-     * blast lays bare besides never holds the playback (#accept), one without that.
+     * Whether a board that shows what the strike changes is at hand, its terrain or only the buildings it brings down: the
+     * one prepared for it or, as the ground its blast lays bare besides never holds the playback (#accept), one without that.
      */
     private boolean terrainReady() {
+        if (atHand == null) { return true; }
         var change = playback.preparingTerrain();
-        if (atHand == null || change == null) { return true; }
+        var doomed = doomed();
+        if (change == null) {
+            if (doomed.isEmpty()) { return true; }
+            change = terrain;
+        }
         var next = preparingTerrain();
-        return next == null || atHand.test(next) || atHand.test(dressing.forecast().kept(falls.forecast(change, doomed())));
+        return next == null || atHand.test(next) || atHand.test(dressing.forecast().kept(falls.forecast(change, doomed)));
     }
 
     /** The structures that come down with the next hit and do not fall in place on the installed board. */
