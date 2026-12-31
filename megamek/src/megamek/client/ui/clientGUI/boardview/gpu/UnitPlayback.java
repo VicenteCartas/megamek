@@ -3,6 +3,7 @@ package megamek.client.ui.clientGUI.boardview.gpu;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -975,10 +976,10 @@ final class UnitPlayback {
         return scene;
     }
 
-    /** Whether a strike with clouds of its own waits in the queue or plays: they load meanwhile (VulkanCombat#loadClouds). */
-    boolean strikeAhead() {
+    /** What the clouds of the blasts that wait in the queue or play are drawn from: it loads meanwhile (VulkanCombat#loadClouds). */
+    GpuBlastClouds.Recordings recordings() {
         return Stream.of(pending.stream(), Stream.ofNullable(active), attacks().stream().map(shot -> shot.event))
-              .flatMap(events -> events).anyMatch(GpuArtilleryBlast::raisesClouds);
+              .flatMap(events -> events).map(GpuArtilleryBlast::recordings).max(Comparator.naturalOrder()).orElse(GpuBlastClouds.Recordings.NONE);
     }
 
     /** The detonation under way until it goes off. */

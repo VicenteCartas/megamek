@@ -14,7 +14,7 @@ void main() {
     float sum = 0.0;
     for (int k = 0; k < u_clouds; k++) {
         Cloud c = clouds[k];
-        if (c.slot.w > 1.5) continue;
+        if (int(c.slot.w) == SETTLED) continue;
         float rise = c.box.y * c.speeds.w / c.at.w / 14.0;
         for (int i = 0; i < 14; i++) {
             float z = c.at.z + (float(i) + .5) * rise;

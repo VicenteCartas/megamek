@@ -1078,7 +1078,10 @@ final class GpuAttackEffects {
             boolean opened = !ground.equals(center);
             var style = artilleryBlasts.detonate(ground, opened ? center : null, profile, attack, seed);
             switch (style) {
-                case CROWN, MUSHROOM, FIREBALL -> blast(center, 1 - fade, GpuArtilleryBlast.size(profile) * .18f, 54, seed);
+                case SHELL, FIREBALL -> {
+                    splinters(center, (1 - fade) * attack.recoverySeconds * GpuArtilleryBlast.SECONDS_PER_PLAYBACK, GpuArtilleryBlast.shellScale(profile), seed);
+                    shock(center, 1 - fade, GpuArtilleryBlast.size(profile) * .18f);
+                }
                 default -> { }
             }
         }
@@ -1098,12 +1101,37 @@ final class GpuAttackEffects {
     /** A lit, expanding pressure front in the horizontal plane and a spray of hot fragments. */
     private void blast(Vector3 center, float age, float size, int count, int seed) {
         impactSparks(center, center, age, size, count, seed, false);
+        shock(center, age, size);
+    }
+
+    private void shock(Vector3 center, float age, float size) {
         if (size < 2) { return; }
         float radius = size * (2 + 12 * age * (2 - age));
         flameWidth.set(radius, 0, 0);
         flameLength.set(0, radius, 0);
         point.set(center).add(0, 0, size * .4f);
         projectiles.quad(point, flameWidth, flameLength, -1, SHOCK + Math.min(.99f, age), (1 - age) * (1 - age));
+    }
+
+    /**
+     * A shell in earth shows few sparks: some splinters of its case that glow for a moment while they leave the jets.
+     * Its flash belongs to the burst and lights the ground from there ({@link GpuArtilleryBlast#lights}).
+     */
+    private void splinters(Vector3 center, float seconds, float scale, int seed) {
+        float metre = BoardRelief.metres(scale);
+        for (int splinter = 0; splinter < 10; splinter++) {
+            int key = seed + splinter * 97;
+            float life = seconds / (.07f + .11f * UnitAttack.noise(key)), far = UnitAttack.noise(key + 3), bright = UnitAttack.noise(key + 5);
+            if (life >= 1) { continue; }
+            // All round, but none straight up.
+            float angle = splinter * 2.399963f + 2 * UnitAttack.noise(key + 1);
+            sparkVelocity.set(MathUtils.cos(angle), MathUtils.sin(angle), .15f + .6f * UnitAttack.noise(key + 2)).nor().scl(metre * (3 + 10 * far * far));
+            float head = life * (2 - life), tail = Math.max(0, head - .12f - .3f * UnitAttack.noise(key + 4));
+            point.set(center).mulAdd(sparkVelocity, .25f + head);
+            end.set(center).mulAdd(sparkVelocity, .25f + tail);
+            projectiles.ribbon(camera, end, point, BoardRelief.metres(.12f + .3f * bright * bright), IMPACT_SPARK + .8f + .19f * life,
+                  (.3f + .7f * bright) * Math.min(1, 4 * life) * (1 - life * life));
+        }
     }
 
     /** Solid rounds spark only. Calibre sets their extent; each MG round has a short, separate contact pulse. */

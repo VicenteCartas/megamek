@@ -20,7 +20,8 @@ float through(Cloud c, vec3 p, vec3 way, int count, float first, float growth) {
         sum += dense * stride;
         t += .5 * stride; stride *= growth; t += .5 * stride;
     }
-    return sum * c.look.x;
+    // Between a shell's jets there are gaps that this grid does not know.
+    return sum * c.look.x * (int(c.slot.w) == SHELL ? .4 : 1.0);
 }
 
 void main() {
@@ -52,7 +53,7 @@ void main() {
             vec4 q = textureLod(u_live, cell(c, v), 0.0);
             meet(q.r, t);
             float dense = 1.0 - exp(-q.r * stride * c.look.x * .7);
-            glow += clear * dense * q.b * q.b * q.b * q.b;
+            if (int(c.slot.w) != CARPET) glow += clear * dense * q.b * q.b * q.b * q.b;
             clear *= 1.0 - dense;
             t += stride * 1.2; stride *= 1.45;
         }

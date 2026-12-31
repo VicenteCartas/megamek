@@ -19,13 +19,13 @@ import megamek.common.net.packets.Packet;
 import megamek.common.weapons.handlers.DamageFalloff;
 import org.junit.jupiter.api.Test;
 
-/** What a nuclear or orbital strike leaves for the board's picture: one saved record at its centre, never an icon. */
+/** What a blast leaves for the board's picture: one saved record at its centre, never an icon. */
 class BlastDustTest {
     private static List<SpecialHexDisplay> blasts(Board board, Coords at) {
         return board.getSpecialHexDisplay(at).stream().filter(one -> one.getType() == SpecialHexDisplay.Type.BLAST).toList();
     }
 
-    @Test void onlyAStrikeLeavesItsReachAndRoundWhichAreSavedWithTheBoard() throws Exception {
+    @Test void everyGroundBlastLeavesItsReachAndRoundAndIsSavedWithTheBoard() throws Exception {
         var manager = new TWGameManager() {
             @Override public void send(Packet packet) { }
         };
@@ -42,13 +42,16 @@ class BlastDustTest {
         falloff.falloff = 10;
         falloff.radius = 1;
         manager.artilleryDamageArea(shell, 0, null, -1, null, falloff, false, 0, new Vector<>(), false);
-        var orbital = new Coords(20, 3);
+        var flak = new Coords(20, 3);
+        manager.artilleryDamageArea(flak, 0, null, -1, null, falloff, true, 5, new Vector<>(), false);
+        var orbital = new Coords(20, 22);
         manager.doOrbitalBombardment(orbital, 100, 4);
         assertEquals(1, blasts(board, nuke).size());
         assertEquals(10, blasts(board, nuke).getFirst().getReach());
         assertEquals(3, blasts(board, nuke).getFirst().getRound());
         assertEquals(4, blasts(board, orbital).getFirst().getReach());
-        assertTrue(blasts(board, shell).isEmpty(), "A shell's dust is gone within the round");
+        assertEquals(1, blasts(board, shell).getFirst().getReach());
+        assertTrue(blasts(board, flak).isEmpty(), "A burst in the air raises no dust");
 
         var bytes = new ByteArrayOutputStream();
         try (var out = new ObjectOutputStream(bytes)) { out.writeObject(board); }

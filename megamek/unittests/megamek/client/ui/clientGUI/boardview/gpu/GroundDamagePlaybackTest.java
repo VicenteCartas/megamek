@@ -244,7 +244,7 @@ class GroundDamagePlaybackTest {
     @CsvSource({ "ISLRM5, IS Ammo LRM-5, 1, 2.7", "ISLongTom, , 25, 13.5264" })
     void explosiveBlastDiametersMatchTheLrmAndLongTomTargets(String weapon, String ammo, double damage, float diameter) {
         var mark = impact(weapon, ammo);
-        assertEquals(GpuGroundDamage.Style.BLAST, mark.style());
+        assertEquals(mark.shot().artillery() ? GpuGroundDamage.Style.SHELL : GpuGroundDamage.Style.BLAST, mark.style());
         assertEquals(damage, mark.shot().damagePerHit());
         assertEquals(BoardRelief.metres(diameter / 2), mark.radius(), BoardRelief.metres(.001f),
               "LRM diameter is 10% smaller; a Long Tom's is a Sniper's grown in step with damage (25 to 20)");
@@ -561,7 +561,7 @@ class GroundDamagePlaybackTest {
     }
 
     @ParameterizedTest
-    @CsvSource({ "ISLongTom, M_CLUSTER, 0, FULL, 35", "ISArrowIV, M_FAE, 1, FULL, 19", "ISArrowIV, M_FAE, 1, NONE, 0" })
+    @CsvSource({ "ISLongTom, M_CLUSTER, 0, FULL, 38", "ISArrowIV, M_FAE, 1, FULL, 19", "ISArrowIV, M_FAE, 1, NONE, 0" })
     void skippedAreaRoundsMarkTheirFootprintOnceWithoutPlayingTheBlast(String weapon, String ammo, int missiles,
           FuelAirStrength strength, int expected) {
         EquipmentType.initializeTypes();

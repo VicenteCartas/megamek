@@ -210,16 +210,19 @@ record VulkanUnitCheck(VulkanBoardRenderer board, VulkanTarget target, VulkanCom
               || board.combatModels() != 0 || board.combatDraws() != 0 || board.combat().drawnVolumes != 0) {
             throw new AssertionError("Missiles, exhaust or impact survived the salvo");
         }
+        // The clouds of blasts take much memory and time, which no other game may pay for.
+        if (board.combat().loadsClouds()) { throw new AssertionError("Clouds loaded without a blast"); }
         long imageBytes = view.gpu().memoryUsage().imageBytes();
         groundImpact(timeline, idle, actor, fixture.movement().path().getLast(),
               fixture.tracked().movements().getFirst().path().getLast(), settled,
               path.resolve(name + "-units-ground-impact.png"));
         surfaceImpacts(shot, path, name);
+        // The shells' clouds stay for the next ones. Once they are put away, nothing may be left.
+        if (!board.combat().loadsClouds()) { throw new AssertionError("Shells without their clouds"); }
+        board.combat().releaseClouds();
         if (view.gpu().memoryUsage().imageBytes() != imageBytes) {
-            throw new AssertionError("Damage atlas survived board replacement");
+            throw new AssertionError("Damage atlas or clouds survived board replacement");
         }
-        // The clouds of nuclear and orbital strikes take much memory and time, which no other game may pay for.
-        if (board.combat().loadsClouds()) { throw new AssertionError("Clouds loaded without a nuclear or orbital strike"); }
     }
 
     private void surfaceImpacts(BoardScene.Combat shot, Path path, String name) throws IOException {

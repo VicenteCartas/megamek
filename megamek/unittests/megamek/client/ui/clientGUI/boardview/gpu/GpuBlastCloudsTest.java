@@ -16,6 +16,7 @@ import java.util.zip.DeflaterOutputStream;
 import javax.swing.SwingUtilities;
 
 import megamek.client.ui.clientGUI.boardview.BoardMarker;
+import megamek.client.ui.clientGUI.boardview.gpu.GpuBlastClouds.Recordings;
 import megamek.common.Hex;
 import megamek.common.NuclearDetonation;
 import megamek.common.ResolvedAttack;
@@ -33,16 +34,16 @@ class GpuBlastCloudsTest {
 
     @TempDir Path folder;
 
-    /** Three recordings of the same empty layer, two moments each. */
+    /** Seven recordings of the same empty layer, two moments each. */
     private GpuBlastClouds clouds() throws Exception {
         var packed = new ByteArrayOutputStream();
         try (var out = new DeflaterOutputStream(packed)) { out.write(new byte[GpuBlastClouds.SIDE * GpuBlastClouds.SIDE / 2]); }
-        var data = ByteBuffer.allocate(16 + 3 * (24 + 32) + 4 + packed.size() + 6 * 2048).order(ByteOrder.LITTLE_ENDIAN);
-        data.putInt(0x424c5354).putInt(6).putInt(1).putInt(3);
-        for (int run = 0; run < 3; run++) { for (int value : new int[] { 2 * run, 0, 1, 64, 15, 64 }) { data.putInt(value); } }
-        for (int run = 0; run < 3; run++) { for (float value : new float[] { 0, 10, 10, 1, 1, 10, 10, 1 }) { data.putFloat(value); } }
+        var data = ByteBuffer.allocate(16 + 7 * (24 + 32) + 4 + packed.size() + 14 * 2048).order(ByteOrder.LITTLE_ENDIAN);
+        data.putInt(0x424c5354).putInt(14).putInt(1).putInt(7);
+        for (int run = 0; run < 7; run++) { for (int value : new int[] { 2 * run, 0, 1, 64, 15, 64 }) { data.putInt(value); } }
+        for (int run = 0; run < 7; run++) { for (float value : new float[] { 0, 10, 10, 1, 1, 10, 10, 1 }) { data.putFloat(value); } }
         data.putInt(packed.size()).put(packed.toByteArray());
-        return new GpuBlastClouds(Files.write(folder.resolve("blast.bin"), data.array()));
+        return new GpuBlastClouds(Files.write(folder.resolve("blast.bin"), data.array()), Recordings.ALL);
     }
 
     private static BoardAtmosphere.Settings air(Atmosphere pressure) {
@@ -70,15 +71,15 @@ class GpuBlastCloudsTest {
         }
     }
 
-    private static boolean asked(BoardScene.Animation event) {
+    private static Recordings asked(BoardScene.Animation event) {
         var scene = UnitPlaybackFixture.scene();
         var playback = new UnitPlayback();
         playback.accept(List.of(event), scene, ignored -> false);
-        boolean waiting = playback.strikeAhead();
+        var waiting = playback.recordings();
         playback.advance(0, UnitMotion.Speed.NORMAL);
-        assertEquals(waiting, playback.strikeAhead(), "As it waits, so while it plays");
+        assertEquals(waiting, playback.recordings(), "As it waits, so while it plays");
         playback.finish();
-        assertFalse(playback.strikeAhead(), "Over and gone");
+        assertEquals(Recordings.NONE, playback.recordings(), "Over and gone");
         return waiting;
     }
 
@@ -92,21 +93,22 @@ class GpuBlastCloudsTest {
               result.equipmentIndex(), "ISLongTom", result.limb(), true, null, shot), gunner, target, plain.destination());
     }
 
-    /** The clouds cost memory and time (VulkanCombat#loadClouds): shells and explosions, which have none of these, must not ask for them. */
+    /** The clouds cost memory and time (VulkanCombat#loadClouds): other fire asks for none, shells for the few they are drawn from, strikes for all. */
     @Test
-    void onlyAStrikeAsksForTheClouds() {
+    void everyBlastAsksForTheRecordingsItNeeds() {
+        megamek.common.equipment.EquipmentType.initializeTypes();
         var at = new Coords(0, 0);
-        assertFalse(asked(round("M_STANDARD")));
-        assertFalse(asked(round("M_CLUSTER")));
-        assertFalse(asked(new BoardScene.Detonation(NuclearDetonation.explosion(UUID.randomUUID(), 0, at, 0, 80, 8))));
-        assertTrue(asked(round("M_DAVY_CROCKETT_M")));
-        assertTrue(asked(new BoardScene.Detonation(NuclearDetonation.orbitalBombardment(UUID.randomUUID(), 0, at, 0, 100, 4))));
-        assertTrue(asked(new BoardScene.Detonation(new NuclearDetonation(UUID.randomUUID(), 0, at, 0, 100, 5, 40, 0))));
-        var shell = new BoardMarker(BoardMarker.Kind.ARTILLERY_INCOMING, LAND, 0);
-        assertFalse(GpuBlastClouds.marked(List.of(shell)));
-        assertTrue(GpuBlastClouds.marked(List.of(shell, new BoardMarker(BoardMarker.Kind.NUKE_INCOMING, LAND, 0))));
-        assertTrue(GpuBlastClouds.marked(List.of(new BoardMarker(BoardMarker.Kind.ORBITAL_INCOMING, LAND, 0))));
-        assertTrue(GpuBlastClouds.marked(List.of(new BoardMarker(BoardMarker.Kind.BLAST_DUST, LAND, 0))), "A loaded game, or a player who comes back");
+        assertEquals(Recordings.NONE, asked(UnitPlaybackFixture.attack(UnitPlaybackFixture.unit(1, 0), UnitPlaybackFixture.unit(2, 1), ResolvedAttack.Kind.SHOT, true)));
+        assertEquals(Recordings.NONE, asked(round("M_FLARE")), "It hangs its light high up and lifts nothing");
+        for (String munition : List.of("M_STANDARD", "M_CLUSTER", "M_FASCAM")) { assertEquals(Recordings.SHELLS, asked(round(munition)), munition); }
+        for (String munition : List.of("M_FAE", "M_INFERNO_IV", "M_DAVY_CROCKETT_M")) { assertEquals(Recordings.ALL, asked(round(munition)), munition); }
+        assertEquals(Recordings.ALL, asked(new BoardScene.Detonation(NuclearDetonation.explosion(UUID.randomUUID(), 0, at, 0, 80, 8))));
+        assertEquals(Recordings.ALL, asked(new BoardScene.Detonation(NuclearDetonation.orbitalBombardment(UUID.randomUUID(), 0, at, 0, 100, 4))));
+        var shells = new BoardMarker(BoardMarker.Kind.ARTILLERY_INCOMING, LAND, 0);
+        assertEquals(Recordings.NONE, GpuBlastClouds.recordings(List.of(new BoardMarker(BoardMarker.Kind.MINEFIELD, LAND, 0))));
+        assertEquals(Recordings.SHELLS, GpuBlastClouds.recordings(List.of(shells, new BoardMarker(BoardMarker.Kind.BLAST_DUST, LAND, 0))));
+        assertEquals(Recordings.ALL, GpuBlastClouds.recordings(List.of(shells, new BoardMarker(BoardMarker.Kind.NUKE_INCOMING, LAND, 0))));
+        assertEquals(Recordings.ALL, GpuBlastClouds.recordings(List.of(new BoardMarker(BoardMarker.Kind.ORBITAL_INCOMING, LAND, 0))));
     }
 
     private boolean dusty(BoardScene scene, Atmosphere pressure) throws Exception {
@@ -132,10 +134,10 @@ class GpuBlastCloudsTest {
             var clouds = clouds();
             for (int i = 0; i < 40; i++) { clouds.settle(scene, air(pressure), i * .1f, hex -> 1); }
             clouds.soils(scene);
-            var out = new float[GpuBlastClouds.HEADER + GpuBlastClouds.MOST * GpuBlastClouds.FLOATS];
+            var out = new float[GpuBlastClouds.LIST + 4 * GpuBlastClouds.BOMBLETS];
             assertEquals(1, clouds.pack(List.of(), List.of(), true, BoardAtmosphere.lighting(air(pressure)), air(pressure), 1, 1, out, new BoundingBox()));
-            assertEquals(pressure == Atmosphere.STANDARD ? 2 : 0, out[GpuBlastClouds.HEADER + 11], "a layer of dust, or a recording");
-            if (pressure == Atmosphere.VACUUM) { assertEquals(clouds.length(GpuBlastClouds.Flow.CURTAIN), out[GpuBlastClouds.HEADER + 43], "at its last moment"); }
+            assertEquals(pressure == Atmosphere.STANDARD ? 5 : GpuBlastClouds.Flow.CURTAIN.kind, out[GpuBlastClouds.HEADER + 11], "a layer of dust, or a recording");
+            if (pressure == Atmosphere.VACUUM) { assertEquals(clouds.length(GpuBlastClouds.Flow.CURTAIN), out[GpuBlastClouds.HEADER + 40], "at its last moment"); }
         }
     }
 
@@ -196,5 +198,59 @@ class GpuBlastCloudsTest {
             assertTrue(near < far, expected + " is " + near + " off, and " + far + " where the dust has travelled");
         }
         assertNull(clouds.soils(scene), "Nothing goes to the card while the ground is as it was");
+    }
+
+    /** A shell lifts one burst and a cluster round one carpet, which knows where and when each bomblet comes down. */
+    @Test
+    void artilleryLiftsItsOwnClouds() throws Exception {
+        megamek.common.equipment.EquipmentType.initializeTypes();
+        BoardScene scene = struck(LAND);
+        for (var pressure : new Atmosphere[] { Atmosphere.STANDARD, Atmosphere.VACUUM }) {
+            var blasts = new GpuArtilleryBlast();
+            for (String munition : new String[] { "M_STANDARD", "M_CLUSTER" }) {
+                var profile = GpuArtilleryBlastTest.shot(true, munition).withDamagePerHit(20);
+                blasts.detonate(BoardGeometry.center(LAND, 0), profile, GroundDamagePlaybackTest.shot("ISLongTom", true, profile), munition.hashCode());
+            }
+            assertFalse(blasts.clouds(scene, air(pressure)).isEmpty(), "The first frame brings the mark on the ground, so the burst already stands over it");
+            blasts.advance(1);
+            var live = blasts.clouds(scene, air(pressure));
+            assertEquals(List.of(pressure == Atmosphere.VACUUM ? GpuBlastClouds.Flow.CURTAIN : GpuBlastClouds.Flow.SHELL, GpuBlastClouds.Flow.CARPET),
+                  live.stream().map(GpuBlastClouds.Cloud::flow).toList());
+            assertEquals(4 * 55, live.getLast().bomblets().length);
+            var clouds = clouds();
+            clouds.soils(scene);
+            var out = new float[GpuBlastClouds.LIST + 4 * GpuBlastClouds.BOMBLETS];
+            assertEquals(2, clouds.pack(live, List.of(), false, BoardAtmosphere.lighting(air(pressure)), air(pressure), 1, 1, out, new BoundingBox()));
+            assertEquals(55, clouds.bomblets());
+            assertEquals(live.getLast().bomblets()[3], out[GpuBlastClouds.LIST + 3], "the moment the first one lands");
+        }
+    }
+
+    /** Fuel burns as one cloud: a fuel-air round's begins as a cold mist, an exploding tank's stirs a ring of dust too; without air neither burns. */
+    @Test
+    void fuelBurnsInAirAlone() throws Exception {
+        megamek.common.equipment.EquipmentType.initializeTypes();
+        BoardScene scene = struck(LAND);
+        for (var pressure : new Atmosphere[] { Atmosphere.STANDARD, Atmosphere.VACUUM }) {
+            var blasts = new GpuArtilleryBlast();
+            var profile = GpuArtilleryBlastTest.shot(true, "M_FAE").withDamagePerHit(20);
+            blasts.detonate(BoardGeometry.center(LAND, 0), profile, GroundDamagePlaybackTest.shot("ISLongTom", true, profile), 1);
+            blasts.advance(.2f);
+            if (pressure == Atmosphere.STANDARD) {
+                var mist = blasts.clouds(scene, air(pressure));
+                assertEquals(List.of(GpuBlastClouds.Flow.FUEL), mist.stream().map(GpuBlastClouds.Cloud::flow).toList());
+                assertEquals(0, mist.getFirst().hot());
+                blasts.advance(1);
+                assertTrue(blasts.clouds(scene, air(pressure)).getFirst().hot() > .5f);
+            }
+            blasts.clear();
+            var tank = new megamek.common.weapons.handlers.NukeStats();
+            tank.baseDamage = 100;
+            tank.degradation = 10;
+            blasts.detonateNuclear(BoardGeometry.center(LAND, 0), tank, 2, megamek.common.NuclearDetonation.Kind.EXPLOSION);
+            blasts.advance(.5f);
+            assertEquals(pressure == Atmosphere.VACUUM ? List.of(GpuBlastClouds.Flow.CURTAIN) : List.of(GpuBlastClouds.Flow.FRONT, GpuBlastClouds.Flow.FUEL),
+                  blasts.clouds(scene, air(pressure)).stream().map(GpuBlastClouds.Cloud::flow).toList());
+        }
     }
 }

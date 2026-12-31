@@ -18,10 +18,10 @@ import org.lwjgl.vulkan.*;
  * all of them, and a last one lays the result over the scene.
  */
 public final class VulkanSmoke implements AutoCloseable {
-    public static final int FLOATS = 48, HEADER = 44, MAX_CLOUDS = 16;
+    public static final int FLOATS = 52, HEADER = 44, MAX_CLOUDS = 16, BOMBLETS = 480;
     /** Cells of the live volumes (GpuBlastClouds deals out their slots) and pixels of a recorded layer. */
     public static final int WIDTH = 256, DEPTH = 152, SIDE = 960, SOILS = 96;
-    private static final int DETAIL = 128, FLOW = 32, PUSH = 32, FIELD = 12, SOIL = 13;
+    private static final int LIST = HEADER + MAX_CLOUDS * FLOATS, GROUND = 4 * (LIST + 4 * BOMBLETS), DETAIL = 128, FLOW = 32, PUSH = 32, FIELD = 12, SOIL = 13;
     private static final int[] TYPES = {
           VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
           VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -34,7 +34,7 @@ public final class VulkanSmoke implements AutoCloseable {
     public record Recording(int layers, int moments, ByteBuffer blocks, ByteBuffer flow) { }
 
     private final class Slot implements AutoCloseable {
-        final VulkanBuffer data = new VulkanBuffer(gpu, 4 * (HEADER + MAX_CLOUDS * FLOATS) + 8 * SOILS * SOILS,
+        final VulkanBuffer data = new VulkanBuffer(gpu, GROUND + 8 * SOILS * SOILS,
               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
         long set;
         VulkanImage depth, seen;
@@ -241,19 +241,19 @@ public final class VulkanSmoke implements AutoCloseable {
 
     /**
      * Work out the shape and light of this frame's clouds, before anything they shade is drawn. data holds the header (pixel
-     * to world, sun, sky and ground light, place of the ground map) and then FLOATS per cloud; soils the colours of the dust
-     * the ground gives, where they have changed.
+     * to world, sun, sky and ground light, place of the ground map), FLOATS for each of MAX_CLOUDS and the bomblets
+     * of the carpets among them, four values each; soils the colours of the dust the ground gives, where they have changed.
      */
-    public void prepare(VkCommandBuffer cmd, float[] data, int count, ByteBuffer soils) {
+    public void prepare(VkCommandBuffer cmd, float[] data, int count, int bomblets, ByteBuffer soils) {
         try (var stack = MemoryStack.stackPush()) {
             var slot = slot(cmd, stack, null);
-            slot.data.mapped().asFloatBuffer().put(data, 0, HEADER + count * FLOATS);
+            var record = slot.data.mapped().asFloatBuffer();
+            record.put(data, 0, HEADER + count * FLOATS).put(LIST, data, LIST, 4 * bomblets);
             if (soils != null) {
-                int at = 4 * (HEADER + MAX_CLOUDS * FLOATS);
-                slot.data.mapped().put(at, soils, 0, soils.remaining());
+                slot.data.mapped().put(GROUND, soils, 0, soils.remaining());
                 // The image's own barriers know the fragment stage alone.
                 vkCmdPipelineBarrier(cmd, COMPUTE, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, null, null, null);
-                soil.copy(stack, cmd, slot.data.handle(), at);
+                soil.copy(stack, cmd, slot.data.handle(), GROUND);
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, COMPUTE, 0, VkMemoryBarrier.calloc(1, stack).sType$Default()
                       .srcAccessMask(VK_ACCESS_SHADER_READ_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT), null, null);
             }
@@ -332,6 +332,12 @@ public final class VulkanSmoke implements AutoCloseable {
     }
 
     private static int groups(float cells, int cell) { return ((int) cells + cell - 1) / cell; }
+
+    /** Close while earlier frames may still draw with it. */
+    public void retire() {
+        synchronized (gpu.queue()) { check(vkQueueWaitIdle(gpu.queue()), "Finish the frames with these clouds"); }
+        close();
+    }
 
     @Override
     public void close() {

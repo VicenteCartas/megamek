@@ -269,7 +269,7 @@ public class TWGameManager extends AbstractGameManager {
     }
 
     /**
-     * For the picture alone: a nuclear or orbital strike leaves dust over the hexes it reaches. The marker goes out with
+     * For the picture alone: a blast on the ground leaves dust over the hexes it reaches. The marker goes out with
      * the others at the end of the phase and is saved with the board.
      */
     private void leaveDust(Coords centre, int boardId, int reach) {
@@ -33508,6 +33508,8 @@ public class TWGameManager extends AbstractGameManager {
         Vector<Integer> alreadyHit = new Vector<>();
 
         noteBlast(centre, boardId);
+        // A burst among aircraft raises none.
+        if (!flak) { leaveDust(centre, boardId, Math.max(1, falloff.radius)); }
         // This is artillery damage
         HashMap<Map.Entry<Integer, Coords>, Integer> blastShape = AreaEffectHelper.shapeBlast(ammo,
               centre,

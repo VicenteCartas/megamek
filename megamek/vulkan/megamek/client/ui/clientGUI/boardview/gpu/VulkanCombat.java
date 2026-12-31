@@ -8,7 +8,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 import megamek.common.Configuration;
 import megamek.common.weapons.handlers.AreaEffectHelper;
@@ -30,13 +30,15 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     private static final MMLogger LOGGER = MMLogger.create(VulkanCombat.class);
     private VulkanEffects quads;
     private VulkanPlumes terrain;
-    /** What the clouds of nuclear and orbital strikes are drawn from: nothing before {@link #loadClouds}. */
+    /** What the clouds of blasts are drawn from: nothing before {@link #loadClouds}. */
     private record Clouds(GpuBlastClouds played, VulkanSmoke smoke) { }
-    private Supplier<Clouds> loader;
+    private Function<GpuBlastClouds.Recordings, Clouds> loader;
+    private GpuBlastClouds.Recordings asked = GpuBlastClouds.Recordings.NONE;
+    /** What has been asked for last, until a frame takes it. */
     private CompletableFuture<Clouds> loading;
     private VulkanSmoke smoke;
     private GpuBlastClouds clouds;
-    private final float[] cloudData = new float[GpuBlastClouds.HEADER + GpuBlastClouds.MOST * GpuBlastClouds.FLOATS];
+    private final float[] cloudData = new float[GpuBlastClouds.LIST + 4 * GpuBlastClouds.BOMBLETS];
     private final org.megamek.render.math.BoundingBox cloudBounds = new org.megamek.render.math.BoundingBox();
     private final java.awt.Rectangle cloudArea = new java.awt.Rectangle();
     private final VulkanCamera cloudCamera = new VulkanCamera();
@@ -111,7 +113,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
             quads.prepareFlash(cache, target, shader("fov.vert"), shader("flash-cover.frag"));
         }
         if (dynamic) { starShells.prepare(gpu, cache, target); }
-        if (dynamic && loader == null) { loader = () -> load(gpu, cache, target, field); }
+        if (dynamic && loader == null) { loader = wanted -> load(gpu, cache, target, field, wanted); }
         if (dynamic && revision.water() != null && revision.water().hasField() && !quads.ready(SPLASH)) {
             quads.prepareQuad(SPLASH, cache, target, shader("effect-quads.vert"), shader("unit-splash.frag"));
         }
@@ -121,40 +123,51 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     }
 
     /**
-     * Has the clouds ready beside the frames, for a strike that is on its way or the dust of an earlier one (VulkanPlayback). Most
-     * games never see one: they read no file for it and make and draw nothing. A strike never waits for them; until they are
-     * there it shows its flash, its light and the burnt ground.
+     * Has the clouds ready beside the frames, for a blast that is on its way or the dust of an earlier one (VulkanPlayback). Many
+     * games never see one: they read no file for it and make and draw nothing. A blast never waits for them; until they are
+     * there it shows its flash, its light and the burnt ground. A strike after shells loads anew, with all recordings.
      */
-    void loadClouds() {
-        if (loading != null || loader == null) { return; }
-        loading = CompletableFuture.supplyAsync(loader, task -> Thread.ofPlatform().daemon().name("vulkan-blast-clouds").start(task));
+    void loadClouds(GpuBlastClouds.Recordings wanted) {
+        if (loader == null || wanted.compareTo(asked) <= 0) { return; }
+        asked = wanted;
+        var untaken = loading;
+        loading = CompletableFuture.supplyAsync(() -> {
+            close(untaken);
+            return loader.apply(wanted);
+        }, task -> Thread.ofPlatform().daemon().name("vulkan-blast-clouds").start(task));
     }
 
-    /** Whether a strike on this board has asked for its clouds. */
-    boolean loadsClouds() { return loading != null; }
+    private static void close(CompletableFuture<Clouds> untaken) {
+        var made = untaken == null ? null : untaken.join();
+        if (made != null) { made.smoke.close(); }
+    }
 
-    private static Clouds load(VulkanDevice gpu, long cache, VulkanTarget target, VulkanVolumes field) {
+    /** Whether a blast on this board has asked for its clouds. */
+    boolean loadsClouds() { return asked != GpuBlastClouds.Recordings.NONE; }
+
+    private static Clouds load(VulkanDevice gpu, long cache, VulkanTarget target, VulkanVolumes field, GpuBlastClouds.Recordings wanted) {
         long start = System.nanoTime();
         try {
-            var played = new GpuBlastClouds(Configuration.dataDir().toPath().resolve("models/effects/blasts.bin"));
+            var played = new GpuBlastClouds(Configuration.dataDir().toPath().resolve("models/effects/blasts.bin"), wanted);
             var smoke = new VulkanSmoke(gpu, cache, target, field, FINEST,
                   new VulkanSmoke.Recording(played.layers, played.moments, played.blocks, played.flow),
                   shader("smoke-noise"), shader("smoke-fill"), shader("smoke-light"), shader("smoke-march"), shader("smoke-shade"),
                   shader("smoke-draw.vert"), shader("smoke-draw.frag"));
             played.blocks = played.flow = null;
-            LOGGER.info("[BlastClouds] ready after {} ms", (System.nanoTime() - start) / 1_000_000);
+            LOGGER.info("[BlastClouds] {} ready after {} ms", wanted, (System.nanoTime() - start) / 1_000_000);
             return new Clouds(played, smoke);
         } catch (IOException | RuntimeException | OutOfMemoryError failure) {
-            LOGGER.warn(failure, "Could not load the clouds of nuclear and orbital strikes. The strikes show without them.");
+            LOGGER.warn(failure, "Could not load the clouds of blasts. They show without them.");
             return null;
         }
     }
 
     /** Only while no frame uses them. */
-    private void releaseClouds() {
-        var made = loading == null ? null : loading.join();
-        if (made != null) { made.smoke.close(); }
+    void releaseClouds() {
+        close(loading);
+        if (smoke != null) { smoke.close(); }
         loading = null;
+        asked = GpuBlastClouds.Recordings.NONE;
         smoke = null;
         clouds = null;
     }
@@ -172,13 +185,17 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     /** The blast clouds of this frame, collected with the other effects. The tactical and EID views leave out settled dust. */
     private void collectClouds(BoardScene scene, GpuGroundDamage ground, float windSeconds, boolean scenic) {
         cloudCount = 0;
-        if (loading == null || scene == null) { return; }
-        if (smoke == null) {
-            var made = loading.getNow(null);
-            if (made == null) { return; }
-            clouds = made.played;
-            smoke = made.smoke;
+        if (scene == null) { return; }
+        if (loading != null && loading.isDone()) {
+            var made = loading.join();
+            loading = null;
+            if (made != null) {
+                if (smoke != null) { smoke.retire(); }
+                clouds = made.played;
+                smoke = made.smoke;
+            }
         }
+        if (smoke == null) { return; }
         clouds.settle(scene, atmosphere, windSeconds, effects::settled);
         ground.embers = clouds.embers();
         if (!showVolumes) { return; }
@@ -192,7 +209,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
 
     /** Shape and light the clouds, and let them shade the board, before it is drawn. */
     void shade(VkCommandBuffer cmd, VulkanCloudField field, BoardClouds map) {
-        smoke.prepare(cmd, cloudData, cloudCount, soils);
+        smoke.prepare(cmd, cloudData, cloudCount, clouds.bomblets(), soils);
         soils = null;
         cloudsReady = true;
         float[] p = map.parameters;
@@ -206,11 +223,14 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         System.arraycopy(pixelToWorld.val, 0, cloudData, 0, 16);
         // Without a light to cast shadows nothing has needed them yet. The march reads the camera from the same record.
         if (cloudsReady) { smoke.camera(cmd, cloudData); }
-        else { smoke.prepare(cmd, cloudData, cloudCount, soils); soils = null; }
+        else { smoke.prepare(cmd, cloudData, cloudCount, clouds.bomblets(), soils); soils = null; }
         cloudsReady = false;
         cloudCamera.project(camera.camera, cloudBounds, target.width(), target.height(), 4, cloudArea);
+        // Clouds that cover little of the view are looked through more finely for the same number of rays.
+        float block = target.height() / (float) rays * (settledOnly ? 2 : 1);
+        block = Math.min(block, (float) Math.ceil(Math.sqrt(cloudArea.width * (float) cloudArea.height / (.45f * rays * rays))));
         smoke.draw(cmd, target, cloudData, cloudArea.x, cloudArea.y, cloudArea.x + cloudArea.width, cloudArea.y + cloudArea.height,
-              Math.max(FINEST, Math.round(target.height() / (float) rays * (settledOnly ? 2 : 1))), steps, fine, settledOnly ? 2 : 3);
+              Math.max(FINEST, Math.round(block)), steps, fine, settledOnly ? 2 : 3);
     }
 
     /** The session shows no board. */

@@ -67,7 +67,7 @@ final class GpuGroundDamage {
     enum Style {
         LASER("laser-gouge"), PPC("ppc-gouge"), BALLISTIC("ballistic-gouge"),
         LASER_BLAST("laser-blast"), PPC_BLAST("ppc-blast"), BALLISTIC_BLAST("ballistic-blast"),
-        BLAST("explosive-blast"), BURN("fire-burn"), PLASMA("plasma-splash");
+        BLAST("explosive-blast"), SHELL("explosive-blast"), BURN("fire-burn"), PLASMA("plasma-splash");
 
         private final String file;
         Style(String file) { this.file = file; }
@@ -92,7 +92,7 @@ final class GpuGroundDamage {
             // Captured weapon flags take precedence over a mesh's generic energy/bullet emitter.
             if (shot != null) {
                 // Fuel-air ordnance burns rather than digs: it chars the ground of every hex in its radius.
-                if (shot.artillery()) { return fuelAir() ? Style.BURN : Style.BLAST; }
+                if (shot.artillery()) { return fuelAir() ? Style.BURN : Style.SHELL; }
                 if (shot.plasma()) { return Style.PLASMA; }
                 if (shot.ppc()) { return Style.PPC; }
             }
@@ -149,7 +149,7 @@ final class GpuGroundDamage {
             if ((style == Style.BURN) && fuelAir()) {
                 return BoardRelief.metres(FUEL_AIR_CHAR_METRES);
             }
-            if ((style == Style.BLAST) && (shot != null) && shot.artillery()) {
+            if (style == Style.SHELL) {
                 // An artillery crater, and the scorch marks in its rings, grow in step with damage as its blast does.
                 return BoardRelief.metres(blastCraterMetres(ARTILLERY_CRATER_DAMAGE) * damage / ARTILLERY_CRATER_DAMAGE);
             }
@@ -1043,6 +1043,8 @@ final class GpuGroundDamage {
                     int pixel = first + i / width * color.width() + i % width;
                     float alpha = color.value(pixel, 3) / 255f;
                     float shade = color.value(pixel, 0) / 255f;
+                    // A shell digs its hole: a shallow one (below) with dark earth at the bottom, not soot.
+                    if (style == Style.SHELL) { shade += Math.max(0, .33f * (1 - shade / .45f)); }
                     float glass = relief == null ? 0 : (1 - relief.value(pixel, 1) / 255f) / (1 - GLASS_ROUGHNESS);
                     float level = relief == null ? .5f : relief.value(pixel, 0) / 255f;
                     // Premultiply coverage before filtering, avoiding dark fringes from transparent texels.
@@ -1052,7 +1054,7 @@ final class GpuGroundDamage {
                 variants.add(levels(mask));
             }
             // Godot gives a heightmap's range in hundredths of the texture's width, here over one mark's radius.
-            float range = relief == null ? 0 : material.heightmapScale() / 100 * 2 * columns;
+            float range = relief == null ? 0 : material.heightmapScale() / 100 * 2 * columns * (style == Style.SHELL ? .55f : 1);
             return new BrushArt(variants, (float) height / width, range);
         } catch (RuntimeException error) {
             LOGGER.warn("Could not load ground scar {}: {}", name, error.getMessage());

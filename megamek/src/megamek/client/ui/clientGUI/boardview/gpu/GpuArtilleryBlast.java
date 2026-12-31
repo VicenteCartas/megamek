@@ -36,10 +36,9 @@ import org.megamek.render.math.Vector3;
  * that outlives the attack which caused it. An attack's own clock ends a third of a second after contact, but a shell's
  * fire, thrown earth and smoke column take several seconds to rise and drift away, so each blast keeps its own clock.
  *
- * <p>A blast is one of three shapes, chosen per shell so a barrage does not repeat itself: a crown of jagged spikes of
- * earth and fire with a dust skirt, a fireball rising into a mushroom on a thin stem, or a bright billowing fireball
- * over a dark base. The crown and the fireball leave a dark smoke mass that the wind carries off; the mushroom's cap
- * darkens into its own.</p>
+ * <p>A shell that bursts in the ground is one short flash in a dark fountain of earth, whose dust hangs and drifts off:
+ * one of several recorded flows ({@link GpuBlastClouds}), turned its own way, so that a barrage does not repeat itself.
+ * A cluster round's bomblets lift one low carpet of dust between them.</p>
  *
  * <p>The blast stays in the target hex. The hexes around it that the shell also damages each take a piece of debris,
  * thrown on its own arc and landing at its own moment, which leaves a scorch mark sized for that ring's damage.</p>
@@ -48,18 +47,20 @@ final class GpuArtilleryBlast {
     private static final MMLogger LOGGER = MMLogger.create(GpuArtilleryBlast.class);
 
     /**
-     * The blast shapes: the first three after the reference sheet the effect was drawn from, CLUSTER for a round that
-     * bursts in the air and scatters bomblets over its target hex and the ring around it, and MINES for a round that
+     * The blast shapes: SHELL for a high-explosive one in the ground, FIREBALL for what burns in the open, CLUSTER for a
+     * round that bursts in the air and scatters bomblets over its target hex and the ring around it, and MINES for a round that
      * opens above the hex it lands on and lets its mines drift down into that hex alone. DUD for a round that came down
      * without going off, a homing round with no TAG to follow; FUEL_AIR for a fuel-air round; STAR_SHELL for an
      * illumination round, bursting high over its target to hang its flare.
      */
-    enum Style { CROWN, MUSHROOM, FIREBALL, CLUSTER, MINES, DUD, FUEL_AIR, STAR_SHELL, NUCLEAR }
+    enum Style { SHELL, FIREBALL, CLUSTER, MINES, DUD, FUEL_AIR, STAR_SHELL, NUCLEAR }
 
     /** How long the slowest layer of a blast (its smoke) lasts. */
     static final float SECONDS = 5.5f;
     /** A nuclear round's blast lasts longer: its mushroom keeps rising after the shock front has crossed the board. */
     static final float NUCLEAR_SECONDS = 18;
+    /** The recorded shell's dust has gone after so long; a larger one's takes longer ({@link #life}). */
+    static final float SHELL_SECONDS = 9.5f;
     /**
      * The shock front crosses a blast area of {@link #SHOCK_HEXES} hexes or more in this time; a smaller blast's front
      * crosses its area quicker ({@link #shockSeconds}).
@@ -73,12 +74,18 @@ final class GpuArtilleryBlast {
     static final float SECONDS_PER_PLAYBACK = (float) (1 / UnitMotion.Speed.NORMAL.rate);
     /** The nuclear type an artillery round's Davy Crockett-M warhead detonates as (doNuclearExplosion). */
     static final int DAVY_CROCKETT_TYPE = 1;
+    /** So long burning fuel and its smoke are seen, however much of it there is, and the radius in metres the recorded fuel lay in. */
+    private static final float FIRE_SECONDS = 9.5f, RECORDED_FUEL = 42;
+    /** From this radius in hexes on a shell drives a ring of dust over the ground: the large Cruise Missiles'. */
+    private static final int RING_HEXES = 3;
     /** At most this many blasts draw at once. A heavier barrage reuses the oldest blast's slot. */
-    static final int MAX_BLASTS = 6;
+    static final int MAX_BLASTS = 8;
     /** At most this many live nuclear blasts move the plants and spread their scorch (terrain-shocks.glsl). */
     static final int MAX_SHOCKS = 4;
     /** At most this many pieces of debris per blast: every hex of four rings, a Cruise Missile/120's R4. */
     static final int MAX_DEBRIS = 60;
+    /** The damage of the largest mark outside the target hex: more than a Long Tom's first ring, some 5 m in radius. */
+    private static final double LARGEST_RING_MARK = 20;
     /**
      * Artillery rounds that lay a minefield in the hex they land on (the server's deliverFASCAMMinefield and
      * deliverThunderVibraMinefield). Thunder Active-IV is listed for when it is implemented.
@@ -128,38 +135,19 @@ final class GpuArtilleryBlast {
     /** Any hex away from the board's edge: its neighbours sit at the same offsets as every other hex's. */
     private static final Coords LAYOUT_HEX = new Coords(10, 10);
 
-    private static final Look FIRE = new Look(.85f, .75f, .1f);
     private static final Look BRIGHT_FIRE = new Look(.55f, 1, 0);
-    private static final Look EARTH = new Look(.35f, 0, .9f);
-    /** A fuel-air round's dispersed fuel: a pale, low vapour before it lights. */
-    private static final Look FUEL_HAZE = new Look(0, 0, .15f);
-    /** Its ignition and roiling column: violent fire, churning and flecked with burning metal. */
-    private static final Look FUEL_FIRE = new Look(.35f, .6f, 0, 1);
-    private static final Look FUEL_COLUMN = new Look(.9f, .75f, .05f, 1);
-    /** The heavy black soot it leaves, still churning a little. */
-    private static final Look FUEL_SOOT = new Look(1, .2f, 0, .5f);
-    /** Burning chunks it throws out. */
-    private static final Look FUEL_CHUNK = new Look(.2f, 1, 0, .6f);
+    private static final Look EARTH = new Look(-1, 0, .95f);
     /**
      * Seconds after landing a fuel-air round's dispersed fuel lights; its terrain changes show then too. Half a second
      * lets the spreading cloud read as fuel before it goes up.
      */
     static final float FUEL_AIR_IGNITION_SECONDS = .5f;
-    /** How long a fuel-air round's haze takes to burn away under its sheet of fire. */
-    private static final float FUEL_HAZE_LINGER_SECONDS = .2f;
-    /** How dense a fuel-air round's haze is at its thickest. */
-    private static final float FUEL_HAZE_OPACITY = .55f;
     /** How strongly a fuel-air blast draws in thin air, where it does half damage. */
     private static final float THIN_AIR_INTENSITY = .65f;
-    private static final int FUEL_AIR_CHUNKS = 12;
     /** The hex a fuel-air blast drawn without an attack, such as in the shader preview, is laid out around. */
     private static final Coords PREVIEW_HEX = new Coords(6, 6);
-    /** Clods of earth a dud throws up where it strikes. */
-    private static final int DUD_CLODS = 7;
-    private static final Look SMOKE = new Look(1, .45f, .1f);
-    private static final Look CAP = new Look(.9f, .4f, 0);
+    private static final Look SMOKE = new Look(.55f, 0, .2f);
     private static final Look DEBRIS = new Look(.8f, .3f, .6f);
-    private static final Look BURST_SMOKE = new Look(.55f, .1f, 0);
     private static final Look PALE_SMOKE = new Look(0, 0, .1f);
     /** Darkest soot with no ember: a mine reads as a small solid dark shape. */
     private static final Look MINE = new Look(1, 0, 0);
@@ -168,7 +156,9 @@ final class GpuArtilleryBlast {
     /** A cluster round's damage that one bomblet stands for: a 20-damage hex gets five, a 5-damage hex two. */
     private static final float DAMAGE_PER_BOMBLET = 4;
     /** Bomblets drawn for each one the damage alone calls for. */
-    private static final float BOMBLET_DENSITY = 1.5f;
+    private static final float BOMBLET_DENSITY = 2.4f;
+    /** So many come down for each that leaves its mark on the ground. */
+    private static final float BOMBLETS_PER_MARK = 1.6f;
     /** The cluster round the shader preview shows: a Long Tom's, 20/10 over one ring. */
     static final AreaEffect PREVIEW_CLUSTER = new AreaEffect(1, 20, 10, true);
 
@@ -275,16 +265,16 @@ final class GpuArtilleryBlast {
             boolean noFuelAirBurn = fuelAir && (fuelAirStrength == AreaEffectHelper.FuelAirStrength.NONE);
             style = scheduledNuke != null ? Style.NUCLEAR : (isDud(profile) || noFuelAirBurn) ? Style.DUD : isStarShell(profile) ? Style.STAR_SHELL
                   : laysMines(profile) ? Style.MINES : area.cluster() ? Style.CLUSTER : fuelAir ? Style.FUEL_AIR
-                  : style(profile, key);
+                  : style(profile);
             intensity = (fuelAirStrength == AreaEffectHelper.FuelAirStrength.HALF) && fuelAir ? THIN_AIR_INTENSITY : 1;
             targetHex = landingHex(profile, attack);
-            drawSeed = ((style == Style.MINES) && (targetHex != null)) ? mineSeed(targetHex) : key;
+            drawSeed = ((style == Style.MINES) && (targetHex != null)) ? hexSeed(targetHex) : key;
             pieces = switch (style) {
                 case MINES -> mines(drawSeed, minesFor(minefieldDensity(weaponName(attack), profile)));
                 case CLUSTER -> bomblets(area, key);
                 case DUD, STAR_SHELL, NUCLEAR -> List.of();
                 case FUEL_AIR -> fuelAirHexes(targetHex, area.hexRadius());
-                default -> debrisPieces(area.hexRadius(), key);
+                default -> debrisPieces(targetHex, area.hexRadius(), key);
             };
             nuke = scheduledNuke != null ? scheduledNuke : style == Style.NUCLEAR ? nuclearStats(profile) : null;
             Vector3 hexCentre = targetHex == null ? ground : BoardGeometry.center(targetHex, 0);
@@ -410,14 +400,12 @@ final class GpuArtilleryBlast {
      * The shape of the blast: a nuclear round always mushrooms, a fuel-air round burns as one, and anti-air rounds and
      * inferno bombs burn as a fireball.
      */
-    static Style style(@Nullable ResolvedAttack.Shot profile, int seed) {
+    static Style style(@Nullable ResolvedAttack.Shot profile) {
         Set<String> munitions = profile == null ? Set.of() : profile.munitions();
         if (nuclearStats(profile) != null) { return Style.NUCLEAR; }
         if (munitions.contains("M_FAE")) { return Style.FUEL_AIR; }
-        if (munitions.contains("M_ADA") || munitions.contains("M_INFERNO")) { return Style.FIREBALL; }
-        // Crowns are what a shell landing in earth mostly throws up; the other two keep a barrage varied.
-        float pick = random(seed, 7);
-        return pick < .5f ? Style.CROWN : pick < .75f ? Style.MUSHROOM : Style.FIREBALL;
+        if (munitions.contains("M_ADA") || munitions.contains("M_INFERNO") || munitions.contains("M_INFERNO_IV")) { return Style.FIREBALL; }
+        return Style.SHELL;
     }
 
     /** Uses the server-observed ammunition type, retaining support for older Davy Crockett profiles. */
@@ -428,10 +416,14 @@ final class GpuArtilleryBlast {
         return type == null ? null : AreaEffectHelper.getNukeStats(type);
     }
 
-    /** Whether the blast's clouds are played from recorded flows (GpuBlastClouds): a nuclear strike's or round's, or an orbital bombardment's. */
-    static boolean raisesClouds(BoardScene.Animation event) {
-        return event instanceof BoardScene.Detonation strike ? strike.result().kind() != NuclearDetonation.Kind.EXPLOSION
-              : event instanceof BoardScene.Combat attack && nuclearStats(attack.result().shot()) != null;
+    /** Which recorded flows the event's clouds are played from: a shell in the ground and a cluster round need few of them. */
+    static GpuBlastClouds.Recordings recordings(BoardScene.Animation event) {
+        if (event instanceof BoardScene.Detonation) { return GpuBlastClouds.Recordings.ALL; }
+        if (!(event instanceof BoardScene.Combat attack)) { return GpuBlastClouds.Recordings.NONE; }
+        var shot = attack.result().shot();
+        if (!drawsLanding(shot) || isStarShell(shot)) { return GpuBlastClouds.Recordings.NONE; }
+        return style(shot) == Style.SHELL && areaEffect(attack.result().equipmentName(), shot).hexRadius() < RING_HEXES
+              ? GpuBlastClouds.Recordings.SHELLS : GpuBlastClouds.Recordings.ALL;
     }
 
     /** Where an artillery shell came down; null for any other attack. */
@@ -467,6 +459,8 @@ final class GpuArtilleryBlast {
             LOGGER.debug("[ArtilleryBlast] {} is not a weapon, the blast stays in its hex", weaponName);
             return AreaEffect.TARGET_HEX_ONLY;
         }
+        // It sets its hex and the ring around it on fire (TWGameManager#deliverArtilleryInferno).
+        if (profile.munitions().contains("M_INFERNO_IV")) { return new AreaEffect(1, (int) profile.damagePerHit(), 0, false); }
         AmmoType round = round(weapon, profile.munitions());
         if (round == null) {
             LOGGER.debug("[ArtilleryBlast] no {} round carries {}, the blast stays in its hex", weaponName,
@@ -481,7 +475,10 @@ final class GpuArtilleryBlast {
         return new AreaEffect(radius, falloff.damage, falloff.falloff, falloff.clusterMunitionsFlag);
     }
 
-    /** The round of the weapon's ammunition family whose munitions are exactly those the shot carried. */
+    /**
+     * The round of the weapon's ammunition family whose munitions are exactly those the shot carried. Every Cruise Missile is of one
+     * family: there the size decides too.
+     */
     private static @Nullable AmmoType round(WeaponType weapon, Set<String> munitions) {
         AmmoType standard = null;
         List<AmmoType> rounds = AmmoType.getMunitionsFor(weapon.getAmmoType());
@@ -491,6 +488,7 @@ final class GpuArtilleryBlast {
             return null;
         }
         for (AmmoType candidate : rounds) {
+            if (candidate.getAmmoType() == AmmoType.AmmoTypeEnum.CRUISE_MISSILE && candidate.getRackSize() != weapon.getRackSize()) { continue; }
             Set<String> names = new HashSet<>();
             for (AmmoType.Munitions munition : candidate.getMunitionType()) { names.add(munition.name()); }
             if (names.equals(munitions)) { return candidate; }
@@ -505,8 +503,10 @@ final class GpuArtilleryBlast {
      * somewhere inside its hex and at its own moment, the outer rings a little later than the inner ones. Each hex
      * takes as many fragments as the budget allows, up to five, and the first of them leaves the hex's scorch mark. A
      * shell that damages only its own hex throws a spray that stays inside it.
+     *
+     * @param target the target hex, or {@code null} for a blast drawn without an attack, laid out around a fixed hex
      */
-    static List<Piece> debrisPieces(int hexRadius, int seed) {
+    static List<Piece> debrisPieces(@Nullable Coords target, int hexRadius, int seed) {
         List<Piece> pieces = new ArrayList<>();
         float hex = BoardGeometry.height();
         if (hexRadius == 0) {
@@ -520,22 +520,26 @@ final class GpuArtilleryBlast {
         }
         int hexes = 3 * hexRadius * (hexRadius + 1);
         int perHex = Math.clamp(MAX_DEBRIS / hexes, 1, MAX_FRAGMENTS_PER_HEX);
-        Vector3 centre = BoardGeometry.center(LAYOUT_HEX, 0);
+        Coords middle = target == null ? LAYOUT_HEX : target;
+        Vector3 centre = BoardGeometry.center(middle, 0);
         for (int ring = 1; ring <= hexRadius; ring++) {
-            for (Coords coords : LAYOUT_HEX.allAtDistance(ring)) {
+            for (Coords coords : middle.allAtDistance(ring)) {
                 Vector3 hexCentre = BoardGeometry.center(coords, 0);
                 for (int fragment = 0; fragment < perHex; fragment++) {
                     int piece = pieces.size();
                     if (piece == MAX_DEBRIS) { return pieces; }
                     // Somewhere in the hex rather than its exact centre, so neither the spray nor the marks form a
-                    // neat grid. Within a circle that fits inside the hex, so no fragment strays into a neighbour;
-                    // the marking fragment stays nearer the middle so its mark sits clearly in its hex.
-                    float spread = hex * (fragment == 0 ? .25f : .4f) * (float) Math.sqrt(random(seed, piece + 300));
-                    float bearing = random(seed, piece + 320) * MathUtils.PI2;
+                    // neat grid. Within a circle that fits inside the hex, so no fragment strays into a neighbour.
+                    // A hex is always marked at the same place, some way off its middle: six marks around a shell's
+                    // own crater would else read as a hexagon.
+                    boolean marks = fragment == 0;
+                    int place = marks ? hexSeed(coords) : seed + piece;
+                    float spread = hex * (marks ? .14f + .2f * random(place, 300) : .4f * (float) Math.sqrt(random(place, 300)));
+                    float bearing = random(place, 320) * MathUtils.PI2;
                     float offsetX = hexCentre.x - centre.x + MathUtils.cos(bearing) * spread;
                     float offsetY = hexCentre.y - centre.y + MathUtils.sin(bearing) * spread;
                     float flight = fragmentFlight(ring, seed, piece);
-                    pieces.add(new Piece(offsetX, offsetY, ring, launch(seed, piece), flight, fragment == 0));
+                    pieces.add(new Piece(offsetX, offsetY, ring, launch(seed, piece), flight, marks));
                 }
             }
         }
@@ -562,14 +566,16 @@ final class GpuArtilleryBlast {
                 for (int bomblet = 0; bomblet < inHex; bomblet++) {
                     int piece = pieces.size();
                     if (piece == MAX_DEBRIS) { return pieces; }
-                    float bearing = random(seed, piece + 400) * MathUtils.PI2;
-                    // Square root spreads the bomblets evenly over the hex rather than crowding its centre.
-                    float out = hex * .38f * (float) Math.sqrt(random(seed, piece + 420));
-                    float offsetX = hexCentre.x - centre.x + MathUtils.cos(bearing) * out;
-                    float offsetY = hexCentre.y - centre.y + MathUtils.sin(bearing) * out;
+                    // Up to the hex's borders, in one of the three diamonds it is made of. A sequence that fills its gaps keeps
+                    // them from crowding in one place.
+                    float along = hex * .55f * ((random(seed, 400 + ring * 20 + hexIndex) + piece * .7548777f) % 1);
+                    float aside = hex * .55f * ((random(seed, 420 + ring * 20 + hexIndex) + piece * .5698403f) % 1);
+                    float turn = 120 * ((piece + (int) (3 * random(seed, 440 + ring * 20 + hexIndex))) % 3);
+                    float offsetX = hexCentre.x - centre.x + MathUtils.cosDeg(turn) * along + MathUtils.cosDeg(turn + 120) * aside;
+                    float offsetY = hexCentre.y - centre.y + MathUtils.sinDeg(turn) * along + MathUtils.sinDeg(turn + 120) * aside;
                     float release = .08f + .25f * random(seed, piece + 440);
                     float fall = .35f + .3f * random(seed, piece + 460);
-                    pieces.add(new Piece(offsetX, offsetY, ring, release, fall, true));
+                    pieces.add(new Piece(offsetX, offsetY, ring, release, fall, bomblet * BOMBLETS_PER_MARK < inHex));
                 }
             }
         }
@@ -769,7 +775,51 @@ final class GpuArtilleryBlast {
     /** Ages every blast and retires those whose smoke has cleared. */
     void advance(float seconds) {
         for (Blast blast : blasts) { blast.seconds += seconds; }
-        blasts.removeIf(blast -> blast.seconds >= (nuclear(blast) ? NUCLEAR_SECONDS : SECONDS));
+        blasts.removeIf(blast -> blast.seconds >= life(blast));
+    }
+
+    /** How long a blast is seen. */
+    private static float life(Blast blast) {
+        return nuclear(blast) ? NUCLEAR_SECONDS : blast.style == Style.SHELL ? SHELL_SECONDS * (float) Math.sqrt(shellScale(blast.profile))
+              : blast.style == Style.CLUSTER ? SHELL_SECONDS : fire(blast) > 0 ? FIRE_SECONDS : SECONDS;
+    }
+
+    /**
+     * How large a blast's burning fuel is beside the recorded one, 0 where none burns: a fuel-air round's covers its radius, less
+     * of it in thin air, and so does an Arrow IV's inferno; that of a tank, an ammunition store or an inferno bomb grows with the root of its damage.
+     */
+    private static float fire(Blast blast) {
+        if (blast.style == Style.FUEL_AIR || blast.style == Style.FIREBALL && blast.area.hexRadius() > 0) { return .95f * (blast.area.hexRadius() + .6f) * BoardGeometry.height() / BoardRelief.metres(1) / RECORDED_FUEL * blast.intensity; }
+        boolean explosion = blast.nuke != null && !nuclear(blast);
+        if (!explosion && blast.style != Style.FIREBALL) { return 0; }
+        double damage = explosion ? blast.nuke.baseDamage : blast.profile == null || blast.profile.damagePerHit() <= 0 ? REFERENCE_DAMAGE : blast.profile.damagePerHit();
+        return .3f * (float) Math.sqrt(Math.clamp(damage / REFERENCE_DAMAGE, .4, 8));
+    }
+
+    /** The clock of a blast's recorded fire: a smaller one burns faster. A fuel-air round's begins when its mist lights. */
+    private static float fireClock(Blast blast) {
+        return (blast.seconds - (blast.style == Style.FUEL_AIR ? FUEL_AIR_IGNITION_SECONDS : 0)) / (float) Math.sqrt(fire(blast));
+    }
+
+    /**
+     * How large a shell's burst is beside the recorded one, a 20-damage shell's of some 25 m: the earth it lifts grows with
+     * its charge, so its height with the root of it, a Cruise Missile/120's to twice as much.
+     */
+    static float shellScale(@Nullable ResolvedAttack.Shot profile) {
+        double damage = profile == null || profile.damagePerHit() <= 0 ? REFERENCE_DAMAGE : profile.damagePerHit();
+        return 1.2f * (float) Math.pow(Math.clamp(damage / REFERENCE_DAMAGE, .25, 8), .45);
+    }
+
+    /** How much longer the charge of a burst of this size ({@link #shellScale}) flashes than a small shell's: a Cruise Missile's is a ball of fire. */
+    static float burning(float size) { return Math.max(1, (size / 1.35f) * (size / 1.35f)); }
+
+    /**
+     * The clock of a shell's recorded burst: a larger one takes longer, and the jets shoot up faster than they were recorded.
+     * Its first frame, which also brings the mark on the ground, already shows the burst over it.
+     */
+    private static float shellClock(Blast blast) {
+        float t = .05f + blast.seconds / (float) Math.sqrt(shellScale(blast.profile));
+        return t + .45f * (1 - (float) Math.exp(-t / .35f));
     }
 
     /** Use the landing's own clock and damage, including dropped bombs and strikes without a firing unit. */
@@ -906,8 +956,8 @@ final class GpuArtilleryBlast {
     void clear() { blasts.clear(); }
 
     /**
-     * The clouds of the live nuclear blasts: the dust wall behind each front and the cloud over ground zero, white over
-     * water. Thin air lifts less dust, and so does ground wet with rain or under falling snow. Without air there is no
+     * The clouds of the live blasts. A shell's is one burst of earth, a cluster round's one carpet of dust. A nuclear blast has
+     * the dust wall behind its front and the cloud over ground zero, white over water. Thin air lifts less dust, and so does ground wet with rain or under falling snow. Without air there is no
      * front and nothing billows: the soil flies up and falls back on its own arcs, the slower the lighter the world.
      */
     List<Cloud> clouds(BoardScene scene, BoardAtmosphere.Settings sky) {
@@ -915,9 +965,17 @@ final class GpuArtilleryBlast {
         float lifted = (sky.pressure().isThin() ? .55f : 1) * (1 - .6f * Math.max(sky.effects().rain(), sky.effects().snow()));
         var clouds = new ArrayList<Cloud>();
         for (Blast blast : blasts) {
-            // Its very first frame is all flash.
-            if (!nuclear(blast) || blast.seconds <= 0) { continue; }
-            float radius = nuclearRadius(blast.nuke), metre = BoardRelief.metres(1);
+            // A strike's very first frame is all flash.
+            if (nuclear(blast) && blast.seconds <= 0) { continue; }
+            float metre = BoardRelief.metres(1);
+            if (blast.nuke == null && (blast.style == Style.SHELL || scatters(blast.style))) {
+                clouds.add(burst(blast, scene, air, sky.gravity(), lifted, metre));
+                // The largest charges, a Cruise Missile's, sweep the dust off the ground as far as they reach.
+                if (air && blast.style == Style.SHELL && blast.area.hexRadius() >= RING_HEXES) { clouds.add(ring(blast, (blast.area.hexRadius() + .5f) * BoardGeometry.height(), .5f * lifted, 7)); }
+            }
+            if (fire(blast) > 0) { burn(blast, scene, air, sky.gravity(), lifted, metre, clouds); }
+            if (!nuclear(blast)) { continue; }
+            float radius = nuclearRadius(blast.nuke);
             float scale = cloudScale(radius / metre);
             // In its second half the dust spreads, sinks and thins, always by the same share, or a thick cloud would go all
             // at once. The mushroom does so two seconds later.
@@ -958,7 +1016,75 @@ final class GpuArtilleryBlast {
             clouds.add(new Cloud(Flow.NUCLEAR, foot, risen, scale * metre * (1 + .2f * late), blast.drawSeed, left, smoke,
                   (1 + .3f * big) * (1 - .35f * late), (1 + .35f * big) * (1 - .45f * pale), water ? 0 : .5f - .2f * pale, late));
         }
+        // Where there are more than can be shown, a strike's come first.
+        clouds.sort(java.util.Comparator.comparing(Cloud::flow));
         return clouds;
+    }
+
+    /** Whether a blast kicks up its dust in several small places, or a single one, instead of one large burst. */
+    private static boolean scatters(Style style) { return style == Style.CLUSTER || style == Style.MINES || style == Style.DUD; }
+
+    /**
+     * What a shell throws up, in a vacuum the earth alone on its arcs, or the carpet of a cluster round's bomblets. Mines settle with a
+     * little dust each, and a round that did not go off throws up one small burst of dirt; neither has a flash.
+     */
+    private static Cloud burst(Blast blast, BoardScene scene, boolean air, float gravity, float lifted, float metre) {
+        boolean cluster = scatters(blast.style);
+        float scale = cluster ? 1 : shellScale(blast.profile), clock = cluster ? blast.seconds : shellClock(blast);
+        float late = Math.clamp((clock - 4) / ((cluster ? life(blast) : SHELL_SECONDS) - 4), 0, 1), left = (float) Math.exp(-1.5 * late) * fadeOut(late, .5f);
+        var tile = BoardGeometry.tile(scene, blast.ground.x, blast.ground.y);
+        // Fresh earth is darker than the dust that stays of it; spray is not.
+        float dark = tile != null && tile.waterDepth() > 0 ? 0 : cluster ? .8f - .3f * Math.min(1, clock / 3) : .92f - .4f * Math.clamp((clock - 1) / 3.5f, 0, 1);
+        if (cluster) {
+            if (blast.style == Style.DUD) { return new Cloud(Flow.CARPET, blast.ground, clock, metre, blast.drawSeed, left * lifted, GpuBlastClouds.VAPOUR, 1, 0, dark, late, new float[] { 0, 0, 1.3f, 0 }); }
+            boolean mines = blast.style == Style.MINES;
+            var bomblets = new float[4 * blast.pieces.size()];
+            for (int i = 0; i < blast.pieces.size(); i++) {
+                var landing = blast.landings.get(i);
+                bomblets[4 * i] = (landing.x - blast.ground.x) / metre;
+                bomblets[4 * i + 1] = (landing.y - blast.ground.y) / metre;
+                bomblets[4 * i + 2] = (mines ? .3f : .75f) + (mines ? .1f : .55f) * random(blast.drawSeed, i + 480);
+                bomblets[4 * i + 3] = blast.pieces.get(i).landing();
+            }
+            return new Cloud(Flow.CARPET, blast.ground, clock, metre, blast.drawSeed, left * lifted, GpuBlastClouds.VAPOUR, 1, mines ? 0 : 1, dark, late, bomblets);
+        }
+        if (!air) {
+            float size = SHELL_CURTAIN * scale;
+            return new Cloud(Flow.CURTAIN, blast.ground, blast.seconds * (float) Math.sqrt(Math.max(.02f, gravity) / size), size * metre, blast.drawSeed,
+                  fadeOut(clock / SHELL_SECONDS, .5f), GpuBlastClouds.VAPOUR, 1, 1, dark, 0);
+        }
+        return new Cloud(Flow.SHELL, blast.ground, clock, scale * metre, blast.drawSeed, left * lifted, GpuBlastClouds.VAPOUR, .5f + .5f * (float) Math.sqrt(burning(scale)), 1, dark, late);
+    }
+
+    /**
+     * Fuel that burns in the open: a pale mist first where a fuel-air round spreads it, then all of it at once, rolling up into
+     * black smoke. An explosion that brought structures down has a faint ring of dust behind its front besides (user,
+     * 2026-11-09: it stirs the ground, it does not lift it). Without air there is only what it throws.
+     */
+    private static void burn(Blast blast, BoardScene scene, boolean air, float gravity, float lifted, float metre, List<Cloud> clouds) {
+        if (!air) {
+            clouds.add(burst(blast, scene, false, gravity, lifted, metre));
+            return;
+        }
+        // However large the fire was, the ground shows through its smoke after some six seconds.
+        float scale = fire(blast), clock = fireClock(blast), late = Math.clamp((blast.seconds - 3.5f) / (FIRE_SECONDS - 3.5f), 0, 1), left = (float) Math.exp(-4 * late) * fadeOut(late, .6f);
+        float spread = Math.clamp(blast.seconds / FUEL_AIR_IGNITION_SECONDS, 0, 1), lit = Math.clamp(clock / .07f, 0, 1);
+        boolean mist = blast.style == Style.FUEL_AIR;
+        // Fuel flares up, then burns yellow, not white. The recording begins small and all aflame and has its darker folds only later: its first
+        // half second is over in a few frames.
+        float hot = .59f + .5f * (float) Math.exp(-Math.max(0, clock) / .2f) + .42f * Math.clamp((clock - 1.2f) / 3.3f, 0, 1);
+        // A wide sheet of fire draws together instead of standing as tall as it is broad.
+        clouds.add(new Cloud(Flow.FUEL, blast.ground, Math.max(0, clock) + .45f * Math.clamp(clock / .08f, 0, 1), scale * metre * (mist && clock < 0 ? .2f + .8f * spread * (2 - spread) : 1), blast.drawSeed,
+              left * (mist ? .45f + .55f * lit : 1), mist ? GpuBlastClouds.MIST.cpy().lerp(GpuBlastClouds.SOOT, lit) : GpuBlastClouds.SOOT, Math.clamp(1.25f / scale, .5f, 1), mist ? hot * lit : hot, .3f, late));
+        if (blast.nuke != null) { clouds.add(ring(blast, nuclearRadius(blast.nuke), .3f * lifted, 3)); }
+    }
+
+    /** The low dust behind a front that is not a strike's, over its whole area; it is gone {@code seconds} after the front got there. */
+    private static Cloud ring(Blast blast, float radius, float opacity, float seconds) {
+        float metre = BoardRelief.metres(1), reach = Math.min(1, shockReach(blast.seconds, radius) / radius);
+        float after = reach < 1 ? 0 : blast.seconds - shockSeconds(radius), gone = Math.clamp(after / seconds, 0, 1);
+        return new Cloud(Flow.FRONT, blast.ground, shockSeconds(RECORDED_AREA * metre) * reach * (2 + reach) / 3 + after, radius / RECORDED_AREA, blast.drawSeed,
+              opacity * fadeOut(gone, .2f), GpuBlastClouds.VAPOUR, 1, 1, 0, gone);
     }
 
     /** How much of a live blast's cloud in this hex has turned into the dust it leaves behind; all of it where none is live. */
@@ -967,18 +1093,37 @@ final class GpuArtilleryBlast {
         float least = 1;
         for (Blast blast : blasts) {
             if (Math.hypot(blast.ground.x - centre.x, blast.ground.y - centre.y) > BoardGeometry.height() * .3f) { continue; }
-            least = Math.min(least, 1 - fadeOut(blast.seconds / (nuclear(blast) ? NUCLEAR_SECONDS : SECONDS) / .92f, .5f));
+            least = Math.min(least, 1 - fadeOut(blast.seconds / life(blast) / .92f, .5f));
         }
         return least;
     }
 
     /**
      * The light the live nuclear fireballs throw on the board: white and over the whole blast area in the first moments,
-     * then orange and dying down as the fireball climbs and its smoke closes over it.
+     * then orange and dying down as the fireball climbs and its smoke closes over it. A shell's and its bomblets' flashes are
+     * over in a moment.
      */
     void lights(List<GpuLavaLighting.Source> into) {
         for (Blast blast : blasts) {
-            if (!nuclear(blast) || blast.seconds > 9) { continue; }
+            if (blast.seconds > 9) { continue; }
+            if (blast.nuke == null && blast.style == Style.SHELL) {
+                float size = shellScale(blast.profile), burning = burning(size);
+                float power = 1.8f / (float) Math.sqrt(burning) * flash(shellClock(blast) / burning);
+                if (power > .02f) { into.add(new GpuLavaLighting.Source(-1, blast.ground.cpy().add(0, 0, BoardRelief.metres(4 * size)), power, FLASH, BoardRelief.metres(49 * (float) Math.sqrt(size)))); }
+            }
+            // Each bomblet lights the few metres about it, never the whole hex; every second one is enough of them.
+            if (blast.style == Style.CLUSTER) {
+                for (int i = 0; i < blast.pieces.size(); i += 2) {
+                    float power = .28f * flash(blast.seconds - blast.pieces.get(i).landing());
+                    if (power > .02f) { into.add(new GpuLavaLighting.Source(-1, blast.landings.get(i).cpy().add(0, 0, BoardRelief.metres(1.5f)), power, FLASH, BoardRelief.metres(9))); }
+                }
+            }
+            if (fire(blast) > 0 && fireClock(blast) > 0) {
+                float size = fire(blast), t = fireClock(blast), cool = Math.clamp(t / 4, 0, 1);
+                into.add(new GpuLavaLighting.Source(-1, blast.ground.cpy().add(0, 0, BoardRelief.metres(size * (18 + 14 * t))), .8f * Math.min(1, .2f + 1.6f * t) * (float) Math.exp(-t / 2.2f),
+                      FIRELIGHT.cpy().lerp(EMBERLIGHT, cool), BoardRelief.metres(110 * (float) Math.sqrt(size))));
+            }
+            if (!nuclear(blast)) { continue; }
             float scale = cloudScale(nuclearRadius(blast.nuke) / BoardRelief.metres(1));
             float t = blast.seconds / (float) Math.sqrt(scale);
             float power = 14 * pulse(t) + 6 * (float) Math.exp(-t / 2.6f);
@@ -988,6 +1133,12 @@ final class GpuArtilleryBlast {
                   BoardRelief.metres(scale * (430 - 190 * cool))));
         }
     }
+
+    /** The light of a charge that goes off is nearly white, that of burning fuel warm: any yellower, and grass looks painted. */
+    private static final Vector3 FLASH = new Vector3(1.2f, 1, 1.15f), FIRELIGHT = new Vector3(1.2f, .74f, .85f), EMBERLIGHT = new Vector3(1.05f, .5f, .35f);
+
+    /** How bright a charge still burns {@code t} seconds after it went off. */
+    private static float flash(float t) { return t < 0 ? 0 : 1 - Math.clamp((t - .05f) / .17f, 0, 1); }
 
     /**
      * The two pulses of a nuclear flash: a first glint, dimmed for a moment by the shock front's own glow, then the longer
@@ -999,6 +1150,8 @@ final class GpuArtilleryBlast {
         return Math.max(first, second);
     }
 
+    /** What a shell throws up without air beside what the recorded strike does. */
+    private static final float SHELL_CURTAIN = .07f;
     /** The recorded strike's blast area in metres: half a kiloton's twenty hexes. */
     static final float RECORDED_AREA = 600;
 
@@ -1012,10 +1165,7 @@ final class GpuArtilleryBlast {
     void emit(GpuExplosionEffects explosions) {
         for (Blast blast : blasts) {
             explosions.source(blast, blast.seconds);
-            if (blast.nuke != null && blast.kind == megamek.common.NuclearDetonation.Kind.EXPLOSION) {
-                explosion(explosions, blast.ground, blast.nuke, blast.seconds, blast.drawSeed);
-                continue;
-            }
+            if (blast.nuke != null && !nuclear(blast)) { continue; }
             if (blast.nuke != null) {
                 nuclear(explosions, blast.ground, nuclearRadius(blast.nuke), blast.seconds, blast.drawSeed,
                       blast.kind == megamek.common.NuclearDetonation.Kind.ORBITAL);
@@ -1054,7 +1204,7 @@ final class GpuArtilleryBlast {
             case CLUSTER -> bomblets(PREVIEW_CLUSTER, seed);
             case DUD, STAR_SHELL -> List.of();
             case FUEL_AIR -> fuelAirHexes(null, hexRadius);
-            default -> debrisPieces(hexRadius, seed);
+            default -> debrisPieces(null, hexRadius, seed);
         };
         List<Vector3> landings = new ArrayList<>(pieces.size());
         for (Piece piece : pieces) {
@@ -1078,29 +1228,12 @@ final class GpuArtilleryBlast {
             cluster(explosions, ground, scatter, seconds, seed);
             return;
         }
-        if (style == Style.DUD) {
-            dud(explosions, ground, seconds, seed);
-            return;
-        }
-        if (style == Style.FUEL_AIR) {
-            fuelAir(explosions, ground, scatter, seconds, seed);
-            return;
-        }
         if (style == Style.STAR_SHELL) {
             starShell(explosions, burstPoint(ground, scatter.opening()), seconds, seed);
             return;
         }
-        debris(explosions, ground, size, scatter.pieces(), scatter.landings(), seconds, seed);
-        switch (style) {
-            case CROWN -> crown(explosions, ground, size, seconds, seed);
-            case MUSHROOM -> mushroom(explosions, ground, size, seconds, seed);
-            case FIREBALL -> fireball(explosions, ground, size, seconds, seed);
-            default -> { }
-        }
-        // A mushroom's cap is its smoke: it darkens where it is instead of leaving a second column under it.
-        // The fireball's own smoke follows once it burns down; drawn earlier, the column cuts a dark streak through it.
-        if (style == Style.CROWN) { smokeColumn(explosions, ground, size, seconds, seed, .4f); }
-        if (style == Style.FIREBALL) { smokeColumn(explosions, ground, size, seconds, seed, 1.9f); }
+        // A fuel-air round and one that did not go off are clouds alone (clouds).
+        if (style != Style.FUEL_AIR && style != Style.DUD) { debris(explosions, ground, size, scatter.pieces(), scatter.landings(), seconds, seed); }
     }
 
     /** Where an illumination round bursts: where its flight ended in the air, else straight over its target. */
@@ -1165,129 +1298,6 @@ final class GpuArtilleryBlast {
     }
 
     /**
-     * A fuel-air round, in four beats. Its fuel spreads as one pale, low haze over its whole radius; a moment after
-     * landing the whole cloud lights at once, one sheet of fire over the radius, drawing in as it burns. The
-     * fire rolls up into a tall, churning orange-and-black column flecked with burning metal, while a ring of dust
-     * races out to the radius and burning chunks streak away. Heavy black soot is left to drift off on the wind.
-     */
-    private void fuelAir(GpuExplosionEffects explosions, Vector3 ground, Scatter scatter, float seconds, int seed) {
-        float hex = BoardGeometry.height();
-        float intensity = scatter.intensity();
-        List<Piece> hexes = scatter.pieces();
-        int radius = 0;
-        for (Piece piece : hexes) { radius = Math.max(radius, piece.ring()); }
-        float reach = .6f + .25f * radius;
-        // One haze and one sheet of fire over the whole circular radius, not one of each per hex: an Arrow IV's 61
-        // overlapping volumes cost a modest graphics chip far too much.
-        float cloudRadius = hex * (radius + .6f);
-        // The fuel spreads out from the target hex to the radius over the half second before it lights.
-        float spread = Math.clamp(seconds / FUEL_AIR_IGNITION_SECONDS, 0, 1);
-        spread = spread * spread * (3 - 2 * spread);
-        // It lingers a moment under the sheet of fire as it burns away: with one volume of each, the overlap is cheap.
-        float hazeFade = Math.clamp((FUEL_AIR_IGNITION_SECONDS + FUEL_HAZE_LINGER_SECONDS - seconds)
-              / FUEL_HAZE_LINGER_SECONDS, 0, 1);
-        if (seconds >= 0 && hazeFade > 0) {
-            float hazeRadius = cloudRadius * (.12f + .88f * spread);
-            point.set(ground).add(0, 0, hex * .1f);
-            // Denser than one hex's haze was: the many overlapping hazes it replaces built up to this.
-            explosions.addFlat(point, hazeRadius, .1f, 0, FUEL_HAZE_OPACITY * hazeFade, seed + 13, FUEL_HAZE,
-                  flatness(hex * .3f, hazeRadius));
-        }
-        float sheet = (seconds - FUEL_AIR_IGNITION_SECONDS) / .75f;
-        if (sheet >= 0 && sheet < 1) {
-            // The sheet draws in and up as it burns, rolling into the column over the target hex.
-            float sheetRadius = cloudRadius * intensity * (1 - .45f * sheet);
-            point.set(ground).add(0, 0, hex * (.12f + .45f * sheet));
-            explosions.addFlat(point, sheetRadius, sheet, 1, fadeOut(sheet, .45f), seed + 17, FUEL_FIRE,
-                  flatness(hex * (.35f + .5f * sheet), sheetRadius));
-        }
-        float columnSeconds = seconds - FUEL_AIR_IGNITION_SECONDS;
-        float columnAge = columnSeconds / 2.4f;
-        if (columnAge >= 0 && columnAge < 1) {
-            // It lights with the sheet and grows as the sheet rolls into it, so the two read as one fire.
-            float rise = 1 - (float) Math.exp(-columnSeconds * 1.8f);
-            float fire = Math.clamp(1.15f - columnAge * 1.5f, 0, 1);
-            for (int level = 0; level < 3; level++) {
-                point.set(ground).add(0, 0, hex * (.3f + .6f * level) * rise * intensity * reach);
-                explosions.downwind(point, columnSeconds * .5f);
-                axis.set(Vector3.Z).scl(.35f);
-                explosions.add(point, hex * (.85f - .12f * level) * (.45f + .6f * rise) * intensity * reach,
-                      columnAge, fire, fadeOut(columnAge, .35f), seed + 300 + level * 29, FUEL_COLUMN, axis);
-            }
-        }
-        float ringAge = (seconds - FUEL_AIR_IGNITION_SECONDS) / .9f;
-        if (ringAge >= 0 && ringAge < 1) {
-            float out = hex * (radius + .6f) * (1 - (1 - ringAge) * (1 - ringAge));
-            for (int puff = 0; puff < 12; puff++) {
-                float bearing = puff * MathUtils.PI2 / 12 + random(seed, puff + 700) * .3f;
-                point.set(ground).add(MathUtils.cos(bearing) * out, MathUtils.sin(bearing) * out, hex * .05f);
-                explosions.add(point, hex * (.05f + .07f * ringAge), ringAge, 0, .5f * fadeOut(ringAge, .2f),
-                      seed + 400 + puff, EARTH, Vector3.Zero);
-            }
-        }
-        for (int chunk = 0; chunk < FUEL_AIR_CHUNKS; chunk++) {
-            float launch = FUEL_AIR_IGNITION_SECONDS + .02f * (chunk % 4);
-            float travel = (seconds - launch) / (.8f + .3f * random(seed, chunk + 720));
-            if (travel <= 0 || travel >= 1) {
-                continue;
-            }
-            float bearing = chunk * 2.399963f + random(seed, chunk + 740);
-            float out = hex * (radius + .3f) * (.6f + .4f * random(seed, chunk + 760)) * travel;
-            float up = hex * (.5f + .4f * random(seed, chunk + 780)) * 4 * travel * (1 - travel);
-            point.set(ground).add(MathUtils.cos(bearing) * out, MathUtils.sin(bearing) * out, up + hex * .1f);
-            axis.set(MathUtils.cos(bearing), MathUtils.sin(bearing), (1 - 2 * travel) * 1.2f).nor().scl(2.5f);
-            explosions.add(point, hex * .022f, .5f, 1, .9f * fadeOut(travel, .4f), seed + 500 + chunk, FUEL_CHUNK,
-                  axis);
-        }
-        float sootSeconds = seconds - 1.4f;
-        float sootAge = sootSeconds / (SECONDS - 1.4f);
-        if (sootAge >= 0 && sootAge < 1) {
-            float swell = 1 - (float) Math.exp(-sootSeconds * .9f);
-            for (int level = 0; level < 3; level++) {
-                point.set(ground).add(0, 0, hex * (1 + .7f * level) * (.7f + .5f * swell) * intensity * reach);
-                explosions.downwind(point, sootSeconds);
-                explosions.add(point, hex * (.5f + .4f * swell) * (1 - .1f * level) * intensity * reach, sootAge, 0,
-                      .95f * fadeOut(sootAge, .55f), seed + 600 + level * 31, FUEL_SOOT, Vector3.Zero);
-            }
-        }
-    }
-
-    /** How flat a volume of {@code radius} must be to stand {@code height} tall: its height as a share of its width. */
-    private static float flatness(float height, float radius) {
-        return Math.clamp(height / radius, .1f, 1);
-    }
-
-    /**
-     * A round that came down without going off, a homing round with no TAG to follow: a short burst of dirt where it
-     * struck, a few clods thrown up and falling back, and a low dust cloud that settles. No flash, no smoke column.
-     */
-    private void dud(GpuExplosionEffects explosions, Vector3 ground, float seconds, int seed) {
-        float hex = BoardGeometry.height();
-        for (int clod = 0; clod < DUD_CLODS; clod++) {
-            float age = (seconds - clod * .03f) / 1.4f;
-            if ((age < 0) || (age >= 1)) {
-                continue;
-            }
-            float bearing = clod * 2.399963f + random(seed, clod + 600);
-            float out = hex * .14f * (.4f + .6f * random(seed, clod + 620)) * (1 - (1 - age) * (1 - age));
-            // Up and back down, a quick arc.
-            float rise = hex * (.16f + .12f * random(seed, clod + 640)) * 4 * age * (1 - age);
-            point.set(ground).add(MathUtils.cos(bearing) * out, MathUtils.sin(bearing) * out, rise + hex * .02f);
-            explosions.add(point, hex * (.03f + .04f * age), age, 0, .75f * fadeOut(age, .3f), seed + clod * 37,
-                  EARTH, Vector3.Zero);
-        }
-        float dustSeconds = seconds - .05f;
-        float dustAge = dustSeconds / 2.2f;
-        if ((dustAge >= 0) && (dustAge < 1)) {
-            float swell = 1 - (float) Math.exp(-dustSeconds * 2.5f);
-            point.set(ground).add(0, 0, hex * .04f);
-            explosions.downwind(point, dustSeconds);
-            explosions.add(point, hex * (.06f + .14f * swell), dustAge, 0, .45f * fadeOut(dustAge, .2f), seed + 1,
-                  EARTH, Vector3.Zero);
-        }
-    }
-
-    /**
      * A minefield round: no blast, only the small charge that pushes the mines out of the back of the shell in the
      * air above the hex, a brief pop and a thin puff that clears within a second. The mines leave one after another
      * as the shell carries on, a short stream along its line of flight, then fan out and drift down into that hex
@@ -1336,19 +1346,13 @@ final class GpuArtilleryBlast {
                 point.set(landing).add(0, 0, mineSize * .6f);
                 explosions.add(point, mineSize, .5f, 0, 1, seed + index * 41, MINE, Vector3.Zero);
             }
-            float dustAge = (seconds - piece.landing()) / 1.1f;
-            if (dustAge >= 0 && dustAge < 1) {
-                point.set(landing).add(0, 0, hex * .03f);
-                explosions.add(point, hex * (.04f + .05f * dustAge), dustAge, 0, .45f * fadeOut(dustAge, .2f),
-                      seed + index * 43, EARTH, Vector3.Zero);
-            }
         }
     }
 
     /**
-     * A cluster round: the casing bursts in a flash and a puff of smoke above the target, its bomblets fall as dark
-     * streaks across the target hex and the ring around it, and each pops in a small sharp flash where it lands,
-     * leaving a puff of smoke. The puffs drift together into a thin haze; there is no single fireball.
+     * A cluster round in the air: its casing opens above the target with a small flash and a dark puff, and its bomblets
+     * fall as short streaks across the target hex and the ring around it. What each lifts there is part of one carpet
+     * ({@link #burst}).
      */
     private void cluster(GpuExplosionEffects explosions, Vector3 ground, Scatter scatter, float seconds, int seed) {
         float hex = BoardGeometry.height();
@@ -1360,21 +1364,17 @@ final class GpuArtilleryBlast {
         } else {
             burst.set(ground).add(0, 0, hex * AIR_BURST_HEXES);
         }
-        float flashAge = seconds / .35f;
+        float flashAge = seconds / .14f;
         if (flashAge < 1) {
-            explosions.add(burst, hex * (.18f + .3f * flashAge), flashAge, 1, fadeOut(flashAge, .3f), seed + 1,
-                  BRIGHT_FIRE, Vector3.Zero);
+            explosions.add(burst, hex * (.05f + .07f * flashAge), flashAge, 1, fadeOut(flashAge, .3f), seed + 1, BRIGHT_FIRE, Vector3.Zero);
         }
-        // Smoke follows its flash rather than sharing its centre and moment, which would cover the flash's bright core.
-        // The casing's smoke swells fast and thins as it spreads, and the wind carries it off.
-        float smokeSeconds = seconds - .2f;
-        float casingSmokeAge = smokeSeconds / 2.4f;
+        // The charge that opens the casing is small: its smoke swells fast, thins, and the wind carries it off.
+        float smokeSeconds = seconds - .05f, casingSmokeAge = smokeSeconds / 1.6f;
         if (casingSmokeAge >= 0 && casingSmokeAge < 1) {
-            float swell = 1 - (float) Math.exp(-smokeSeconds * 1.8f);
-            point.set(burst).add(0, 0, hex * .12f * casingSmokeAge);
+            float swell = 1 - (float) Math.exp(-smokeSeconds * 3);
+            point.set(burst);
             explosions.downwind(point, smokeSeconds);
-            explosions.add(point, hex * (.15f + .6f * swell), casingSmokeAge, .15f,
-                  .85f * fadeOut(casingSmokeAge, .15f), seed + 2, BURST_SMOKE, Vector3.Zero);
+            explosions.add(point, hex * (.05f + .17f * swell), casingSmokeAge, 0, .38f * fadeOut(casingSmokeAge, .1f), seed + 2, SMOKE, Vector3.Zero);
         }
         for (int index = 0; index < pieces.size(); index++) {
             Piece piece = pieces.get(index);
@@ -1384,87 +1384,14 @@ final class GpuArtilleryBlast {
                 // Slow out of the casing, fast into the ground.
                 point.set(burst).lerp(landing, travel * travel);
                 axis.set(landing).sub(burst).nor().scl(2.2f);
-                explosions.add(point, hex * .04f, .5f, 0, .9f, seed + index * 41, DEBRIS, axis);
-            }
-            float popAge = (seconds - piece.landing()) / .7f;
-            if (popAge >= 0 && popAge < 1) {
-                point.set(landing).add(0, 0, hex * .05f);
-                float popSize = hex * (.05f + .09f * (1 - (float) Math.exp(-popAge * 8)));
-                explosions.add(point, popSize, popAge, 1, fadeOut(popAge, .4f), seed + index * 43, BRIGHT_FIRE,
-                      Vector3.Zero);
-            }
-            float smokeAge = (seconds - piece.landing() - .4f) / 2.4f;
-            if (smokeAge >= 0 && smokeAge < 1) {
-                point.set(landing).add(0, 0, hex * (.06f + .1f * smokeAge));
-                explosions.downwind(point, seconds - piece.landing() - .4f);
-                explosions.add(point, hex * (.08f + .1f * smokeAge), smokeAge, .1f, .6f * fadeOut(smokeAge, .35f),
-                      seed + index * 47, BURST_SMOKE, Vector3.Zero);
+                explosions.add(point, hex * .013f, .5f, 0, .9f, seed + index * 41, DEBRIS, axis);
             }
         }
-    }
-
-    /** Spikes of fire and earth thrown up and out in a cone around a low core, with a dust skirt racing outward. */
-    private void crown(GpuExplosionEffects explosions, Vector3 ground, float size, float seconds, int seed) {
-        core(explosions, ground, size, seconds, seed, 1.1f);
-        int spikes = 11;
-        float life = 2.6f;
-        float age = seconds / life;
-        if (age < 1) {
-            float thrown = 1 - (float) Math.exp(-age * 5);
-            for (int spike = 0; spike < spikes; spike++) {
-                float bearing = spike * 2.399963f + random(seed, spike) * .6f;
-                float tilt = MathUtils.lerp(.12f, .95f, random(seed, spike + 20));
-                float reach = size * MathUtils.lerp(.7f, 1.3f, random(seed, spike + 40));
-                axis.set(MathUtils.sin(tilt) * MathUtils.cos(bearing), MathUtils.sin(tilt) * MathUtils.sin(bearing),
-                      MathUtils.cos(tilt));
-                point.set(ground).mulAdd(axis, size * .12f + reach * thrown * .6f);
-                float radius = size * MathUtils.lerp(.24f, .32f, random(seed, spike + 60)) * (.45f + .55f * thrown);
-                axis.scl(1.6f * (1 - age * .45f));
-                // Every other spike is mostly earth and smoke, so the crown is fire mixed through dark smoke.
-                float fire = spike % 2 == 0 ? 1 : .55f;
-                explosions.add(point, radius, age, fire, fadeOut(age, .7f), seed + spike * 13, FIRE, axis);
-            }
-        }
-        skirt(explosions, ground, size, seconds, seed);
-    }
-
-    /** A fireball that rises on a thin smoke stem and rolls into a dark cap, with fire still burning at its foot. */
-    private void mushroom(GpuExplosionEffects explosions, Vector3 ground, float size, float seconds, int seed) {
-        float age = seconds / SECONDS;
-        float rise = 1 - (float) Math.exp(-seconds * .75f);
-        float capHeight = size * (.3f + 1.5f * rise);
-        float capRadius = size * (.34f + .3f * rise);
-        float alpha = fadeOut(age, .6f);
-        point.set(ground).add(0, 0, capHeight);
-        explosions.add(point, capRadius, age, 1, alpha, seed, CAP, Vector3.Zero);
-        // The cap's billows: smaller lobes around and above its middle make the cauliflower top.
-        for (int lobe = 0; lobe < 5; lobe++) {
-            float bearing = lobe * MathUtils.PI2 / 5 + random(seed, lobe + 80);
-            float out = lobe == 4 ? 0 : capRadius * .6f;
-            float lift = lobe == 4 ? .5f : .15f + .3f * random(seed, lobe + 90);
-            point.set(ground).add(MathUtils.cos(bearing) * out, MathUtils.sin(bearing) * out, capHeight + capRadius * lift);
-            explosions.add(point, capRadius * .62f, age, 1, alpha, seed + lobe * 17, CAP, Vector3.Zero);
-        }
-        // The stem follows the cap up once it has left the ground: overlapping puffs, so it reads as one column.
-        float stemTop = capHeight - capRadius * .6f;
-        float stemRadius = size * .12f;
-        int puffs = Math.min(10, (int) Math.ceil(stemTop / (stemRadius * 1.2f)));
-        for (int puff = 0; puff < puffs; puff++) {
-            point.set(ground).add(0, 0, stemTop * (puff + .5f) / puffs);
-            float flare = 1 + .5f * (1 - (puff + .5f) / puffs);
-            explosions.add(point, stemRadius * flare, age, .35f, alpha * .85f, seed + puff * 29, SMOKE, Vector3.Zero);
-        }
-        float footAge = seconds / 2.6f;
-        if (footAge < 1) {
-            point.set(ground).add(0, 0, size * .08f);
-            explosions.add(point, size * .24f, footAge, 1, fadeOut(footAge, .6f), seed + 7, BRIGHT_FIRE, Vector3.Zero);
-        }
-        skirt(explosions, ground, size * .75f, seconds, seed);
     }
 
     /**
      * A nuclear blast, every size of it scaled to its blast area's {@code radius}: a blinding fireball that swells and
-     * rises into the mushroom (the artillery's own, its clock slowed to the long rise), the shock front racing out over
+     * rises into the mushroom (clouds), the shock front racing out over
      * the whole blast area in its first seconds with a ring of thrown dust, a condensation ring hanging around the stem
      * as the front passes, and the base surge rolling out beneath. The fireball lights the ground as it burns
      * (GpuExplosionEffects.lights).
@@ -1484,70 +1411,9 @@ final class GpuArtilleryBlast {
     }
 
     /**
-     * The shock front's dust, {@code puffs} around it, {@code alpha} opaque as it leaves: it slows as it spreads and thins
-     * toward the edge of the blast area (#shockReach), the ring the falls keep to.
-     */
-    private void shockRing(GpuExplosionEffects explosions, Vector3 ground, float radius, float seconds, int seed, int puffs,
-          float alpha) {
-        float front = seconds / shockSeconds(radius);
-        if (front >= 1) { return; }
-        float reach = shockReach(seconds, radius);
-        for (int puff = 0; puff < puffs; puff++) {
-            float bearing = (puff + random(seed, puff + 300)) * MathUtils.PI2 / puffs;
-            // The dust it throws up rolls into a wall that rises behind it.
-            point.set(ground).add(MathUtils.cos(bearing) * reach, MathUtils.sin(bearing) * reach, radius * .02f * front);
-            explosions.addFlat(point, radius * (.045f + .05f * front), front, 0, alpha * fadeOut(front, .35f),
-                  seed + puff * 7, EARTH, .5f);
-        }
-    }
-
-    /**
-     * A conventional explosion that brought structures down (a fuel tank, an ammunition store): a fireball sized by its
-     * damage and its smoke, and the shock front its falls keep to; no flash, mushroom or scorch.
-     */
-    private void explosion(GpuExplosionEffects explosions, Vector3 ground, NukeStats blast, float seconds, int seed) {
-        if (seconds < 0 || seconds >= SECONDS) { return; }
-        float size = BoardGeometry.height() * .55f
-              * Math.clamp((float) blast.baseDamage / REFERENCE_DAMAGE, .35f, 1.6f);
-        fireball(explosions, ground, size, seconds, seed);
-        smokeColumn(explosions, ground, size, seconds, seed, 1.9f);
-        float radius = nuclearRadius(blast);
-        // Fainter than a strike's wall of dust (user, 2026-11-09): a tank's blast stirs the ground, it does not lift it.
-        shockRing(explosions, ground, radius, seconds, seed,
-              Math.min(96, 12 * Math.max(1, Math.round(radius / BoardGeometry.height()))), .2f);
-    }
-
-    /** A bright, billowing fireball that lingers before going dark, over a base of black smoke. */
-    private void fireball(GpuExplosionEffects explosions, Vector3 ground, float size, float seconds, int seed) {
-        float life = 3.4f;
-        float age = seconds / life;
-        if (age >= 1) { return; }
-        float swell = 1 - (float) Math.exp(-age * 6);
-        float alpha = fadeOut(age, .7f);
-        for (int lobe = 0; lobe < 6; lobe++) {
-            float bearing = lobe * 2.399963f + random(seed, lobe + 100);
-            float out = lobe == 0 ? 0 : size * .36f * swell;
-            float lift = lobe == 0 ? .1f : .3f * random(seed, lobe + 110);
-            point.set(ground).add(MathUtils.cos(bearing) * out, MathUtils.sin(bearing) * out,
-                  size * (.6f + .35f * age + lift));
-            float radius = size * (lobe == 0 ? .62f : .44f) * (.4f + .6f * swell);
-            explosions.add(point, radius, age, 1, alpha, seed + lobe * 19, BRIGHT_FIRE, Vector3.Zero);
-        }
-        for (int puff = 0; puff < 6; puff++) {
-            float bearing = puff * MathUtils.PI2 / 6 + random(seed, puff + 120);
-            float out = size * (.3f + .25f * swell);
-            point.set(ground).add(MathUtils.cos(bearing) * out, MathUtils.sin(bearing) * out, size * .18f);
-            explosions.add(point, size * .3f * (.5f + .5f * swell), age, .25f, alpha * .9f, seed + puff * 23, SMOKE,
-                  Vector3.Zero);
-        }
-        skirt(explosions, ground, size * .8f, seconds, seed);
-    }
-
-    /**
      * Shell fragments: too fast to follow, so in flight each is only a faint streak on a nearly straight line, and
      * they strike the damaged hexes as a quick ripple outward, inner ring first, within about a third of a second.
-     * Where one strikes, it kicks a thin spurt of dirt up off the ground that falls back and fades in half a second;
-     * the fragment that marks its hex kicks a slightly larger one.
+     * Where one strikes, it kicks a small puff of dust off the ground, the fragment that marks its hex a larger one.
      */
     private void debris(GpuExplosionEffects explosions, Vector3 ground, float size, List<Piece> pieces,
           List<Vector3> landings, float seconds, int seed) {
@@ -1555,22 +1421,18 @@ final class GpuArtilleryBlast {
         for (int index = 0; index < pieces.size(); index++) {
             Piece piece = pieces.get(index);
             Vector3 landing = landings.get(index);
-            float travel = (seconds - piece.launch()) / piece.flight();
+            float travel = (seconds - piece.launch()) / piece.flight(), uneven = .45f + 1.3f * random(seed, index + 340) * random(seed, index + 341);
             if (travel > 0 && travel < 1) {
                 // Fragments leave the burst at about the height of its core and fly almost flat.
                 point.set(ground).lerp(landing, travel).add(0, 0, size * .25f * (1 - travel));
                 axis.set(landing).sub(ground).nor().scl(3);
-                explosions.add(point, hex * .012f, .5f, .2f, .6f, seed + index * 41, DEBRIS, axis);
+                explosions.add(point, hex * .013f * uneven, .5f, 0, .6f, seed + index * 41, EARTH, axis);
             }
-            float kickAge = (seconds - piece.landing()) / .55f;
+            float kickAge = (seconds - piece.landing()) / .8f;
             if (kickAge >= 0 && kickAge < 1) {
-                float scale = piece.marksGround() ? 1.4f : 1;
-                float rise = 1 - (float) Math.exp(-kickAge * 6);
-                point.set(landing).add(0, 0, hex * (.02f + .1f * rise) * scale);
-                // Drawn up out of the ground, so it reads as a sharp spurt rather than a round puff.
-                axis.set(Vector3.Z).scl(2.2f * (1 - .5f * kickAge));
-                float spurt = hex * (.022f + .02f * kickAge) * scale;
-                explosions.add(point, spurt, kickAge, 0, .75f * fadeOut(kickAge, .25f), seed + index * 43, EARTH, axis);
+                float puff = hex * (.012f + .026f * (1 - (float) Math.exp(-kickAge * 4))) * (piece.marksGround() ? 1.5f : 1) * uneven;
+                point.set(landing).add(0, 0, puff * .7f);
+                explosions.add(point, puff, kickAge, 0, .45f * fadeOut(kickAge, .1f), seed + index * 43, EARTH, Vector3.Zero);
             }
         }
     }
@@ -1610,7 +1472,7 @@ final class GpuArtilleryBlast {
             blast.marks++;
             double damage = blast.style == Style.FUEL_AIR
                   ? fuelAirMarkDamage(blast.area, piece.ring(), blast.intensity)
-                  : markDamage(blast.area, piece.ring());
+                  : markDamage(blast.area, piece.ring()) * (blast.style == Style.CLUSTER ? 1 : .67 + .66 * random(blast.key, index + 360));
             ResolvedAttack.Shot markShot = blast.profile.withDamagePerHit(damage);
             receiver.accept(new GpuGroundDamage.Impact(blast.attack, "artillery-debris-" + index,
                   blast.ground.cpy(), blast.landings.get(index).cpy(), "bomb", markShot));
@@ -1634,11 +1496,13 @@ final class GpuArtilleryBlast {
 
     /**
      * The damage one mark is sized for: a ring's damage for a high-explosive shell's debris, and a bomblet's share of
-     * its hex's damage for a cluster round, so a cluster round freckles the ground with small marks.
+     * its hex's damage for a cluster round, so a cluster round freckles the ground with small marks. The rings of a large
+     * missile, which deal more than a shell's, are marked in proportion: a mark stays well inside its hex.
      */
     static double markDamage(AreaEffect area, int ring) {
         int damage = area.ringDamage(ring);
-        return area.cluster() ? (double) damage / bombletsPerHex(damage) : damage;
+        return area.cluster() ? (double) damage * BOMBLETS_PER_MARK / bombletsPerHex(damage)
+              : damage * Math.min(1, LARGEST_RING_MARK / Math.max(1, area.ringDamage(1)));
     }
 
     /** Whether the blast has rings around its target to mark, and the attack and shot it needs to mark them. */
@@ -1657,57 +1521,9 @@ final class GpuArtilleryBlast {
         return hit == null ? null : ray.getEndPoint(new Vector3(), (float) Math.sqrt(hit.distance()));
     }
 
-    /** The seed of a hex's mines, so a hex's drop always lays them in the same places. */
-    static int mineSeed(Coords hex) {
+    /** A hex's own seed, so its mines always lie in the same places and a shell nearby always marks the same spot. */
+    static int hexSeed(Coords hex) {
         return hex.getX() * 7919 + hex.getY() * 104729 + 17;
-    }
-
-    /** The first instant: a hot, low core that flashes and swells before the shape of the blast takes over. */
-    private void core(GpuExplosionEffects explosions, Vector3 ground, float size, float seconds, int seed, float life) {
-        float age = seconds / life;
-        if (age >= 1) { return; }
-        float swell = .35f + .65f * (1 - (float) Math.exp(-age * 9));
-        point.set(ground).add(0, 0, size * .25f);
-        explosions.add(point, size * .48f * swell, age, 1, fadeOut(age, .5f), seed + 3, BRIGHT_FIRE, Vector3.Zero);
-    }
-
-    /** Earth thrown sideways along the ground: a low ring of dust that races out and settles. */
-    private void skirt(GpuExplosionEffects explosions, Vector3 ground, float size, float seconds, int seed) {
-        float life = 2.6f;
-        float age = (seconds - .05f) / life;
-        if (age < 0 || age >= 1) { return; }
-        float spread = 1 - (float) Math.exp(-age * 4);
-        int puffs = 12;
-        for (int puff = 0; puff < puffs; puff++) {
-            float bearing = puff * MathUtils.PI2 / puffs + random(seed, puff + 140) * .3f;
-            // Each puff travels and swells by its own amount, so the edge is ragged rather than a neat ring.
-            float out = size * (.35f + 1.1f * spread * MathUtils.lerp(.6f, 1.2f, random(seed, puff + 150)));
-            float radius = size * .2f * (.7f + .9f * age) * MathUtils.lerp(.7f, 1.3f, random(seed, puff + 170));
-            point.set(ground).add(MathUtils.cos(bearing) * out, MathUtils.sin(bearing) * out, size * .07f);
-            // Drawn out around the ring, so neighbouring puffs merge into one sheet of dust sliding outward.
-            axis.set(-MathUtils.sin(bearing), MathUtils.cos(bearing), 0).scl(1.1f);
-            explosions.add(point, radius, age, 0, .4f * fadeOut(age, .35f), seed + puff * 31, EARTH, axis);
-        }
-    }
-
-    /**
-     * The dark mass the blast leaves behind, appearing {@code start} seconds after contact: it rises, spreads and
-     * drifts with the wind until it clears.
-     */
-    private void smokeColumn(GpuExplosionEffects explosions, Vector3 ground, float size, float seconds, int seed,
-          float start) {
-        float age = (seconds - start) / (SECONDS - start);
-        if (age < 0 || age >= 1) { return; }
-        float fadeIn = Math.clamp((seconds - start) / .6f, 0, 1);
-        float alpha = fadeIn * fadeOut(age, .5f);
-        for (int puff = 0; puff < 4; puff++) {
-            float bearing = puff * 2.1f + random(seed, puff + 160);
-            point.set(ground).add(MathUtils.cos(bearing) * size * .18f, MathUtils.sin(bearing) * size * .18f,
-                  size * (.3f + puff * .26f + age * .9f));
-            // Only faint embers: a hotter column reads as a second explosion bursting upward out of the first.
-            explosions.add(point, size * (.42f + .45f * age) * (1 - puff * .1f), age, .12f, alpha, seed + puff * 37,
-                  SMOKE, Vector3.Zero);
-        }
     }
 
     /** 1 until {@code from}, then easing smoothly to 0 at the end of the layer's life. */

@@ -345,7 +345,10 @@ final class VulkanPlayback {
         if (combat == null && pendingContacts) { playback.takeCompletedAttacks(); }
         board.falls().track(falls, atmosphere().gravity());
         if (combat != null) {
-            if ((dirty || installed) && (playback.strikeAhead() || GpuBlastClouds.marked(shown.scene().markers()))) { combat.loadClouds(); }
+            if (dirty || installed) {
+                combat.loadClouds(playback.recordings());
+                combat.loadClouds(GpuBlastClouds.recordings(shown.scene().markers()));
+            }
             combat.impactShake = tuning != null && tuning.impactShake() && playback.clockRunning()
                   && !skipped && history.speed() != UnitMotion.Speed.INSTANT;
             if (pendingContacts || resetEffects || effectSeconds > 0) {

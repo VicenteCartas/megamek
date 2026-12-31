@@ -124,7 +124,10 @@ void main() {
     vec3 direction = normalize(ray);
     vec3 origin = volumeVector(nearWorld - u_centerRadius.xyz) / u_centerRadius.w;
     float b = dot(origin, direction);
-    float discriminant = b * b - dot(origin, origin) + 1.0;
+    // From the point of the ray next to the centre: the eye may be thousands of a small volume's radii away, and the
+    // difference of two such squares leaves stripes.
+    vec3 nearest = origin - direction * b;
+    float discriminant = 1.0 - dot(nearest, nearest);
     if (discriminant <= 0.0) discard;
     float root = sqrt(discriminant);
     float nearT = max(0.0, -b - root), farT = min(-b + root, sceneDistance);
@@ -139,7 +142,7 @@ void main() {
     // Dust lights its own shade: light scattered inside the cloud keeps it pale where smoke goes dark. In the sun it
     // is brighter than the ground it rose from.
     vec3 shadedSmoke = mix(mix(mix(toLinear(vec3(0.065, 0.07, 0.08)), toLinear(vec3(0.025, 0.024, 0.025)), soot),
-                               toLinear(vec3(0.76, 0.76, 0.8)), pale), toLinear(vec3(0.08, 0.06, 0.045)), u_look.z);
+                               toLinear(vec3(0.76, 0.76, 0.8)), pale), toLinear(mix(vec3(0.08, 0.06, 0.045), vec3(0.5, 0.4, 0.3), pale * u_look.z)), u_look.z);
     float transmission = 1.0;
     vec3 radiance = vec3(0.0);
     if (u_cloud.z > 0.0) {

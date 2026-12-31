@@ -14,6 +14,7 @@ import java.util.Set;
 
 import megamek.common.ResolvedAttack;
 import megamek.common.board.Coords;
+import megamek.common.board.HexTile;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.WeaponType;
 import megamek.common.units.Entity;
@@ -25,7 +26,7 @@ import org.megamek.render.math.Vector3;
 /** Which landings draw an artillery blast, which shape they take, and how long the blasts live. */
 class GpuArtilleryBlastTest {
 
-    private static ResolvedAttack.Shot shot(boolean artillery, String... munitions) {
+    static ResolvedAttack.Shot shot(boolean artillery, String... munitions) {
         return new ResolvedAttack.Shot("", Set.of(munitions), artillery, false, 1, 0, artillery, null, null, null,
               true, 20, false, false, false, null, 20);
     }
@@ -51,9 +52,9 @@ class GpuArtilleryBlastTest {
 
     @Test
     void specialWarheadsChooseTheirShape() {
-        assertEquals(GpuArtilleryBlast.Style.NUCLEAR, GpuArtilleryBlast.style(shot(true, "M_DAVY_CROCKETT_M"), 1));
-        assertEquals(GpuArtilleryBlast.Style.FUEL_AIR, GpuArtilleryBlast.style(shot(true, "M_FAE"), 1));
-        assertEquals(GpuArtilleryBlast.Style.FIREBALL, GpuArtilleryBlast.style(shot(true, "M_ADA"), 1));
+        assertEquals(GpuArtilleryBlast.Style.NUCLEAR, GpuArtilleryBlast.style(shot(true, "M_DAVY_CROCKETT_M")));
+        assertEquals(GpuArtilleryBlast.Style.FUEL_AIR, GpuArtilleryBlast.style(shot(true, "M_FAE")));
+        assertEquals(GpuArtilleryBlast.Style.FIREBALL, GpuArtilleryBlast.style(shot(true, "M_ADA")));
     }
 
     @Test
@@ -62,7 +63,7 @@ class GpuArtilleryBlastTest {
             var profile = shot(false).withNuclearType(type).withDamagePerHit(0);
             assertTrue(GpuArtilleryBlast.drawsLanding(profile), "A nuclear missile need not be artillery");
             assertFalse(GpuArtilleryBlast.isDud(profile), "Resolved nuclear stats take precedence over nominal damage");
-            assertEquals(GpuArtilleryBlast.Style.NUCLEAR, GpuArtilleryBlast.style(profile, 21));
+            assertEquals(GpuArtilleryBlast.Style.NUCLEAR, GpuArtilleryBlast.style(profile));
             var blasts = new GpuArtilleryBlast();
             var ground = new Vector3(40, 80, 3);
             blasts.detonate(ground, profile, null, 21);
@@ -125,16 +126,10 @@ class GpuArtilleryBlastTest {
     }
 
     @Test
-    void aBarrageUsesEveryShapeAndTheSameShellAlwaysLooksTheSame() {
-        var seen = EnumSet.noneOf(GpuArtilleryBlast.Style.class);
-        for (int seed = 0; seed < 64; seed++) {
-            var style = GpuArtilleryBlast.style(shot(true), seed);
-            assertEquals(style, GpuArtilleryBlast.style(shot(true), seed));
-            seen.add(style);
-        }
-        // CLUSTER belongs to cluster rounds alone, never to a high-explosive shell.
-        assertEquals(EnumSet.of(GpuArtilleryBlast.Style.CROWN, GpuArtilleryBlast.Style.MUSHROOM,
-              GpuArtilleryBlast.Style.FIREBALL), seen);
+    void aHighExplosiveShellBurstsInTheGround() {
+        assertEquals(GpuArtilleryBlast.Style.SHELL, GpuArtilleryBlast.style(shot(true)));
+        assertEquals(1.2f, GpuArtilleryBlast.shellScale(shot(true).withDamagePerHit(20)), 1e-6f, "A fifth larger than the recorded burst");
+        assertTrue(GpuArtilleryBlast.shellScale(shot(true).withDamagePerHit(120)) > 2, "A Cruise Missile/120's burst stands over twice as high");
     }
 
     @Test
@@ -155,7 +150,7 @@ class GpuArtilleryBlastTest {
         blasts.detonate(Vector3.Zero, shot(true), null, 7);
         blasts.advance(1);
         assertEquals(1, blasts.size(), "Still burning a second after contact, long after the attack's own clock");
-        blasts.advance(GpuArtilleryBlast.SECONDS);
+        blasts.advance(GpuArtilleryBlast.SHELL_SECONDS);
         assertEquals(0, blasts.size());
     }
 
@@ -191,10 +186,22 @@ class GpuArtilleryBlastTest {
         assertEquals(5, longTom.ringDamage(2));
     }
 
+    /** The four Cruise Missiles share one ammunition type: each has the area and the damage of its own size. */
+    @Test
+    void aCruiseMissileHasTheAreaOfItsSize() {
+        EquipmentType.initializeTypes();
+        int[] sizes = { 50, 70, 90, 120 };
+        for (int i = 0; i < sizes.length; i++) {
+            var area = GpuArtilleryBlast.areaEffect("ISCruiseMissile" + sizes[i], shot(true, "M_STANDARD"));
+            assertEquals(sizes[i], area.ringDamage(0));
+            assertEquals(i + 1, area.hexRadius());
+        }
+    }
+
     /** Every hex of every damaged ring takes one piece: 6 in the first ring and 12 in the second. */
     @Test
     void debrisHitsEveryHexOfEveryRing() {
-        var pieces = GpuArtilleryBlast.debrisPieces(2, 41);
+        var pieces = GpuArtilleryBlast.debrisPieces(null, 2, 41);
         var markers = pieces.stream().filter(GpuArtilleryBlast.Piece::marksGround).toList();
         long firstRing = markers.stream().filter(piece -> piece.ring() == 1).count();
         long secondRing = markers.stream().filter(piece -> piece.ring() == 2).count();
@@ -210,13 +217,13 @@ class GpuArtilleryBlastTest {
             float farthest = piece.ring() + .4f;
             assertTrue(distance > nearest && distance < farthest, "A fragment lands inside its ring: " + piece);
         }
-        assertEquals(30, GpuArtilleryBlast.debrisPieces(1, 41).size(), "Five fragments in each first-ring hex for R1");
+        assertEquals(30, GpuArtilleryBlast.debrisPieces(null, 1, 41).size(), "Five fragments in each first-ring hex for R1");
     }
 
     /** The ring hexes are hit one after another, not all in the same instant. */
     @Test
     void debrisLandsAtDifferentMoments() {
-        var pieces = GpuArtilleryBlast.debrisPieces(2, 41);
+        var pieces = GpuArtilleryBlast.debrisPieces(null, 2, 41);
         var landings = pieces.stream().map(GpuArtilleryBlast.Piece::landing).sorted().toList();
         assertTrue(landings.getLast() - landings.getFirst() > .1f, "The strikes ripple rather than land together");
         assertTrue(landings.getLast() < .5f, "Fragments are fast: every hex is struck within half a second");
@@ -242,7 +249,7 @@ class GpuArtilleryBlastTest {
 
     @Test
     void aShellDamagingOnlyItsHexKeepsItsDebrisThere() {
-        for (var piece : GpuArtilleryBlast.debrisPieces(0, 41)) {
+        for (var piece : GpuArtilleryBlast.debrisPieces(null, 0, 41)) {
             assertEquals(0, piece.ring());
             assertTrue(Math.hypot(piece.offsetX(), piece.offsetY()) < BoardGeometry.height() / 2);
         }
@@ -273,7 +280,7 @@ class GpuArtilleryBlastTest {
             assertEquals(0, mark.point().z, .01f, "The mark lies on the ground: " + mark.point());
             float rings = mark.point().dst(crater) / hex;
             assertTrue(rings > .5f && rings < 2.5f, "The mark lies in a damaged ring: " + rings);
-            assertTrue(mark.shot().damagePerHit() == 15 || mark.shot().damagePerHit() == 5, "Sized for its ring");
+            assertTrue(Math.abs(mark.shot().damagePerHit() / (rings < 1.45f ? 15 : 5) - 1) <= .34, "Sized for its ring, a third more or less: " + mark.shot().damagePerHit());
             spots.add(mark.point());
         }
         assertEquals(18, spots.size(), "No two marks share a spot");
@@ -317,7 +324,7 @@ class GpuArtilleryBlastTest {
         assertFalse(GpuArtilleryBlast.scattersBomblets("ISLongTom", shot(true, "M_STANDARD")));
     }
 
-    /** A Long Tom cluster round scatters eight bomblets in its target hex and 27 over the six around it. */
+    /** A Long Tom cluster round scatters twelve bomblets in its target hex and 43 over the six around it. */
     @Test
     void bombletsCoverTheTargetHexAndItsRingMoreDenselyWhereDamageIsHigher() {
         EquipmentType.initializeTypes();
@@ -325,13 +332,13 @@ class GpuArtilleryBlastTest {
         var bomblets = GpuArtilleryBlast.bomblets(area, 41);
         long inTargetHex = bomblets.stream().filter(bomblet -> bomblet.ring() == 0).count();
         long inRing = bomblets.stream().filter(bomblet -> bomblet.ring() == 1).count();
-        assertEquals(8, inTargetHex);
-        assertEquals(27, inRing, "4.5 a hex: three ring hexes get five and three get four");
+        assertEquals(12, inTargetHex);
+        assertEquals(43, inRing, "7.2 a hex: one ring hex gets eight and five get seven");
         var landings = bomblets.stream().map(GpuArtilleryBlast.Piece::landing).sorted().toList();
         assertTrue(landings.getLast() - landings.getFirst() > .3f, "The pops ripple rather than going off together");
     }
 
-    /** A cluster round leaves no crater, but every bomblet marks the ground, the target hex included. */
+    /** A cluster round leaves no crater, but most bomblets mark the ground, the target hex included. */
     @Test
     void aClusterRoundFrecklesTheGroundInsteadOfLeavingACrater() {
         EquipmentType.initializeTypes();
@@ -346,14 +353,47 @@ class GpuArtilleryBlastTest {
         blasts.advance(GpuArtilleryBlast.SECONDS - .1f);
         var marks = new ArrayList<GpuGroundDamage.Impact>();
         blasts.groundMarks(marks::add);
-        assertEquals(35, marks.size(), "Every bomblet marks the ground, the target hex's eight included");
+        assertEquals(38, marks.size(), "Eight marks in the target hex and five in each around it");
         for (var mark : marks) {
             assertTrue(mark.shot().damagePerHit() <= 4, "Each mark is one bomblet's share: " + mark.shot().damagePerHit());
         }
     }
 
+    /** Every mark of a cluster round lies within the hexes that the rules hit, with its whole rim. */
+    @Test
+    void noMarkOfAClusterRoundReachesBeyondTheHexesItHits() {
+        EquipmentType.initializeTypes();
+        var cluster = shot(true, "M_CLUSTER");
+        float wide = BoardGeometry.width(), high = BoardGeometry.height();
+        for (String weapon : new String[] { "ISLongTom", "ISSniper", "ISThumper", "ISArrowIV" }) {
+            int radius = GpuArtilleryBlast.areaEffect(weapon, cluster).hexRadius();
+            for (int key = 0; key < 200; key++) {
+                var attack = GroundDamagePlaybackTest.shot(weapon, true, cluster);
+                Coords target = GpuArtilleryBlast.landingHex(cluster, attack);
+                var blasts = new GpuArtilleryBlast();
+                blasts.detonate(BoardGeometry.center(target, 0), cluster, attack, key);
+                blasts.advance(GpuArtilleryBlast.SECONDS - .1f);
+                var marks = new ArrayList<GpuGroundDamage.Impact>();
+                blasts.groundMarks(marks::add);
+                assertFalse(marks.isEmpty());
+                for (var mark : marks) {
+                    for (int side = 0; side < 24; side++) {
+                        double angle = Math.PI * side / 12;
+                        // Moved ten columns and rows on, so that the ring around the target lies on the board, too.
+                        float x = mark.point().x + mark.radius() * (float) Math.cos(angle) + 10 * .75f * wide;
+                        float y = mark.point().y + mark.radius() * (float) Math.sin(angle) - 10 * high;
+                        int index = HexTile.at(x, y, wide, high, 40, 40);
+                        var hex = new Coords(index / 40, index % 40);
+                        assertTrue(hex.distance(new Coords(target.getX() + 10, target.getY() + 10)) <= radius,
+                              weapon + ", round " + key + ": a mark in " + hex + " around " + target);
+                    }
+                }
+            }
+        }
+    }
+
     /**
-     * A cluster round that missed and drifted three hexes: every bomblet marks the ground around the hex it came down
+     * A cluster round that missed and drifted three hexes: its bomblets mark the ground around the hex it came down
      * on, and none around the hex it was aimed at.
      */
     @Test
@@ -372,7 +412,7 @@ class GpuArtilleryBlastTest {
         blasts.advance(GpuArtilleryBlast.SECONDS - .1f);
         var marks = new ArrayList<GpuGroundDamage.Impact>();
         blasts.groundMarks(marks::add);
-        assertEquals(35, marks.size());
+        assertEquals(38, marks.size());
         float hex = BoardGeometry.height();
         for (var mark : marks) {
             assertTrue(mark.point().dst(landing) < hex * 1.6f, "Around the hex it came down on: " + mark.point());
