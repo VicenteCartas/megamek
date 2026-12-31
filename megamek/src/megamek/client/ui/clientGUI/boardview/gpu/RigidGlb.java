@@ -189,8 +189,6 @@ final class RigidGlb {
          * such a board material.
          */
         final Map<String, Integer> blends = new HashMap<>();
-        /** Cutouts whose .tres uses the albedo's alpha ({@link GodotMaterial#blended}): their faded texels blend. */
-        final Set<String> fades = new HashSet<>();
         /** Each vertex's colour slot (0 none, n the n-th of {@link #colourSlots}), in the geometry's vertex order. */
         byte[] slots = new byte[0];
         List<ColourSlot> colourSlots = List.of();
@@ -256,7 +254,6 @@ final class RigidGlb {
             labels.addAll(source.labels);
             boardUVs.putAll(source.boardUVs);
             blends.putAll(source.blends);
-            fades.addAll(source.fades);
         }
     }
 
@@ -904,7 +901,6 @@ final class RigidGlb {
                       : GpuMaterialMaps.boardMaterial(new File(base.file()), GpuMaterialMaps.boardTextures());
                 result.surfaces.put(target.id, board == null ? new Surface(roughness, metallic, surfaceMap)
                       : boardSurface(board, base, target, result, Boolean.TRUE.equals(changes.get("useGltfCutoff"))));
-                if (board != null && board.blended() && material.getAlphaMode() == MaterialModelV2.AlphaMode.MASK) { result.fades.add(target.id); }
                 // Glass: blended in its board material's .tres mode, so premultiplied glass keeps its whole reflection.
                 if (material.getAlphaMode() == MaterialModelV2.AlphaMode.BLEND) {
                     require(board != null && board.blended(), "Only a board material whose .tres blends (glass) may blend");

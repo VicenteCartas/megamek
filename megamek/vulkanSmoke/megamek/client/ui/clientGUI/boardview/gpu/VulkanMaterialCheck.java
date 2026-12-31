@@ -126,9 +126,8 @@ final class VulkanMaterialCheck {
                 throw new AssertionError("Garden bed lost its height map");
             }
             var flower = VulkanScene.boardMaterial("vegetation/cactus-flower-cutout");
-            if (revision.fading().isEmpty() || flower.scatter() <= 0
-                  || !VulkanTextures.hasChannelMap(textures.coordinate(flower))) {
-                throw new AssertionError("Missing flower cutout edges or scattering map");
+            if (flower.scatter() <= 0 || !VulkanTextures.hasChannelMap(textures.coordinate(flower))) {
+                throw new AssertionError("Missing flower scattering map");
             }
             return revision;
         }, true, offsets, null, view -> {

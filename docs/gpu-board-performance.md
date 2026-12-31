@@ -564,6 +564,25 @@ varies by about 3 % between two runs of the same build, so its city and close co
 A close view of the city loses a little at Medium, because the old pass already drew the buildings and nothing but ground is added: 0.1 ms on the
 RTX 4070, 1 to 3 % on the Iris Xe. High draws what it drew before and takes as long on both cards.
 
+## Leaves draw once (2026-12-31)
+
+Leaves, needles and other cutouts used to draw twice. The solid pass kept only their fully opaque texels up close, and a second pass blended the
+rest over it as a soft edge. Both are gone: every cutout uses its file's threshold at every distance and quality, and its edges are hard. Soft edges
+on some trees would have looked blurred beside the others, and stones and buildings have hard edges too.
+
+RTX 4070 Laptop, 3840x2160, Medium, `16x17 Heavy Forest 1`, graphics time per frame in ms. Measured with only the second pass left out, so the solid
+pass still used the old threshold:
+
+| View | With soft edges | Without |
+| --- | ---: | ---: |
+| Whole board | 7.3 to 7.7 | 4.7 to 5.3 |
+| 18 hexes across | 10.2 to 10.5 | 6.8 to 6.9 |
+| 12 hexes across | 16.3 to 17.1 | 11.2 to 11.3 |
+| 7 hexes across | 13.1 to 15.6 | 8.9 to 9.8 |
+
+Edges flicker slightly more in motion: 15.5 instead of 14.2 % of the pixels in a forest jump strongly for a single frame in a turn, 18.3 instead of
+17.0 % in a pan.
+
 ## Full-screen passes in Vulkan (2026-12-28)
 
 At 3840x2160 a full-screen pass costs even where it changes nothing. Sun shafts are walked at a quarter of the width and height and blended by depth,

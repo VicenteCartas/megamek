@@ -481,7 +481,6 @@ final class GeneratedKit {
                     generated.alphaTests.put(id, source.alphaTests.get(id));
                     generated.blends.remove(id);
                 }
-                if (source.fades.contains(id)) { generated.fades.add(id); }
             });
         }
     }

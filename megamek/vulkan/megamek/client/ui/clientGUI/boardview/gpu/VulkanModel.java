@@ -107,12 +107,12 @@ record VulkanModel(VulkanPackedMesh mesh, float[] bounds, BoundingBox box, List<
     record Material(String id, float[] baseColor, float roughness, float metallic, float alphaCutoff,
           RigidGlb.Image albedo, RigidGlb.Image normal, RigidGlb.Image finish, RigidGlb.Image occlusion,
           float boardUV, boolean blended, boolean paintMask, RigidGlb.Relief relief, RigidGlb.Image height,
-          Light light, boolean buildingPaint, float scatter, boolean fade, GodotMaterial.Card card, float[] fittings) {
+          Light light, boolean buildingPaint, float scatter, GodotMaterial.Card card, float[] fittings) {
         Material(String id, float[] baseColor, float roughness, float metallic, float alphaCutoff,
               RigidGlb.Image albedo, RigidGlb.Image normal, RigidGlb.Image finish, RigidGlb.Image occlusion,
               float boardUV, boolean blended, boolean paintMask) {
             this(id, baseColor, roughness, metallic, alphaCutoff, albedo, normal, finish, occlusion, boardUV,
-                  blended, paintMask, null, null, null, false, 0, false, null, null);
+                  blended, paintMask, null, null, null, false, 0, null, null);
         }
 
         static Material read(RigidGlb.Data source, ModelMaterial model) {
@@ -140,7 +140,7 @@ record VulkanModel(VulkanPackedMesh mesh, float[] bounds, BoundingBox box, List<
                   image(source, model, ModelTexture.USAGE_NORMAL), source.images.get(surface.map()),
                   image(source, model, ModelTexture.USAGE_AMBIENT), source.boardUVs.getOrDefault(id, 0f),
                   blended, paint, relief, height, Light.read(source, model, surface),
-                  source.buildingPaint.contains(id) && !AuthoredBoardClip.CAP.equals(id), scatter, source.fades.contains(id),
+                  source.buildingPaint.contains(id) && !AuthoredBoardClip.CAP.equals(id), scatter,
                   surface.card(), surface.fittings());
         }
 
@@ -432,8 +432,6 @@ record VulkanModel(VulkanPackedMesh mesh, float[] bounds, BoundingBox box, List<
         return result.shrink();
     }
 
-    boolean fades() { return ranges.stream().anyMatch(range -> range.material().fade()); }
-
     boolean transmits() {
         return ranges.getFirst().facets() != null && ranges.stream().allMatch(range -> range.facets() != null);
     }
@@ -484,7 +482,6 @@ record VulkanModel(VulkanPackedMesh mesh, float[] bounds, BoundingBox box, List<
             }
             float cutoff = material.alphaCutoff();
             if (material.card() != null) { cutoff = material.card().cutoff(treeLevel, cutoff); }
-            if (material.fade()) { cutoff += 1; }
             for (int index = range.first(); index < range.end(); index++) {
                 int at = offset + index * 16;
                 int src = index * RigidGlb.STRIDE;

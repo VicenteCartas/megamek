@@ -65,10 +65,6 @@ public final class VulkanShaders {
             file = "unit.frag";
             prefix += "#define CASUALTY_PASS\n";
         }
-        if (file.startsWith("fade.")) {
-            file = file.replace("fade.", "mesh.");
-            prefix += "#define FADE_PASS\n";
-        }
         if (file.startsWith("early-")) {
             file = file.substring("early-".length());
             prefix += "#define EARLY_DEPTH\n";
@@ -516,7 +512,7 @@ public final class VulkanShaders {
                   "unit.vert", "unit.frag", "casualty.vert", "casualty.frag", "map.vert", "map.frag", "cover.frag",
                   "soil.vert", "soil.frag", "soil-store.frag",
                   "crust.frag", "soil-crust.frag", "soil-crust-store.frag", "glass.frag", "reeds.vert", "reeds.frag",
-                  "spray.vert", "spray.frag", "road.frag", "fade.vert", "fade.frag" }) {
+                  "spray.vert", "spray.frag", "road.frag" }) {
                 int stage = name.endsWith(".vert") ? shaderc_vertex_shader : shaderc_fragment_shader;
                 compiler.compile(name, stage, mesh(name, false));
             }

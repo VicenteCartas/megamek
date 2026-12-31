@@ -1369,12 +1369,7 @@ vec4 projectedGround(vec3 n, vec3 face, vec3 wx, vec3 wy, out vec4 color, out ve
 #endif
 #ifndef CAMERA_DEPTH
 layout(location=0) out vec4 outColor;
-#ifdef FADE_PASS
-layout(early_fragment_tests) in;
-uint outID;
-#else
 layout(location=1) out uint outID;
-#endif
 #endif
 #endif
 #if !defined(IMPOSTOR_PASS) && !defined(OPAQUE_GROUND)
@@ -1401,16 +1396,9 @@ float coverageAt(vec2 uv, int layer, int level) {
 }
 
 void rejectCutout(vec4 base, float lod) {
-    // A fade material adds one to its cutoff. The camera prepass must agree with the visible solid pass
-    // or a depth-only texel can hide the background and leave a hole in the ID buffer. Shadows keep the file cutoff.
-    bool fade = surface.z > 1.0;
-    float cutoff = fade ? surface.z - 1.0 : surface.z;
-#ifdef FADE_PASS
-    // The solid pass already owns all samples at equal depth. Match GpuCutoutFade's lower bound.
-    cutoff = .02;
-#elif defined(THIN_LIGHTING) || defined(CAMERA_DEPTH)
-    if (fade) { cutoff = mix(.98, cutoff, smoothstep(1.0, 4.0, lod)); }
-#endif
+    // The camera prepass must agree with the visible pass or a depth-only texel can hide the background
+    // and leave a hole in the ID buffer.
+    float cutoff = surface.z;
     float alpha = base.a;
     if (abs(alpha - cutoff) < 0.01) {
         int last = int(log2(float(textureSize(u_albedo, 0).x)));
@@ -2695,9 +2683,6 @@ void main() {
     }
 #endif
 #endif
-#ifdef FADE_PASS
-    outColor = vec4(exposed(linear) * base.a, base.a);
-#else
     // The editor composites card cutouts later. Opaque materials may carry height in the same channel.
     outColor = vec4(toDisplay(exposed(linear)), editorCard && surface.z > 0.0 ? base.a : 1.0);
     // The camera's glow (heat-sources.frag) has rules of its own for lamps and lit windows, two codes below opaque, and for
@@ -2706,7 +2691,6 @@ void main() {
     if (volcanic > 0.0 && max(emission.r, max(emission.g, emission.b)) > .05) { glowMark = 3.0; }
 #endif
     if (glowMark > 0.0) { outColor.a = 1.0 - glowMark / 255.0; }
-#endif
 #ifdef ROAD_PASS
     if (blendRoad) { outColor.a = roadOpacity; }
 #endif

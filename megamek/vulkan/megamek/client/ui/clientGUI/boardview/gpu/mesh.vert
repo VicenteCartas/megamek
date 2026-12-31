@@ -45,10 +45,6 @@ layout(location=12) flat out vec2 structure;
 INSTANCE_PLACE
 invariant gl_Position;
 void main() {
-#ifdef FADE_PASS
-    // An indirect model draw can contain a trunk and leaves. Only authored fade triangles need a replay.
-    if (material.z <= 1.0) { gl_Position = vec4(0.0, 0.0, -1.0, 1.0); return; }
-#endif
 #ifdef CROWN_WIND
     if (share != 0) {
         bool holes = turn.w != 0.0 || material.w >= 0.0 && (material.z != 0.0 || material.y == -10.0);

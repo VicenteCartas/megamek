@@ -1139,15 +1139,13 @@ public final class VulkanBoardPreview {
             }
         }
         if (board.backdrop() != null) {
-            // Plumes and translucent leaf edges cross the silhouette without writing depth or IDs.
+            // Plumes cross the silhouette without writing depth or IDs.
             // The saved frame and picking checks above still exercise the fully composited view.
-            boolean fringes = board.fringes(false);
-            if (fringes || board.combatDraws() > 0) {
+            if (board.combatDraws() > 0) {
                 var effects = board.combat(null);
                 try {
                     pixels = render(board, target, commands, readback, 0);
                 } finally {
-                    board.fringes(fringes);
                     board.combat(effects);
                 }
             }

@@ -197,7 +197,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
           VulkanMagma magma, VulkanIce.Plan ice, VulkanMaterials.Water water,
           BoundingBox[] waterBoxes, BoundingBox[] iceBoxes, Map<Coords, BoardFlow.Current> currents,
           VulkanWater.Spray spray, VulkanFlags flags,
-          VulkanTrees trees, BitSet transmitting, BitSet fading, BitSet cutout, VulkanLod.Group[] groups,
+          VulkanTrees trees, BitSet transmitting, BitSet cutout, VulkanLod.Group[] groups,
           Map<Coords, BoundingBox> roofs, VulkanElevators elevators, VulkanCutaways cutaways, VulkanFalls falls,
           BoardAtmosphere.Settings atmosphere, VulkanMaterials.Cover cover, GroundCoverPlan planting,
           VulkanReeds.Plan reeds, BoardSkyVisibility.Field sky, VulkanLocalLights.Visibility lights,
@@ -312,7 +312,6 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
     private final boolean winter;
     private boolean perimeter;
     private final BitSet transmitting = new BitSet();
-    private final BitSet fading = new BitSet();
     private boolean drawCrust;
     private final float metres = BoardRelief.metres(1);
 
@@ -2012,7 +2011,6 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
                 int first = instances.size / InstancePass.INSTANCE_FLOATS;
                 trees.reserve(name, level, instances, impostors);
                 if (model.transmits()) { transmitting.set(draws.size()); }
-                if (model.fades()) { fading.set(draws.size()); }
                 draws.add(new Draw(start, model.corners(), base, first, 0, mask));
                 bounds.addAll(model.bounds());
             }
@@ -2285,10 +2283,9 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         for (var group : pass) {
             int start = draws.size();
             var model = group.model();
-            boolean filter = model.transmits(), fade = model.fades();
+            boolean filter = model.transmits();
             for (var run : group.runs().entrySet()) {
                 if (filter) { transmitting.set(draws.size()); }
-                if (fade) { fading.set(draws.size()); }
                 var records = run.getValue();
                 falls.rubble(model, records, instances.size / InstancePass.INSTANCE_FLOATS);
                 draws.add(new Draw(indices.size, model.corners(), vertices.size / 16,
@@ -2664,7 +2661,7 @@ final class VulkanScene implements VulkanGround.Sink, VulkanProps.Sink, VulkanRo
         return new Revision(picking, batch, textures, atlas, terrain.toArray(), terrainMetalMaps, projectedOnly,
               altitudeLayers, scorch, extent, firstRoad, afterRoad, plain, modelRanges.toArray(), treeSurfaceTable,
               meshDraws, firstMagma, opaqueDraws, draws.size() - firstTranslucent, paintDraws, volcanic, frozen, liquid,
-              waterBoxes, iceBoxes, currents, water.spray(), flags, trees, transmitting, fading, cutout,
+              waterBoxes, iceBoxes, currents, water.spray(), flags, trees, transmitting, cutout,
               groups.toArray(VulkanLod.Group[]::new),
               Collections.unmodifiableMap(roofs), elevators, cutaways, falls, atmosphere, groundCover, planting, reeds, sky,
               visibility, scenery.geysers(), scenery.spores());

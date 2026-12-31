@@ -310,10 +310,6 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
             var fragment = shader(crystals ? "crystal.frag" : "mesh.frag");
             var early = shader(crystals ? "early-crystal.frag" : "early-mesh.frag");
             int foliageRange = revision.treeSurfaceTable() ? FOLIAGE : PLAIN_FOLIAGE;
-            // Trees follow all solid models. Use the same shading path for their translucent edges
-            // unless the edge pass also contains an earlier cutout such as a building decoration.
-            int firstFade = revision.fading().nextSetBit(0);
-            int edgeRange = firstFade >= revision.trees().firstDraw() ? foliageRange : 0;
             boolean crust = revision.hasCrust();
             float anisotropy = revision.picking().settings().switches().get(BoardSwitch.TERRAIN_ANISOTROPY);
             var sky = assets.horizon(revision);
@@ -383,8 +379,6 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                         sceneTarget.snapshotLayout()) : null;
                   var spray = revision.spray() == null ? null : new VulkanAirPass(gpu, cache.handle(), target,
                         materials, weather.volumes, revision.spray().launches(), shader("spray.vert"), shader("spray.frag"));
-                  var fringe = firstFade < 0 ? null : VulkanMeshPass.fringe(gpu, cache.handle(),
-                        target, materials, shader("fade.vert"), shader("fade.frag"), edgeRange);
                   var glass = revision.translucentDraws() == 0 ? null : VulkanMeshPass.translucent(gpu, cache.handle(),
                         target, materials, vertex, shader("glass.frag"));
                   var edges = !wireframe && !dynamic ? null : VulkanMeshPass.wireframe(gpu, cache.handle(),
@@ -406,7 +400,7 @@ record VulkanBoardSession(VulkanDevice gpu, VulkanCommands commands, VulkanTarge
                               new VulkanBoardRenderer.Terrain(visibility, mesh, solids, roads, cover, models,
                                     cutouts, foliage, () -> VulkanMeshPass.primed(gpu, cache.handle(), target.renderPass(),
                                           materials, modelVertex, early, foliageRange),
-                                    impostors, fringe),
+                                    impostors),
                               new VulkanBoardRenderer.Liquids(volcanic, magma, shimmer, waves, ice, stillWater, water, spray),
                               glass, edges, paneEdges, new VulkanBoardRenderer.Actors(units, tokens, ghost, unitDepth),
                               shadow, depth, solidShadow, background, filters, weather, effects ? combat : null, damage),

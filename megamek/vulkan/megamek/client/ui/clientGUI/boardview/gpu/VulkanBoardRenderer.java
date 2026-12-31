@@ -76,7 +76,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private boolean normalMaps = true;
     /** Fewer commands than this cost less than another draw call. */
     private static final int MIN_GROUND_GAP = 32;
-    private boolean drawFringe;
     private final VulkanWeather weather;
     private final boolean hasSpaceTiles;
     private float brightGround;
@@ -90,7 +89,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private final VulkanLod lod = new VulkanLod();
     private final TreeLod.ZoomClock detailClock = new TreeLod.ZoomClock();
     private final VulkanTrees trees;
-    private final BitSet transmitting, fading, cutout;
+    private final BitSet transmitting, cutout;
     private final VulkanFlags flags;
     private final VulkanLod.Group[] groups;
     private final float[] masks;
@@ -101,7 +100,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     private VulkanOcean ocean;
     private final BoundingBox heatBounds;
     private final float[] heatParams = new float[32];
-    private final VulkanMeshPass mesh, solids, cutouts, roads, models, foliage, impostors, magma, stillWater, water, fringe;
+    private final VulkanMeshPass mesh, solids, cutouts, roads, models, foliage, impostors, magma, stillWater, water;
     private final VulkanMeshPass glass, tokens;
     private final VulkanMeshPass edges, paneEdges;
     private final VulkanAirPass spray, shimmer;
@@ -160,7 +159,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     /** The session owns the passes. Keep the CPU revision and its upload buffers out of the installed set. */
     record Terrain(VulkanInstancePass visibility, VulkanMeshPass mesh, VulkanMeshPass solids, VulkanMeshPass roads,
           VulkanCover cover, VulkanMeshPass models, VulkanMeshPass cutouts, VulkanMeshPass foliage,
-          Supplier<VulkanMeshPass> leaves, VulkanMeshPass impostors, VulkanMeshPass fringe) { }
+          Supplier<VulkanMeshPass> leaves, VulkanMeshPass impostors) { }
 
     record Liquids(VulkanMaterials volcanic, VulkanMeshPass magma, VulkanAirPass shimmer, VulkanWaveField waves,
           VulkanIcePass ice, VulkanMeshPass stillWater, VulkanMeshPass water, VulkanAirPass spray) { }
@@ -296,8 +295,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         water = passes.liquids.water;
         spray = passes.liquids.spray;
         sprayBounds = spray == null ? null : revision.spray().bounds();
-        fringe = passes.terrain.fringe;
-        drawFringe = fringe != null;
         glass = passes.glass;
         waterBoxes = revision.waterBoxes();
         iceBoxes = revision.iceBoxes();
@@ -323,7 +320,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         elevators.unbound(groundSpheres);
         trees = revision.trees();
         transmitting = revision.transmitting();
-        fading = revision.fading();
         cutout = revision.cutout();
         cutCasters = (BitSet) cutout.clone();
         cutCasters.andNot(transmitting);
@@ -455,13 +451,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
     void normalMaps(boolean enabled) { normalMaps = enabled; }
 
     boolean normalMaps() { return normalMaps; }
-
-    /** Isolate the opaque silhouette for captures that compare color to the depth and ID planes. */
-    boolean fringes(boolean enabled) {
-        boolean previous = drawFringe;
-        drawFringe = enabled && fringe != null;
-        return previous;
-    }
 
     boolean scaling() { return !eid && filters.fsr().enabled(); }
 
@@ -919,8 +908,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
                 magma.materials().moltenContacts(melt.pulses.items, melt.pulses.size);
             }
         }
-        // Both views write the same indirect counts and wind poses. Cull the display last so its opaque
-        // leaves and their blended edges always use the same instances, including on a mirror refresh.
+        // Both views write the same indirect counts and wind poses. Cull the display last, also on a mirror refresh.
         int calls = 0;
         if (visibleWater && reflection > 0 && mirror != null
               && mirror.update(cmd, target, board, camera, atmosphere, units, materials)) {
@@ -992,11 +980,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         // Like airborne lava, spray can cross dry ground. It follows scene time when a capture
         // advances the surface alone. Both use the same gravity clock in play.
         calls += drawSpray(cmd, target, liquidSeconds);
-        if (!eid && drawFringe) {
-            fringe.beginTranslucent(cmd, target, camera.camera);
-            calls += batch.drawSelected(cmd, fringe, afterRoad, meshDraws - afterRoad, fading, true);
-            target.end(cmd);
-        }
         if (!eid && firstTranslucent < totalDraws) {
             glass.beginTranslucent(cmd, target, camera.camera);
             calls += batch.draw(cmd, glass, firstTranslucent, totalDraws - firstTranslucent);
@@ -1380,11 +1363,6 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
                 }
             }
             if (frozen) { ice.sheets(cmd, batch, width, height, view, set, cut); }
-            target.end(cmd);
-        }
-        if (fringe != null && cut.has(afterRoad, meshDraws)) {
-            fringe.beginTranslucent(cmd, target, view);
-            cut.draw(cmd, batch, afterRoad, meshDraws);
             target.end(cmd);
         }
         if (glass != null && cut.has(transparent, totalDraws)) {

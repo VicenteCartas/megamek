@@ -33,7 +33,7 @@ public final class VulkanMeshPass implements AutoCloseable {
     private final VulkanMaterials materials;
     private enum Input {
         MESH, PRIMED, PREPASS, EXACT_DEPTH, RIGID, MASK, WIREFRAME, UNIT, TEMPLATE, PLANT, COVERAGE, COAT,
-        TRANSMISSION, TRANSLUCENT, FRINGE, OVERLAY, FRAGMENTS
+        TRANSMISSION, TRANSLUCENT, OVERLAY, FRAGMENTS
     }
     private final IdentityHashMap<VkCommandBuffer, Pieces> fragments;
     private final boolean wireframe, template, overlay, units, receiver, rated;
@@ -207,13 +207,6 @@ public final class VulkanMeshPass implements AutoCloseable {
         return new VulkanMeshPass(gpu, cache, target.linePass(), textures, vertex, fragment, false, 0, Input.TRANSLUCENT);
     }
 
-    /** Double-sided cutout edges blend against the opaque depth. Equal samples already drew in the solid pass. */
-    public static VulkanMeshPass fringe(VulkanDevice gpu, long cache, VulkanTarget target, VulkanMaterials textures,
-          ByteBuffer vertex, ByteBuffer fragment, int... constants) {
-        return new VulkanMeshPass(gpu, cache, target.linePass(), textures, vertex, fragment, false, 0, Input.FRINGE,
-              constants);
-    }
-
     /** One indexed model with position and normal, blended in linear light without touching IDs or depth. */
     public static VulkanMeshPass overlay(VulkanDevice gpu, long cache, VulkanTarget target, VulkanMaterials textures,
           ByteBuffer vertex, ByteBuffer fragment) {
@@ -255,7 +248,7 @@ public final class VulkanMeshPass implements AutoCloseable {
         overlay = input == Input.OVERLAY;
         receiver = !depthOnly && set1Layout == 0
               && (input == Input.MESH || input == Input.PRIMED
-              || input == Input.COVERAGE || input == Input.RIGID || input == Input.FRINGE);
+              || input == Input.COVERAGE || input == Input.RIGID);
         rated = input == Input.RIGID && gpu.shadingRates();
         // Only target-owned passes and fixed material/receiver layouts. External sets can change independently.
         pipelineTarget = !depthOnly && set1Layout == 0 && textures.pipelineTarget != null
@@ -285,7 +278,7 @@ public final class VulkanMeshPass implements AutoCloseable {
             boolean cameraDepth = input == Input.PREPASS || input == Input.EXACT_DEPTH;
             boolean extra = units || input == Input.MESH || input == Input.PRIMED || cameraDepth || input == Input.MASK
                   || input == Input.WIREFRAME || input == Input.TRANSMISSION
-                  || input == Input.COVERAGE || input == Input.TRANSLUCENT || input == Input.FRINGE;
+                  || input == Input.COVERAGE || input == Input.TRANSLUCENT;
             var attributes = VkVertexInputAttributeDescription.calloc(instance + (extra ? 4 : 3), stack);
             attributes.get(0).binding(0).location(0).offset(0)
                   .format(wireframe ? VK_FORMAT_R32_UINT : VK_FORMAT_R32G32B32_SFLOAT);
@@ -332,13 +325,12 @@ public final class VulkanMeshPass implements AutoCloseable {
                         ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_GREATER);
             if (input == Input.COAT) { depth.depthWriteEnable(false).depthCompareOp(VK_COMPARE_OP_EQUAL); }
             if (input == Input.MASK) { depth.depthWriteEnable(false).depthCompareOp(VK_COMPARE_OP_LESS_OR_EQUAL); }
-            if (input == Input.FRINGE) { depth.depthWriteEnable(false); }
             if (input == Input.PRIMED) { depth.depthWriteEnable(false).depthCompareOp(VK_COMPARE_OP_EQUAL); }
             boolean translucent = input == Input.TRANSLUCENT;
             if (translucent) { depth.depthWriteEnable(false).depthCompareOp(VK_COMPARE_OP_GREATER_OR_EQUAL); }
             if (overlay || input == Input.TRANSMISSION) { depth = null; }
             var outputs = depthOnly ? null : switch (input) {
-                case OVERLAY, TRANSLUCENT, FRINGE, FRAGMENTS -> VulkanGraphicsPipeline.premultiplied(stack);
+                case OVERLAY, TRANSLUCENT, FRAGMENTS -> VulkanGraphicsPipeline.premultiplied(stack);
                 case COAT -> gpu.independentBlend() ? VulkanGraphicsPipeline.coverage(stack)
                       : VulkanGraphicsPipeline.opaque(stack);
                 case COVERAGE -> VulkanGraphicsPipeline.coverage(stack);
