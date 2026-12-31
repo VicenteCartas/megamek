@@ -76,6 +76,21 @@ class GUIPreferencesTest {
               assertEquals(expanded, new GUIPreferences().getExpandOptionSections()));
     }
 
+    @Test
+    void theNextStartKnowsTheChosenGraphicsWithoutAQuit() {
+        GUIPreferences preferences = GUIPreferences.getInstance();
+        BoardGraphics graphics = preferences.getBoardGraphics();
+        try {
+            preferences.setBoardGraphics(BoardGraphics.CLASSIC);
+            // Reads the settings file, as a start does
+            var nextStart = new PreferenceManager() { };
+            assertEquals(BoardGraphics.CLASSIC.name(),
+                  nextStart.getPreferenceStore("GUIPreferences").getString(GUIPreferences.BOARD_GRAPHICS));
+        } finally {
+            preferences.setBoardGraphics(graphics);
+        }
+    }
+
     private static void withPreferenceStore(PreferenceStore store, Runnable assertions) {
         GUIPreferences.getInstance();
         PreferenceManager manager = mock(PreferenceManager.class);

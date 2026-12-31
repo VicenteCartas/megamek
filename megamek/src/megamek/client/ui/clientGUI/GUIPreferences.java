@@ -1511,6 +1511,8 @@ public class GUIPreferences extends PreferenceStoreProxy {
 
     public void setBoardGraphics(BoardGraphics graphics) {
         store.setValue(BOARD_GRAPHICS, graphics.name());
+        // Quit stores the preferences too, but a program that is stopped or crashes never gets there
+        PreferenceManager.getInstance().save();
     }
 
     public float getBoardEditorLayersSplit() {

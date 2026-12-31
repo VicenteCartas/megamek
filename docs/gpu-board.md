@@ -470,7 +470,7 @@ cache until renderer disposal; no additional unit meshes or full-screen buffers 
 ## Graphics: Classic and Enhanced
 
 The 3D Graphics setting (View > Renderer > Classic or Enhanced, Client Settings; `GUIPreferences.BOARD_GRAPHICS`, published to the render
-thread as `BoardSource.UiPreferences.graphics`) chooses what `GpuTerrain` builds. `GpuBattleView` calls
+thread as `BoardSource.UiPreferences.graphics`) chooses what `GpuTerrain` builds. A choice is written to the settings file at once. `GpuBattleView` calls
 `GpuTerrain.setColumns(graphics == CLASSIC)` before each `update`, so a game saved as Classic never builds the 3D terrain
 first. Enhanced, the default, builds the 3D relief, water and lava fields, trees, scatter, ground cover, biomes and every
 feature. Classic, for low-end computers, is a build mode of the same chunk pipeline (b11-design 2.4):
