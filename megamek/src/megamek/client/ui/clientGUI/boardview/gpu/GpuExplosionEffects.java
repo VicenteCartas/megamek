@@ -39,9 +39,6 @@ final class GpuExplosionEffects {
         final Vector3 axis = new Vector3();
         final Vector3 wind = new Vector3();
         float radius, age, fire, alpha, seed, depth, stretch, elongation;
-        /** A dust cloud's front, thickness there, column radius and top, in radii; zero for a round volume. */
-        final float[] cloud = new float[4];
-        float grain;
         Look look = Look.PLAIN;
     }
 
@@ -49,21 +46,12 @@ final class GpuExplosionEffects {
      * A volume's palette beyond the plain fireball. Each value runs from 0 to 1, soot from -1.
      *
      * @param soot  how dark the smoke is: 0 is the plain grey fireball smoke, 1 is the charcoal of a heavy shell; below
-     *              0 it pales toward dust that scatters the light, bright even where it shades itself, as a collapse's
-     *              concrete dust is
+     *              0 it pales toward dust that scatters the light, bright even where it shades itself, as earth in the air is
      * @param ember how long fire keeps glowing inside the smoke after the blast has cooled
-     * @param dust     how far the smoke is browned toward thrown earth
-     * @param violence how violently it churns, as a fuel-air blast does: its billows start small and grow large as it
-     *                 ages, and blinding pockets of burning metal flicker through its fire. 0 for every other blast
+     * @param dust  how far the smoke is browned toward thrown earth
      */
-    record Look(float soot, float ember, float dust, float violence) {
+    record Look(float soot, float ember, float dust) {
         static final Look PLAIN = new Look(0, 0, 0);
-        static final Look DUST = new Look(-1, 0, .15f);
-        static final Look SPRAY = new Look(-1, 0, 0);
-
-        Look(float soot, float ember, float dust) {
-            this(soot, ember, dust, 0);
-        }
     }
 
     void begin() {
@@ -189,67 +177,10 @@ final class GpuExplosionEffects {
               length);
     }
 
-    /**
-     * One round volume squashed flat to {@code height} of its width, as a low cloud or sheet of fire spread over the
-     * ground is; 1 keeps it round.
-     */
-    void addFlat(Vector3 center, float radius, float age, float fire, float alpha, int seed, Look look, float height) {
-        // A squash is a stretch below zero along the vertical.
-        add(center, radius, age, fire, alpha, seed, look, Vector3.Z, Math.clamp(height, .1f, 1) - 1);
-    }
-
-    /** A collapse raises dust or spray for this many playback seconds. */
-    static final float CLOUD_SECONDS = 3;
-
-    /**
-     * The dust of a structure {@code reach} across at its foot and {@code height} tall, {@code seconds} after it gave
-     * way at ({@code x}, {@code y}, {@code floor}), as one mound (GpuExplosionEffects#addCloud): tallest over the wreck,
-     * where it climbs towards the structure's height while the pieces come down, as far as its foot's width allows,
-     * and with {@code surges} run out along the ground, fast at first, to half as far again as the foot. A span's is
-     * its column alone.
-     */
-    void collapseCloud(Look look, float x, float y, float floor,
-          float height, float reach, float seconds, int seed, boolean surges) {
-        float life = seconds / CLOUD_SECONDS;
-        if (life >= 1) { return; }
-        float spread = 1 - (float) Math.exp(-seconds * 1.35f);
-        float rise = Math.clamp(seconds / 1.5f, 0, 1);
-        rise = rise * rise * (3 - 2 * rise);
-        float column = reach * (.8f + .4f * life);
-        float front = surges ? reach * (.85f + .55f * spread) : column, widest = reach * (surges ? 1.4f : 1.2f);
-        float surge = Math.min(surges ? reach * (.3f + .3f * spread) : reach * .2f, height * .6f);
-        // No taller than about its width: over one hex of a tall structure it is a mound, not a spire.
-        float top = Math.max(surge, Math.min(height * (.3f + .45f * rise), reach * 1.2f) + reach * .4f * life);
-        // Billows about a hex wide once it has spread, whatever its size; they grow with it.
-        float bulb = reach / (float) Math.pow(Math.max(1, reach / (BoardGeometry.height() * .5f)), .75) * front / widest;
-        // Thick while the structure comes down and its surge runs out, then thinning steadily until it has cleared.
-        float thin = GpuArtilleryBlast.fadeOut(life, .25f);
-        addCloud(new Vector3(x, y, floor), front, surge, column, top, bulb, life,
-              Math.clamp(seconds / .25f, 0, 1) * thin * thin, seed, look);
-    }
-
-    /**
-     * A structure's dust as one mound standing on the ground at {@code foot}: {@code surge} thick out to its
-     * {@code front}, whose reach differs by bearing, and rising to {@code top} over the foot, {@code column} across
-     * there. Its billows are {@code bulb} wide and round whatever its proportions.
-     */
-    void addCloud(Vector3 foot, float front, float surge, float column, float top, float bulb, float age, float alpha,
-          int seed, Look look) {
-        // Room for the front's lobes and the billows standing out of the mound.
-        float radius = 1.22f * Math.max(front, column) + .55f * bulb, height = Math.max(surge, top) + .55f * bulb;
-        Volume volume = add(foot, radius, age, 0, alpha, seed, look, Vector3.Z, height / radius - 1);
-        if (volume == null) { return; }
-        volume.cloud[0] = front / radius;
-        volume.cloud[1] = surge / radius;
-        volume.cloud[2] = column / radius;
-        volume.cloud[3] = top / radius;
-        volume.grain = radius / (3.5f * bulb);
-    }
-
     /** One volume drawn out along the unit {@code axis} by {@code elongation}: above 0 stretches, below 0 squashes. */
-    private Volume add(Vector3 center, float radius, float age, float fire, float alpha, int seed, Look look,
+    private void add(Vector3 center, float radius, float age, float fire, float alpha, int seed, Look look,
           Vector3 axis, float elongation) {
-        if (count == CAPACITY || radius <= 0 || alpha <= 0) { return null; }
+        if (count == CAPACITY || radius <= 0 || alpha <= 0) { return; }
         Volume volume = volumes[count];
         if (volume == null) { volume = new Volume(); volumes[count] = volume; }
         volume.radius = radius;
@@ -268,10 +199,7 @@ final class GpuExplosionEffects {
         volume.look = look;
         volume.elongation = elongation;
         volume.axis.set(axis);
-        Arrays.fill(volume.cloud, 0);
-        volume.grain = 0;
         count++;
-        return volume;
     }
 
     /** Keep culled volumes for lighting, sorting only the visible prefix. */
@@ -289,7 +217,7 @@ final class GpuExplosionEffects {
         return visible;
     }
 
-    /** Write eight vec4s per visible volume back to front, returning the number of instances. */
+    /** Write seven vec4s per visible volume back to front, returning the number of instances. */
     int pack(Camera camera, float[] out) {
         int visible = sortVisible(camera);
         if (out.length < visible * STRIDE) { throw new IllegalArgumentException("Explosion instance capacity"); }
@@ -299,11 +227,10 @@ final class GpuExplosionEffects {
             put(out, at, v.center.x, v.center.y, v.center.z, v.radius);
             put(out, at + 4, v.age, v.fire, v.alpha, v.seed);
             put(out, at + 8, v.axis.x, v.axis.y, v.axis.z, v.elongation);
-            put(out, at + 12, v.look.soot(), v.look.ember(), v.look.dust(), v.look.violence());
-            System.arraycopy(v.cloud, 0, out, at + 16, 4);
-            put(out, at + 20, v.wind.x, v.wind.y, v.wind.z, v.stretch);
-            put(out, at + 24, light.r, light.g, light.b, v.grain);
-            put(out, at + 28, sun.x, sun.y, sun.z, 0);
+            put(out, at + 12, v.look.soot(), v.look.ember(), v.look.dust(), 0);
+            put(out, at + 16, v.wind.x, v.wind.y, v.wind.z, v.stretch);
+            put(out, at + 20, light.r, light.g, light.b, 0);
+            put(out, at + 24, sun.x, sun.y, sun.z, 0);
         }
         return visible;
     }

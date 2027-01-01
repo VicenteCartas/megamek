@@ -50,7 +50,7 @@ const float RIDE = 2.2;
 float lumps(Cloud c, vec3 p, vec2 flow, vec2 foot, bool fine_) {
     float ride = RIDE;
     if (boils(c)) { p = boiling(c, p); flow = vec2(0.0); ride = 1.3; }
-    float t = u_bounce.w / ride + c.size.w, w = abs(2.0 * fract(t) - 1.0);
+    float t = c.fire.z / ride + c.size.w, w = abs(2.0 * fract(t) - 1.0);
     vec3 seed = vec3(c.size.w, 0.0, 0.0);
     vec3 a = aslant(carry(p, flow, -fract(t) * ride) * c.look.z) + seed + floor(t) * .37;
     vec3 b = aslant(carry(p, flow, -fract(t + .5) * ride) * c.look.z) + seed + floor(t + .5) * .37 + .5;
@@ -287,8 +287,11 @@ void main() {
             float shade = kind >= SHELL ? dense : dense * max(1.0 - 1.1 * lump, .1);
             if (clear > .45 && l.r > .3 && kind >= SHELL && c.drift.w > .3) {
                 vec3 nearer = p + placed(c, u_sun.xyz) * (early > .5 ? 1.1 : .16 / c.look.z);
-                shade = early > .5 ? jets(c, nearer, textureLod(u_live, cell(c, boxed(c, nearer)), 0.0).r) : carved(c, q.r * solid, lumps(c, nearer, flow, foot, false), foot.x);
+                shade = mix(shade, early > .5 ? jets(c, nearer, textureLod(u_live, cell(c, boxed(c, nearer)), 0.0).r) : carved(c, q.r * solid, lumps(c, nearer, flow, foot, false), foot.x),
+                      smoothstep(.3, .45, c.drift.w));
             }
+            // The thin skin of dense dust would shine as a line round each of its billows.
+            if (kind == SHELL) shade = mix(shade, 1.0, c.smoke.y);
             float veil = shade * min(c.look.x, .45) * .16 / c.look.z * 1.3;
             float direct = 0.0, share = 1.0, reach = 1.0, g = .5;
             float through = max(l.r, 1.0 / 510.0);

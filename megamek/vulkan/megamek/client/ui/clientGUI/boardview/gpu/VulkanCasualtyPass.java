@@ -78,7 +78,7 @@ final class VulkanCasualtyPass implements AutoCloseable {
                 var casualty = source.casualty;
                 var m = pose.set(casualty.instance.transform).mul(piece.node.globalTransform).val;
                 // Unit instance columns. Their spare components carry opacity, display mode, paint or heat, and burn.
-                poses.putFloat(m[12]).putFloat(m[13]).putFloat(m[14]).putFloat(casualty.opacity());
+                poses.putFloat(m[12]).putFloat(m[13]).putFloat(m[14]).putFloat(casualty.body());
                 poses.putFloat(m[0]).putFloat(m[1]).putFloat(m[2]).putFloat(eid ? 2 : tactical ? 1 : 0);
                 poses.putFloat(m[4]).putFloat(m[5]).putFloat(m[6]).putFloat(eid ? source.heat : piece.pattern);
                 poses.putFloat(m[8]).putFloat(m[9]).putFloat(m[10]).putFloat(piece.burn);

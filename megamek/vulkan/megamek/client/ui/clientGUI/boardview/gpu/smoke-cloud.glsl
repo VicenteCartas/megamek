@@ -17,16 +17,16 @@ struct Cloud {
     vec4 speeds; // metres a second of a full value in each moment's table, seconds from now to the later one, how much taller than recorded it stands; settled: how many columns smoulder in it and how they lean
     vec4 drift;  // the wind's push at the height in z, in metres; opacity
     vec4 look;   // extinction per metre, how far the detail eats in, detail per metre, step in metres
-    vec4 smoke;  // colour of what the fire made, how much hotter than recorded it burns; a front: how far it has run, how closed its sheet is, how thin its rim, 1 where its rim is torn into tongues; other dust and earth: its clock; settled: how much soot hangs over ground zero
+    vec4 smoke;  // colour of what the fire made, how much hotter than recorded it burns; a front: how far it has run, how closed its sheet is, how thin its rim, 1 where its rim is torn into tongues; other dust and earth: its clock, how evenly its billows are shaded; settled: how much soot hangs over ground zero
     vec4 dust;   // a colour the dust of the ground leans to, how far
-    vec4 fire;   // how far burning fuel has died down, how much longer a charge flashes than a small shell's
+    vec4 fire;   // how far burning fuel has died down, how much longer a charge flashes than a small shell's or how torn a collapse's dust is, its clock
 };
 layout(std430, binding = 0) readonly buffer Clouds {
     mat4 u_pixelToWorld;
     vec4 u_sun;        // towards the light, height of a level in the world
     vec4 u_sunlight;   // on a face turned to it, metres per world unit
     vec4 u_sky;        // from above, clouds in use
-    vec4 u_bounce;     // from the ground, seconds
+    vec4 u_bounce;     // from the ground
     vec4 u_ground;     // corner of the map of the ground's dust and level, 1 / its size (its second half lies above it)
     vec4 u_fire;       // the brightest fireball: its middle in the world, 1 / the distance its light reaches
     vec4 u_firelight;  // its colour and power

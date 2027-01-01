@@ -30,7 +30,8 @@ void main() {
     vec4 p = vec4(world, 1.0);
     direction = mat3(cross(y, z), cross(z, x), cross(x, y)) * normal;
     lightPosition = vec3(dot(u_light[0], p), dot(u_light[1], p), dot(u_light[2], p));
-    gl_Position = u_view * p;
+    // A body that has faded away no longer hides the smoke behind it.
+    gl_Position = origin.w > 0.0 ? u_view * p : vec4(0.0, 0.0, 0.0, 1.0);
     gl_Position.y = -gl_Position.y;
     opacity = origin.w;
     texCoord = uv;

@@ -254,7 +254,7 @@ final class VulkanLossCheck {
             for (int i = 0; still && i < joints.size(); i++) {
                 still = Arrays.equals(joints.get(i).val, casualty.instance.roots.get(i).localTransform.val);
             }
-            if (!still || casualty.revision() != 0 || view.board().combat().drawnVolumes != 0) {
+            if (!still || casualty.revision() != 0 || !view.board().combat().lights().isEmpty()) {
                 throw new AssertionError("A crew loss moved, broke up or exploded the body");
             }
             float fading = casualty.opacity();

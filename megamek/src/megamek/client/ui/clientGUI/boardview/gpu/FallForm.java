@@ -55,7 +55,7 @@ final class FallForm {
     /** Includes the rebound of a trunk about its foot after the front reaches it. */
     static final float TREE_FALL_SECONDS = 1.3f;
     /** Contiguous failures share their dust plume. Leave capacity for other effects during a city collapse. */
-    static final int MAX_CLOUDS = 96;
+    static final int MAX_CLOUDS = 6;
     static final float JOIN_SECONDS = 1;
     /**
      * A piece thrown past the board's edge shrinks to nothing this long after passing its floor's height: here, and the

@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 
 import megamek.client.ui.clientGUI.boardview.gpu.VulkanFallClock.Key;
 import megamek.common.board.Coords;
@@ -23,6 +22,7 @@ import org.megamek.render.FloatArray;
 import org.megamek.render.InstancePass;
 import org.megamek.render.IntArray;
 import org.megamek.render.math.BoundingBox;
+import org.megamek.render.math.Color;
 import org.megamek.render.math.Matrix4;
 import org.megamek.render.math.Vector3;
 import org.megamek.render.vulkan.VulkanIndexedBatch;
@@ -31,6 +31,11 @@ import org.megamek.render.vulkan.VulkanIndexedBatch;
 final class VulkanFalls {
     private static final int STRIDE = InstancePass.INSTANCE_FLOATS;
     private static final float[] HIDDEN = new float[STRIDE];
+    /** How long the dust of a collapse is seen, and how far from its middle the recorded one's walls stood, in metres. */
+    private static final float DUST_SECONDS = 4.25f, RECORDED_REACH = 13;
+    /** Clouds that rise a second apart are not put together sooner than those so far from each other. */
+    private static final float SECOND_APART = BoardRelief.metres(100);
+    private static final int SHARED_IN_PAIRS = 32;
     private enum Power { UNCHANGED, UNTIL_IMPACT, OFF }
     private record Part(VulkanModel model, Matrix4 pose, int paint, Power power, Rest rest) {
         Part(VulkanModel model, Matrix4 pose, int paint, Power power) { this(model, pose, paint, power, new Rest()); }
@@ -52,7 +57,7 @@ final class VulkanFalls {
         double dropped;
         float depth, sunk;
     }
-    private record Moving(List<Part> pieces, boolean span, int treeOrder) { }
+    private record Moving(List<Part> pieces, boolean span, int treeOrder, Color dust) { }
 
     /** No reference to the old device, texture atlas, complete scene batch or a speculative loader result. */
     record Source(BoardScene scene, Map<Coords, BoardBridge.Shape> bridges, Map<Key, List<Part>> standing,
@@ -64,13 +69,12 @@ final class VulkanFalls {
     private final List<Pile> piles = new ArrayList<>();
     private final List<Body> bodies = new ArrayList<>();
     private final Matrix4 pose = new Matrix4();
-    private final List<Consumer<GpuExplosionEffects>> dust = List.of(this::dust);
     private final List<Cloud> clouds = new ArrayList<>();
     private int firstInstance;
     private float[] records;
     private VulkanFallClock clock;
     private double last = Double.NaN, installed = Double.NaN;
-    private boolean dusty, retire;
+    private boolean dusty, retire, regroup;
     private float gravity;
     private BoardScene scene;
     private Set<HexStructure> armed = Set.of();
@@ -140,7 +144,7 @@ final class VulkanFalls {
             // Until its first frame, a board has not looked up what it carries on from the last one.
             if (site.event == null ? Double.isNaN(installed) && !standing.containsKey(site.key)
                   : !site.finished || site.dust(clock.seconds())) {
-                active.put(site.key, new Moving(site.parts, site.span, site.treeOrder));
+                active.put(site.key, new Moving(site.parts, site.span, site.treeOrder, site.colour));
             }
         }
         return new Source(scene, bridges, standing, active);
@@ -151,6 +155,8 @@ final class VulkanFalls {
         List<Part> parts;
         final float roof, reach;
         final boolean span;
+        /** Of the dust it turns to. */
+        final Color colour;
         /** Its ground, and the water over it: not a number without. */
         final float ground, water;
         float floor, dustHeight;
@@ -166,8 +172,9 @@ final class VulkanFalls {
         boolean finished, joined;
         int treeOrder;
 
-        Site(BoardScene scene, Key key, List<Part> parts, boolean span) {
+        Site(BoardScene scene, Key key, List<Part> parts, boolean span, Color colour) {
             this.key = key;
+            this.colour = colour;
             this.parts = parts;
             this.span = span;
             var box = new BoundingBox().inf();
@@ -198,7 +205,7 @@ final class VulkanFalls {
 
         boolean dust(double time) {
             return event != null && key.tree() == null && time >= event.time()
-                  && time - event.time() < GpuExplosionEffects.CLOUD_SECONDS;
+                  && time - event.time() < DUST_SECONDS + FallForm.RELEASE_SPAN;
         }
     }
 
@@ -229,7 +236,7 @@ final class VulkanFalls {
         for (var structure : armed) {
             var key = new Key(structure);
             var parts = standing.get(key);
-            if (parts != null) { sites.put(key, new Site(scene, key, parts, false)); }
+            if (parts != null) { sites.put(key, new Site(scene, key, parts, false, dust(scene, key))); }
         }
         if (old != null && TerrainEdits.sameBoard(old.scene(), scene) && old.scene().environment() == scene.environment()) {
             fallen(old, bridges, assets);
@@ -291,18 +298,27 @@ final class VulkanFalls {
         return FallForm.storeys(wide * box.getWidth(), wide * box.getHeight(), Math.abs(m[Matrix4.M22]) * box.getDepth()) ? 2 : 0;
     }
 
+    /** Of brick, of wood with its plaster, or of concrete, as what stood there on {@code before} was built. */
+    private static Color dust(BoardScene before, Key key) {
+        return key.deck() ? GpuBlastClouds.MASONRY : switch (BoardScene.Ruin.building(before.tile(key.at()).cover().structure())) {
+            case TIMBER -> GpuBlastClouds.TIMBER;
+            case MASONRY -> GpuBlastClouds.BRICK;
+            default -> GpuBlastClouds.MASONRY;
+        };
+    }
+
     private static Moving moving(Source old, Key key) { return old == null ? null : old.moving().get(key); }
 
     /** What the installed board still has and this one no longer: its pieces in motion, and its structures and trees. */
     private void fallen(Source old, Map<Coords, BoardBridge.Shape> bridges, GpuAssets assets) {
         old.moving().forEach((key, moving) -> {
             if (!standing.containsKey(key)) {
-                sites.put(key, new Site(scene, key, moving.pieces(), moving.span()));
+                sites.put(key, new Site(scene, key, moving.pieces(), moving.span(), moving.dust()));
             }
         });
         old.standing().forEach((key, parts) -> {
             // One that falls in place is still among the standing. Its pieces go on.
-            if (!standing.containsKey(key)) { sites.putIfAbsent(key, new Site(scene, key, parts, false)); }
+            if (!standing.containsKey(key)) { sites.putIfAbsent(key, new Site(scene, key, parts, false, dust(old.scene(), key))); }
         });
         old.bridges().forEach((at, shape) -> {
             var before = BoardBridge.feature(old.scene().tile(at));
@@ -313,7 +329,7 @@ final class VulkanFalls {
             // The on-deck rail or maglev beam is a separate placement. A span need not have piers.
             var parts = new ArrayList<>(old.standing().getOrDefault(key, List.of()));
             if (span != null) { parts.add(new Part(span, new Matrix4(), 0xffffff, Power.UNCHANGED)); }
-            if (!parts.isEmpty()) { sites.put(key, new Site(scene, key, parts, true)); }
+            if (!parts.isEmpty()) { sites.put(key, new Site(scene, key, parts, true, dust(old.scene(), key))); }
         });
     }
 
@@ -452,7 +468,7 @@ final class VulkanFalls {
             if (now - event.time() >= site.motion[8] + FallForm.SINK_SECONDS) { site.finished = true; }
             moving |= !site.finished;
         }
-        if (contacts) { groupDust(); }
+        regroup |= contacts;
         retire = !moving && !waiting && !dusty && (changed || Double.isFinite(last) || now - installed > FallForm.MAX_DURATION);
         if (!changed) { return false; }
         last = now;
@@ -550,19 +566,48 @@ final class VulkanFalls {
         VulkanPlacement.place(records, offset, placement);
     }
 
-    List<Consumer<GpuExplosionEffects>> clouds() {
-        return dusty ? dust : List.of();
+    /**
+     * The dust of what comes down now, rolling out from under it; spray where that falls into water. Beyond the first few, the
+     * clouds of a district are shared, so that a whole one costs no more than a street.
+     */
+    List<GpuBlastClouds.Cloud> clouds(BoardAtmosphere.Settings sky) {
+        if (regroup) { groupDust(); }
+        float lifted = dusty ? GpuArtilleryBlast.lifted(sky) : 0;
+        var dust = new ArrayList<GpuBlastClouds.Cloud>();
+        for (var cloud : clouds) {
+            var site = cloud.source();
+            float size = cloud.radius() / BoardRelief.metres(RECORDED_REACH);
+            boolean tower = cloud.height() > BoardRelief.metres(23) * Math.clamp(size, 1, 2);
+            // A tower (over a single hex: four levels and more) and a bridge stand for a moment before they break.
+            float age = (float) (clock.seconds() - site.event.time()) - (tower || site.span ? FallForm.RELEASE_SPAN : 0), late = Math.clamp((age - 1.25f) / 3.75f, 0, 1);
+            if (lifted <= 0 || age <= 0 || age >= DUST_SECONDS) { continue; }
+            // The walls of a tower still shade it at first, and hold most of it back.
+            float out = tower ? UnitAttack.smooth(Math.min(1, age / 1.1f)) : 1;
+            dust.add(new GpuBlastClouds.Cloud(tower ? GpuBlastClouds.Flow.TOWER : GpuBlastClouds.Flow.COLLAPSE, new Vector3(cloud.x(), cloud.y(), cloud.floor()),
+                  age * GpuArtilleryBlast.SECONDS_PER_PLAYBACK / (float) Math.sqrt(Math.max(1, size)), BoardRelief.metres(size), VulkanScene.id(scene, site.key.at()),
+                  (site.span ? .45f : 1) * lifted * Math.min(1, 3 * age) * (.1f + .9f * out * out) * (float) Math.exp(-2.4 * late) * GpuArtilleryBlast.fadeOut(1.25f * late, .6f), site.wet ? GpuBlastClouds.SPRAY : site.colour.cpy().mul(.25f + .75f * out),
+                  Math.clamp(cloud.height() / (BoardRelief.metres(tower ? 40 : 20) * size), .5f, 1.5f), 0, 1, late));
+        }
+        return dust;
     }
 
-    private record Cloud(Site source, float x, float y, float floor, float height, float radius) { }
+    private record Cloud(Site source, float x, float y, float floor, float height, float radius) {
+        /** One over the footprints of both, as old as the one that rose first: else that would jump. */
+        Cloud with(Cloud other) {
+            float own = radius * radius, more = other.radius * other.radius, all = own + more;
+            return new Cloud(source, (x * own + other.x * more) / all, (y * own + other.y * more) / all, Math.min(floor, other.floor), Math.max(height, other.height),
+                  Math.max((float) Math.sqrt(all), .6f * (float) Math.hypot(x - other.x, y - other.y)));
+        }
+    }
 
     /** Merge only adjacent footprints with matching contact times, never across a street or a waterline. */
     private void groupDust() {
+        regroup = false;
         clouds.clear();
         var starts = new ArrayList<Site>();
         for (var site : sites.values()) {
             site.joined = false;
-            if (site.event != null && site.key.tree() == null) { starts.add(site); }
+            if (site.event != null && site.key.tree() == null && clock.seconds() - site.event.time() < DUST_SECONDS) { starts.add(site); }
         }
         starts.sort(Comparator.comparingDouble((Site s) -> s.event.time())
               .thenComparingInt(s -> VulkanScene.id(scene, s.key.at())));
@@ -593,19 +638,35 @@ final class VulkanFalls {
             if (count > 1) { reach = BoardGeometry.height() * .5f * (float) Math.sqrt(count); }
             clouds.add(new Cloud(first, x / count, y / count, floor, height, reach));
         }
+        // Those of a whole town in one pass for each width of the squares, and the last few two by two: the nearest first.
+        for (float side = BoardGeometry.width(); clouds.size() > SHARED_IN_PAIRS; side *= 2) {
+            var squares = new LinkedHashMap<List<Integer>, Cloud>();
+            for (var cloud : clouds) {
+                int apart = (int) (SECOND_APART * cloud.source().event.time() / side);
+                squares.merge(List.of((int) (cloud.x() / side), (int) (cloud.y() / side), apart), cloud, Cloud::with);
+            }
+            clouds.clear();
+            clouds.addAll(squares.values());
+        }
+        while (clouds.size() > FallForm.MAX_CLOUDS) { share(); }
     }
 
-    private void dust(GpuExplosionEffects effects) {
-        int drawn = 0;
-        for (var cloud : clouds) {
-            var site = cloud.source();
-            if (!site.dust(clock.seconds())) { continue; }
-            float age = (float) (clock.seconds() - site.event.time());
-            effects.playbackSource(site, age);
-            var look = site.wet ? GpuExplosionEffects.Look.SPRAY : GpuExplosionEffects.Look.DUST;
-            effects.collapseCloud(look, cloud.x(), cloud.y(), cloud.floor(), cloud.height(), cloud.radius(), age,
-                  VulkanScene.id(scene, site.key.at()), !site.span);
-            if (++drawn == FallForm.MAX_CLOUDS) { break; }
+    /** Makes one of the two clouds nearest to each other. */
+    private void share() {
+        Cloud first = null, second = null;
+        float nearest = Float.POSITIVE_INFINITY;
+        for (var a : clouds) {
+            for (var b : clouds) {
+                if (a == b) { continue; }
+                float x = a.x() - b.x(), y = a.y() - b.y(), later = SECOND_APART * (float) (a.source().event.time() - b.source().event.time());
+                float apart = x * x + y * y + later * later;
+                if (apart >= nearest) { continue; }
+                nearest = apart;
+                first = a;
+                second = b;
+            }
         }
+        clouds.set(clouds.indexOf(first), first.with(second));
+        clouds.remove(second);
     }
 }

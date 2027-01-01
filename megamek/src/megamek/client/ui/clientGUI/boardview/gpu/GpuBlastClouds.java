@@ -20,6 +20,7 @@ import java.util.zip.Inflater;
 
 import megamek.client.ui.clientGUI.boardview.BoardMarker;
 import megamek.common.board.Coords;
+import megamek.common.board.HexTile;
 import megamek.common.planetaryConditions.Atmosphere;
 import org.megamek.render.math.BoundingBox;
 import org.megamek.render.math.Color;
@@ -30,11 +31,16 @@ import org.megamek.render.math.Vector3;
  * now, how large, where the wind has pushed it and what it is made of.
  */
 final class GpuBlastClouds {
-    /** What shaders call a flow (smoke-cloud.glsl), and where in the file its recordings lie; a carpet of bomblets has none. */
+    /**
+     * What shaders call a flow (smoke-cloud.glsl), and where in the file its recordings lie; a carpet of bomblets has none. A
+     * wreck burns as fuel does, and the dust of a low or a tall building is earth in the air. Up to eight small ones play at once.
+     */
     enum Flow {
-        NUCLEAR(4, 0, 1), FRONT(0, 1, 1), CURTAIN(2, 2, 1), SHELL(3, 3, 3), FUEL(4, 6, 1), CARPET(1, 0, 0);
+        NUCLEAR(4, 0, 1), FRONT(0, 1, 1), FUEL(4, 10, 1), CARPET(1, 0, 0), CURTAIN(2, 2, 1), SHELL(3, 3, 3), WRECK(4, 6, 2), COLLAPSE(3, 8, 1), TOWER(3, 9, 1);
         final int kind, first, several;
         Flow(int kind, int first, int several) { this.kind = kind; this.first = first; this.several = several; }
+        boolean small() { return this == SHELL || this == WRECK || falls(); }
+        boolean falls() { return this == COLLAPSE || this == TOWER; }
     }
 
     /**
@@ -55,7 +61,9 @@ final class GpuBlastClouds {
     static final Color VAPOUR = new Color(.30f, .272f, .238f, 1), EARTH = new Color(.29f, .245f, .20f, 1), PALE = new Color(.405f, .368f, .325f, 1);
     /** A fuel-air round's mist, and the smoke of burning fuel. */
     static final Color MIST = new Color(.62f, .62f, .58f, 1), SOOT = new Color(.040f, .046f, .042f, 1);
-    static final Color SPRAY = new Color(.48f, .50f, .50f, 1), MASONRY = new Color(.39f, .375f, .355f, 1);
+    static final Color SPRAY = new Color(.48f, .50f, .50f, 1);
+    /** The dust of concrete, of brick, and of wood with its plaster. */
+    static final Color MASONRY = new Color(.39f, .375f, .355f, 1), BRICK = new Color(.41f, .37f, .335f, 1), TIMBER = new Color(.47f, .41f, .33f, 1);
 
     /** The colour of the dust a blast lifts here: of the ground, of the walls that stood on it, spray from open water. */
     static Color soil(BoardScene.Tile tile) {
@@ -91,7 +99,7 @@ final class GpuBlastClouds {
     static final int FLOATS = 52, HEADER = 44, FLOWING = 8, MOST = 16, SIDE = 960, SOILS = 96, NUCLEAR_REACH = 8, LIST = HEADER + MOST * FLOATS, BOMBLETS = 480;
     /** Metres: how far below the blast's own ground its dust still fills a valley, and the height over which it thins to a third. */
     private static final float VALLEY = 42, LAYER = 17;
-    /** What has to be loaded for a blast (VulkanCombat#loadClouds), each more than the one before: for SHELLS the runs from thrown earth to shells. */
+    /** What has to be loaded (VulkanCombat#loadClouds), each more than the one before: for SHELLS the runs from thrown earth to collapses. */
     enum Recordings { NONE, SHELLS, ALL }
 
     private final boolean all;
@@ -111,6 +119,8 @@ final class GpuBlastClouds {
     /** The board whose ground colours the dust has, and that map's lower edge and size in the world; it begins at x 0. */
     private BoardScene mapped;
     private float mapY, mapWidth, mapHeight;
+    /** The hex under each cell of that map, by its place in the scene, or less than 0. */
+    private final int[] hexes = new int[SOILS * SOILS];
     private final ByteBuffer soils = ByteBuffer.allocateDirect(2 * SOILS * SOILS * 4);
     private final float[][] colour = new float[3][SOILS * SOILS];
     /** The colours of the map as the ground gives them and as the dust has them by now, three to a cell. */
@@ -225,6 +235,7 @@ final class GpuBlastClouds {
     ByteBuffer soils(BoardScene scene, float seconds) {
         boolean same = mapped != null && scene.width() == mapped.width() && scene.height() == mapped.height();
         float passed = same ? Math.max(0, seconds - recoloured) : RECOLOUR_SECONDS;
+        if (!same) { place(scene); }
         recoloured = seconds;
         for (int i = 0; same && scene != mapped && i < scene.tiles().size(); i++) {
             var now = scene.tiles().get(i);
@@ -246,23 +257,31 @@ final class GpuBlastClouds {
         return soils;
     }
 
-    private void map(BoardScene scene) {
+    /** Lays the map over the board: most of the work, done once beside the frames (VulkanCombat#loadClouds). */
+    private void place(BoardScene scene) {
         mapY = BoardGeometry.centerY(new Coords(0, scene.height()));
         mapWidth = BoardGeometry.centerX(new Coords(scene.width(), 0));
         mapHeight = -mapY;
+        for (int at = 0; at < hexes.length; at++) {
+            hexes[at] = HexTile.at((at % SOILS + .5f) / SOILS * mapWidth, mapY + (at / SOILS + .5f) / SOILS * mapHeight,
+                  BoardGeometry.width(), BoardGeometry.height(), scene.width(), scene.height());
+        }
+    }
+
+    private void map(BoardScene scene) {
         var colours = new IdentityHashMap<BoardScene.Tile, Color>();
         Color last = VAPOUR;
         int level = 0;
-        for (int y = 0; y < SOILS; y++) {
-            for (int x = 0; x < SOILS; x++) {
-                var tile = BoardGeometry.tile(scene, (x + .5f) / SOILS * mapWidth, mapY + (y + .5f) / SOILS * mapHeight);
-                if (tile != null) { last = colours.computeIfAbsent(tile, GpuBlastClouds::soil); level = tile.elevation(); }
-                int at = y * SOILS + x;
-                colour[0][at] = last.r;
-                colour[1][at] = last.g;
-                colour[2][at] = last.b;
-                soils.put(4 * at + 3, (byte) Math.clamp(level + 64, 0, 255));
+        for (int at = 0; at < hexes.length; at++) {
+            if (hexes[at] >= 0) {
+                var tile = scene.tiles().get(hexes[at]);
+                last = colours.computeIfAbsent(tile, GpuBlastClouds::soil);
+                level = tile.elevation();
             }
+            colour[0][at] = last.r;
+            colour[1][at] = last.g;
+            colour[2][at] = last.b;
+            soils.put(4 * at + 3, (byte) Math.clamp(level + 64, 0, 255));
         }
         float across = SOILS * BoardRelief.metres(1) / mapWidth, up = SOILS * BoardRelief.metres(1) / mapHeight;
         for (int half = 0; half < 2; half++) {
@@ -291,7 +310,7 @@ final class GpuBlastClouds {
     boolean dusty() { return dust.values().stream().anyMatch(one -> one.shown > 0); }
 
     /** Writes the frame's light and its clouds, grows bounds by them and returns how many there are. */
-    int pack(List<Cloud> clouds, List<GpuLavaLighting.Source> fires, boolean withDust, BoardAtmosphere.Lighting light, BoardAtmosphere.Settings sky, float seconds, float windSeconds, float[] out, BoundingBox bounds) {
+    int pack(List<Cloud> clouds, List<GpuLavaLighting.Source> fires, boolean withDust, BoardAtmosphere.Lighting light, BoardAtmosphere.Settings sky, float windSeconds, float[] out, BoundingBox bounds) {
         Vector3 sun = light.direction();
         put(out, 16, -sun.x, -sun.y, -sun.z, BoardGeometry.level());
         // The colours of the clouds are set for a day. At night the view opens up for the ground, and has to for them too.
@@ -300,7 +319,7 @@ final class GpuBlastClouds {
         put(out, 20, direct.r * eye, direct.g * eye, direct.b * eye, 1 / BoardRelief.metres(1));
         if (withDust && airless) { clouds = withRays(clouds); }
         // Until the rest has loaded, a larger blast shows its flash and light alone.
-        if (!all) { clouds = clouds.stream().filter(one -> one.flow == Flow.CURTAIN || one.flow == Flow.SHELL || one.flow == Flow.CARPET).toList(); }
+        if (!all) { clouds = clouds.stream().filter(one -> one.flow.small() || one.flow == Flow.CURTAIN || one.flow == Flow.CARPET).toList(); }
         int count = Math.min(FLOWING, clouds.size());
         bomblets = 0;
         var fire = fires.stream().max(Comparator.comparingDouble(GpuLavaLighting.Source::power)).orElse(null);
@@ -310,7 +329,7 @@ final class GpuBlastClouds {
             put(out, 40, fire.color().x, fire.color().y, fire.color().z, fire.power());
         }
         put(out, 32, 0, mapY, 1 / mapWidth, 1 / mapHeight);
-        put(out, 28, ground.r * .2f * eye, ground.g * .18f * eye, ground.b * .13f * eye, seconds % 3600);
+        put(out, 28, ground.r * .2f * eye, ground.g * .18f * eye, ground.b * .13f * eye, 0);
         var wind = sky.effects().windVector(new Vector3());
         int small = 0, flat = 0;
         boolean tall = false;
@@ -328,9 +347,9 @@ final class GpuBlastClouds {
             float half = a.half + share * (b.half - a.half), height = a.height + share * (b.height - a.height);
             int at = HEADER + i * FLOATS;
             float turn = GpuArtilleryBlast.random(cloud.seed, 1) * 6.2832f;
-            boolean shell = cloud.flow == Flow.SHELL;
+            boolean shell = cloud.flow == Flow.SHELL, wreck = cloud.flow == Flow.WRECK, falls = cloud.flow.falls(), low = cloud.flow.small();
             // Thrown earth is all but solid, the dust that stays of it a veil that spreads, sinks and thins.
-            float veil = shell ? Math.clamp((cloud.seconds - 1) / 4, 0, 1) : 0, wide = 1 + .8f * veil * veil * (3 - 2 * veil) + .6f * cloud.gone * (shell ? 1 : 0);
+            float veil = shell ? Math.clamp((cloud.seconds - 1) / 4, 0, 1) : 0, wide = 1 + .8f * veil * veil * (3 - 2 * veil) + .6f * cloud.gone * (low ? 1 : 0);
             put(out, at, cloud.foot.x, cloud.foot.y, cloud.foot.z, 1 / (cloud.scale * wide));
             // Lobes of low dust run ahead of the recorded rim.
             if (cloud.flow == Flow.FRONT || cloud.flow == Flow.CURTAIN) { half *= 1.2f; }
@@ -340,7 +359,7 @@ final class GpuBlastClouds {
             int kinds = cloud.flow.kind;
             if (cloud.flow == Flow.FRONT && flat == 0) { flat++; put(out, at + 8, 0, 0, 0, kinds); put(out, at + 12, 192, 192, 24, 0); }
             else if (cloud.flow == Flow.FRONT && flat <= 5) { put(out, at + 8, 0, 128, 24 * flat++, kinds); put(out, at + 12, 128, 128, 24, 0); }
-            else if (cloud.flow != Flow.FRONT && cloud.flow != Flow.SHELL && !tall) { tall = true; put(out, at + 8, 0, 0, 24, kinds); put(out, at + 12, 96, 96, 96, 0); }
+            else if (cloud.flow != Flow.FRONT && !low && !tall) { tall = true; put(out, at + 8, 0, 0, 24, kinds); put(out, at + 12, 96, 96, 96, 0); }
             else {
                 put(out, at + 8, 128 + (small & 1) * 64, (small >> 1 & 1) * 64, 24 + (small >> 2) * 64, kinds);
                 put(out, at + 12, 64, 64, 64, 0);
@@ -351,9 +370,9 @@ final class GpuBlastClouds {
             put(out, at + 20, recording.place(k) - skipped, recording.place(k + 1) - skipped, share, cloud.seconds - a.time);
             put(out, at + 24, a.half, a.height, b.half, b.height);
             put(out, at + 28, a.speed, b.speed, Math.max(0, b.time - cloud.seconds), cloud.tall / (wide * wide));
-            // Metres a second at the cloud's top, 14 in a full wind; a shell's low one half that.
-            float push = (shell ? 7 : 14) * wind.z * cloud.seconds * (1 + 2 * cloud.gone * cloud.gone);
-            put(out, at + 32, wind.x * push / wide, wind.y * push / wide, shell ? 25 : 300, cloud.opacity);
+            // Metres a second at the cloud's top, 14 in a full wind; a small low one half that.
+            float push = (low ? 7 : 14) * wind.z * cloud.seconds * (1 + 2 * cloud.gone * cloud.gone);
+            put(out, at + 32, wind.x * push / wide, wind.y * push / wide, low ? 25 : 300, cloud.opacity);
             // An old front does not crumble into flakes, it gets thin.
             boolean front = cloud.flow == Flow.FRONT;
             float old = front ? Math.clamp((cloud.seconds - 2.5f) / 5, 0, 1) : 0, metre = BoardRelief.metres(1);
@@ -366,8 +385,13 @@ final class GpuBlastClouds {
                 died = Math.clamp((cloud.seconds - 3.3f + 1.2f * Math.clamp((size - .7f) / .7f, 0, 1)) / 1.6f, 0, 1);
                 finer = 1.25f + .95f * Math.clamp((size - .3f) / .7f, 0, 1) * (1 - .5f * died);
             }
-            put(out, at + 48, died * died * (3 - 2 * died), shell ? GpuArtilleryBlast.burning(size) : 1, 0, 0);
+            else if (wreck) { died = Math.clamp((cloud.seconds - .9f) / 1.6f, 0, 1); }
+            // The dust of a collapse is one thick mass at first and tears into rags as it thins.
+            float torn = falls ? Math.clamp((cloud.seconds - 3) / 5, .001f, 1) : 1;
+            put(out, at + 48, died * died * (3 - 2 * died), shell ? GpuArtilleryBlast.burning(size) : torn, cloud.seconds, 0);
             if (shell) { put(out, at + 36, (1.6f - 1.15f * veil * veil * (3 - 2 * veil)) / (1 + 3 * veil * Math.max(0, size / 1.35f - 1)), 1 - .25f * veil, wide / 13f * (float) Math.sqrt(Math.max(1, size / 1.35f)), .5f * (2 - cloud.opacity)); }
+            // Recorded life size: each metre of it is thicker, and its lumps are smaller.
+            else if (low) { put(out, at + 36, (cloud.flow == Flow.TOWER ? .6f / Math.max(1, size) : falls ? .45f : .8f) / wide, .8f, (falls ? 1.9f * (float) Math.pow(Math.max(1, size), .6) : 2.1f) / 64, (wreck ? .8f : 1.1f) * (2 - cloud.opacity)); }
             else { put(out, at + 36, (front && cloud.hot > 0 ? .07f : .16f) * (1 - .69f * old), .85f - .5f * old, finer / 64, (front ? 7 : 3.6f) * (2 - cloud.opacity)); }
             put(out, at + 40, cloud.vapour.r, cloud.vapour.g, cloud.vapour.b, cloud.hot);
             if (front) {
@@ -377,9 +401,11 @@ final class GpuBlastClouds {
             }
             // A curtain of thrown earth has no sheet under it; its streaks follow from its clock.
             else if (cloud.flow == Flow.CURTAIN) { put(out, at + 40, Math.max(.2f, cloud.seconds), 0, 0, 0); }
-            else if (shell) { put(out, at + 40, cloud.seconds, 0, 0, cloud.hot); }
+            // A collapse has neither a flash nor jets, which a shell's first four seconds show.
+            else if (shell || falls) { put(out, at + 40, cloud.seconds + (falls ? 4 : 0), falls ? .35f : 0, 0, cloud.hot); }
             // What the fire has sucked up through its stem, and what falls out of it again, is darker than the dust of the streets.
-            if (shell) { put(out, at + 44, .086f, .067f, .038f, cloud.dark); }
+            if (falls) { put(out, at + 44, cloud.vapour.r, cloud.vapour.g, cloud.vapour.b, cloud.dark); }
+            else if (shell) { put(out, at + 44, .086f, .067f, .038f, cloud.dark); }
             else { put(out, at + 44, .13f, .105f, .085f, cloud.dark); }
             float reach = half * 1.415f * cloud.scale * wide, lean = 1.6f * 1.45f * push * cloud.scale;
             bounds.ext(cloud.foot.x - reach + Math.min(0, wind.x * lean), cloud.foot.y - reach + Math.min(0, wind.y * lean), cloud.foot.z);
@@ -455,6 +481,7 @@ final class GpuBlastClouds {
             put(out, at + 40, .16f, .15f, .15f, Math.clamp(1.6f - .8f * one.age, 0, 1) * Math.min(1, one.marker.density() / 12f));
             // What stays longest is the finest: it looks paler than the ground it came from.
             put(out, at + 44, .52f, .49f, .46f, .4f);
+            put(out, at + 48, 0, 1, seconds % 3600, 0);
             bounds.ext(foot.x - radius * metre, foot.y - radius * metre, foot.z);
             bounds.ext(foot.x + radius * metre, foot.y + radius * metre, foot.z + height * metre);
         }

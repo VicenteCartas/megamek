@@ -169,6 +169,34 @@ final class GpuArtilleryBlast {
     static final AreaEffect PREVIEW_CLUSTER = new AreaEffect(1, 20, 10, true);
 
     private final List<Blast> blasts = new ArrayList<>();
+    /** How long the smoke of a wreck is seen, and that of ammunition that went off in a unit which goes on fighting. */
+    private static final float WRECK_SECONDS = 6, COOK_OFF_SECONDS = 4.5f;
+    /** The recorded wreck's fireball, about a hull whose middle is at this height, has this radius, in metres. */
+    private static final float WRECK_RADIUS = 9, WRECK_HULL = 7.6f;
+
+    /** A unit that blew up, or ammunition that went off in one: a fireball out of the hull and the smoke that drifts off after it. */
+    private static final class Wreck {
+        final Object source;
+        final Vector3 hull;
+        /** Beside the recorded one. */
+        final float size;
+        final float lasts;
+        final int seed;
+        float seconds;
+
+        Wreck(Object source, Vector3 hull, float size, float lasts, int seed) {
+            this.source = source;
+            this.hull = hull;
+            this.size = size;
+            this.lasts = lasts;
+            this.seed = seed;
+        }
+
+        /** A smaller fire burns faster. Its first frame shows the flash in the hull already. */
+        float clock() { return .04f + seconds / (float) Math.sqrt(size); }
+    }
+    /** All of them, since each is reported on every frame of its death: of too many at once, only the clouds that fit are drawn. */
+    private final List<Wreck> wrecks = new ArrayList<>();
     /** How fuel-air rounds burn in the board's atmosphere, which the rules and this blast both follow. */
     private AreaEffectHelper.FuelAirStrength fuelAirStrength = AreaEffectHelper.FuelAirStrength.FULL;
     private final Vector3 point = new Vector3();
@@ -422,13 +450,16 @@ final class GpuArtilleryBlast {
         return type == null ? null : AreaEffectHelper.getNukeStats(type);
     }
 
-    /** Which recorded flows the event's clouds are played from: a shell in the ground and a cluster round need few of them. */
+    /**
+     * Which recorded flows the event's clouds are played from. Whatever is shot at can blow up, so the first attack of a game loads
+     * those of wrecks, collapses and shells.
+     */
     static GpuBlastClouds.Recordings recordings(BoardScene.Animation event) {
         if (event instanceof BoardScene.Detonation) { return GpuBlastClouds.Recordings.ALL; }
+        if (event instanceof BoardScene.TileTransition change && !change.collapses().isEmpty()) { return GpuBlastClouds.Recordings.SHELLS; }
         if (!(event instanceof BoardScene.Combat attack)) { return GpuBlastClouds.Recordings.NONE; }
         var shot = attack.result().shot();
-        if (!drawsLanding(shot) || isStarShell(shot)) { return GpuBlastClouds.Recordings.NONE; }
-        return style(shot) == Style.SHELL && areaEffect(attack.result().equipmentName(), shot).hexRadius() < RING_HEXES
+        return !drawsLanding(shot) || isStarShell(shot) || style(shot) == Style.SHELL && areaEffect(attack.result().equipmentName(), shot).hexRadius() < RING_HEXES
               ? GpuBlastClouds.Recordings.SHELLS : GpuBlastClouds.Recordings.ALL;
     }
 
@@ -782,6 +813,17 @@ final class GpuArtilleryBlast {
     void advance(float seconds) {
         for (Blast blast : blasts) { blast.seconds += seconds; }
         blasts.removeIf(blast -> blast.seconds >= life(blast));
+        for (Wreck wreck : wrecks) { wreck.seconds += seconds; }
+        wrecks.removeIf(wreck -> wreck.seconds >= wreck.lasts);
+    }
+
+    /**
+     * Blows up a unit, or some ammunition in one that goes on fighting ({@code cookOff}): a fireball of {@code radius} world units about
+     * {@code hull}. Its {@code source} reports it on every frame of its attack, and blows it up once.
+     */
+    void wreck(Object source, Vector3 hull, float radius, boolean cookOff, int seed) {
+        if (wrecks.stream().anyMatch(wreck -> wreck.source == source)) { return; }
+        wrecks.add(new Wreck(source, hull.cpy(), radius / BoardRelief.metres(WRECK_RADIUS), cookOff ? COOK_OFF_SECONDS : WRECK_SECONDS, seed));
     }
 
     /** How long a blast is seen. */
@@ -954,12 +996,15 @@ final class GpuArtilleryBlast {
         return (float) nuke.baseDamage / Math.max(1, nuke.degradation) * BoardGeometry.height();
     }
 
-    int size() { return blasts.size(); }
+    int size() { return blasts.size() + wrecks.size(); }
 
     /** Whether a nuclear blast is live. */
     boolean nuclear() { return blasts.stream().anyMatch(GpuArtilleryBlast::nuclear); }
 
-    void clear() { blasts.clear(); }
+    void clear() {
+        blasts.clear();
+        wrecks.clear();
+    }
 
     /**
      * The clouds of the live blasts. A shell's is one burst of earth, a cluster round's one carpet of dust. A nuclear blast has
@@ -968,8 +1013,15 @@ final class GpuArtilleryBlast {
      */
     List<Cloud> clouds(BoardScene scene, BoardAtmosphere.Settings sky) {
         boolean air = sky.pressure().isDenserThan(Atmosphere.TRACE);
-        float lifted = (sky.pressure().isThin() ? .55f : 1) * (1 - .6f * Math.max(sky.effects().rain(), sky.effects().snow()));
+        float lifted = lifted(sky);
         var clouds = new ArrayList<Cloud>();
+        for (Wreck wreck : wrecks) {
+            float late = Math.clamp((wreck.seconds / wreck.lasts - .25f) / .75f, 0, 1), left = (float) Math.exp(-.95 * wreck.lasts * late) * fadeOut(late, .6f);
+            // Without air the fire goes out at once and leaves no smoke.
+            if (!air) { left = 1 - Math.clamp(wreck.clock() / .6f, 0, 1); }
+            float scale = BoardRelief.metres(wreck.size);
+            clouds.add(new Cloud(Flow.WRECK, wreck.hull.cpy().add(0, 0, -WRECK_HULL * scale), wreck.clock(), scale, wreck.seed, left, GpuBlastClouds.MIST.cpy().lerp(GpuBlastClouds.SOOT, .72f), 1, 1 + .5f * (float) Math.exp(-8 * wreck.clock()), .3f, late));
+        }
         for (Blast blast : blasts) {
             // A strike's very first frame is all flash.
             if (nuclear(blast) && blast.seconds <= 0) { continue; }
@@ -1022,9 +1074,12 @@ final class GpuArtilleryBlast {
             clouds.add(new Cloud(Flow.NUCLEAR, foot, risen, scale * metre * (1 + .2f * late), blast.drawSeed, left, smoke,
                   (1 + .3f * big) * (1 - .35f * late), (1 + .35f * big) * (1 - .45f * pale), water ? 0 : .5f - .2f * pale, late));
         }
-        // Where there are more than can be shown, a strike's come first.
-        clouds.sort(java.util.Comparator.comparing(Cloud::flow));
         return clouds;
+    }
+
+    /** How much dust there is to lift, beside dry ground in a full atmosphere: none without air. */
+    static float lifted(BoardAtmosphere.Settings sky) {
+        return !sky.pressure().isDenserThan(Atmosphere.TRACE) ? 0 : (sky.pressure().isThin() ? .55f : 1) * (1 - .6f * Math.max(sky.effects().rain(), sky.effects().snow()));
     }
 
     /** Whether a blast kicks up its dust in several small places, or a single one, instead of one large burst. */
@@ -1110,6 +1165,13 @@ final class GpuArtilleryBlast {
      * over in a moment.
      */
     void lights(List<GpuLavaLighting.Source> into) {
+        for (Wreck wreck : wrecks) {
+            float t = wreck.clock(), power = 1.1f * Math.min(1, .3f + 6 * t) * (float) Math.exp(-t / .8f);
+            if (power > .02f) {
+                into.add(new GpuLavaLighting.Source(-1, wreck.hull.cpy().add(0, 0, BoardRelief.metres(wreck.size * 6 * t)), power,
+                      FIRELIGHT.cpy().lerp(EMBERLIGHT, Math.min(1, t / 2)), BoardRelief.metres(42 * (float) Math.sqrt(wreck.size))));
+            }
+        }
         for (Blast blast : blasts) {
             if (blast.seconds > 9) { continue; }
             if (blast.nuke == null && blast.style == Style.SHELL) {

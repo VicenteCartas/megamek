@@ -3,7 +3,7 @@ layout(location = 0) out vec4 fragColor;
 // EFFECT_COVER
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 // LIGHT_MODEL
-layout(location=0) flat in vec4 volume[8];
+layout(location=0) flat in vec4 volume[7];
 layout(input_attachment_index=0, set=0, binding=0) uniform subpassInput u_depth;
 layout(set=0, binding=1) uniform sampler2D u_noise;
 layout(push_constant) uniform Ray { layout(offset=64) mat4 u_pixelToWorld; };
@@ -11,12 +11,10 @@ layout(push_constant) uniform Ray { layout(offset=64) mat4 u_pixelToWorld; };
 #define u_effect volume[1]
 #define u_axis volume[2]
 #define u_look volume[3]
-#define u_cloud volume[4]
-#define u_wind volume[5].xyz
-#define u_stretch volume[5].w
-#define u_light volume[6].xyz
-#define u_grain volume[6].w
-#define u_sun volume[7].xyz
+#define u_wind volume[4].xyz
+#define u_stretch volume[4].w
+#define u_light volume[5].xyz
+#define u_sun volume[6].xyz
 
 // The periodic, two-channel 3D lookup the board's clouds and hex fires use: one filtered fetch per octave.
 float noise(vec3 p) {
@@ -31,55 +29,13 @@ float turbulence(vec3 p) {
     return noise(p) * 0.57 + noise(p * 2.03 + 13.7) * 0.29 + noise(p * 4.11 + 31.3) * 0.14;
 }
 
-// A structure's dust, standing on the ground in a flattened volume: one mound, as thick as its surge out to its
-// front, whose reach differs by bearing, and rising smoothly to its top over the wreck. Out of it stand bulbs as tall
-// as they are wide, with creases between them, and smaller ones on those: they are sampled in the volume's radii, not
-// its squashed space, so they are round, grow as the cloud spreads and climb as it ages. Returns the density, how open
-// to the sky the place is (out of a crease, up the cloud), and how far around it, in radii, is certainly empty.
-// Without fine, the bulbs alone, of a round front: the short light rays' density.
-vec3 cloud(vec3 p, bool fine) {
-    vec3 at = vec3(p.xy, p.z * (1.0 + u_axis.w));
-    float reach = length(at.xy);
-    // Clear of the widest front and of the top by more than the bulbs stand out: empty, without a fetch.
-    float clear = max(reach - u_cloud.x * 1.22, abs(at.z) - u_cloud.w) - 0.149 / u_grain;
-    if (clear > 0.0) return vec3(0.0, 0.0, clear);
-    float front = u_cloud.x * (fine
-          ? 0.78 + 0.44 * noise(vec3(at.xy / max(reach, 0.001) * 1.3 + u_effect.w, u_effect.w)) : 1.0);
-    float column = reach / u_cloud.z;
-    float thickness = u_cloud.y + (u_cloud.w - u_cloud.y) * exp(-2.0 * column * column);
-    // A round edge as deep as the surge is thick.
-    float rim = min(u_cloud.y, front);
-    float outside = u_grain
-          * (length(vec2(max(reach - front + rim, 0.0), max(abs(at.z) - thickness + rim, 0.0))) - rim);
-    // Half that far is certainly empty: the mound is steep over the wreck.
-    if (outside >= 0.149) return vec3(0.0, 0.0, 0.5 * (outside - 0.149) / u_grain);
-    vec3 drift = vec3(u_effect.w, u_effect.w * 0.7, -u_effect.x);
-    vec3 flow = at * u_grain;
-    // Round tops, sharp creases.
-    float bulb = 1.0 - abs(2.0 * noise(flow * 3.5 + drift) - 1.0);
-    bulb = 1.0 - bulb * bulb;
-    outside += 0.03 - bulb * 0.13;
-    if (outside >= 0.049) return vec3(0.0);
-    float small = abs(2.0 * noise(flow * 8.0 + drift * 2.3) - 1.0);
-    outside -= (small - 0.4) * 0.06;
-    if (!fine) return vec3(1.0 - smoothstep(-0.05, 0.0, outside), 0.0, 0.0);
-    float tiny = abs(2.0 * noise(flow * 19.0 + drift * 4.0 + bulb * 1.7) - 1.0);
-    // Crisp while it is young, soft as it thins.
-    float body = 1.0 - smoothstep(-mix(0.008, 0.08, u_effect.x), 0.0, outside - (tiny - 0.4) * 0.025);
-    float open = mix(0.68, 1.0, bulb) * mix(0.82, 1.0, small) * mix(0.9, 1.0, tiny)
-          * mix(0.88, 1.0, clamp(at.z / u_cloud.w, 0.0, 1.0));
-    return vec3(body, open, 0.0);
-}
-
 // Density and local fuel share the same advected field. Without fine, the billows alone: the short light
 // rays' density, one fetch a sample.
 vec2 medium(vec3 p, bool fine) {
     float age = u_effect.x;
     float radius = length(p);
     if (radius >= 1.0) return vec2(0.0);
-    // A violent (fuel-air) blast churns in small cells at first that grow into large billows as it ages.
-    float frequency = 3.2 * mix(1.0, mix(1.9, 0.7, age), u_look.w);
-    vec3 flow = p * frequency + vec3(u_effect.w, u_effect.w * 0.7, -age * 2.2);
+    vec3 flow = p * 3.2 + vec3(u_effect.w, u_effect.w * 0.7, -age * 2.2);
     // Upward advection and radial roll break up the silhouette without crawling over the proxy's triangles.
     flow.xy += vec2(sin(p.z * 3.0 + age * 4.0), cos(p.z * 3.0 - age * 3.0)) * 0.45;
     flow.z += sin(length(p.xy) * 5.0 - age * 4.0) * 0.4;
@@ -88,8 +44,7 @@ vec2 medium(vec3 p, bool fine) {
     vec3 shape = p;
     // A thrown spike narrows toward its leading tip, so a crown of them reads as jagged rather than as round lobes.
     float along = dot(p, u_axis.xyz);
-    // Only a stretch tapers; a squashed (flattened) volume keeps its round edge.
-    float taper = 1.6 * clamp(u_axis.w, 0.0, 1.0) * max(along, 0.0);
+    float taper = 1.6 * min(u_axis.w, 1.0) * max(along, 0.0);
     shape += (p - u_axis.xyz * along) * taper;
     shape.xy *= 1.0 + age * (0.18 - p.z * 0.32);
     float outline = length(shape) + (0.5 - billow) * 0.5;
@@ -145,36 +100,6 @@ void main() {
                                toLinear(vec3(0.76, 0.76, 0.8)), pale), toLinear(mix(vec3(0.08, 0.06, 0.045), vec3(0.5, 0.4, 0.3), pale * u_look.z)), u_look.z);
     float transmission = 1.0;
     vec3 radiance = vec3(0.0);
-    if (u_cloud.z > 0.0) {
-        // A dust cloud: strides through the air around it, fine steps where the ray meets it, so that its billows
-        // keep their edges, and longer ones as it goes dark inside. Its light rays are as short as its bulbs are deep
-        // and lean from the sun's bearing toward the sky, whose light and the dust's own keep a low sun from leaving
-        // a flat top dark.
-        float fine = 0.01 / u_grain;
-        vec3 sun = volumeVector(normalize(u_sun + vec3(0.0, 0.0, 0.35))) * 0.6 / u_grain;
-        // Radii covered per unit of the ray.
-        float pace = length(vec3(direction.xy, direction.z * (1.0 + u_axis.w)));
-        float t = nearT + jitter * fine / pace;
-        for (int i = 0; i < 48; i++) {
-            if (t >= farT || transmission < 0.02) break;
-            vec3 p = origin + direction * t;
-            vec3 dust = cloud(p, true);
-            float stride = max(dust.z, fine * (dust.x > 0.0 ? 1.0 + 4.0 * (1.0 - transmission) : 2.0));
-            if (dust.x > 0.0) {
-                // No further than the ground or the piece of wreck the ray ends on.
-                float span = min(stride, (farT - t) * pace);
-                float absorption = 1.0 - exp(-dust.x * span * u_grain * 40.0 * u_effect.z);
-                float shadow = exp(-(cloud(p + sun * 0.18, false).x + cloud(p + sun * 0.4, false).x) * 2.0 * u_effect.z);
-                // Less of the sky's light reaches into its creases and under its bulk.
-                radiance += transmission * absorption * mix(shadedSmoke, litSmoke, shadow) * u_light * dust.y;
-                transmission *= 1.0 - absorption;
-            }
-            t += stride / pace;
-        }
-        fragColor = vec4(radiance, 1.0 - transmission);
-        cover = hides(fragColor.rgb, fragColor.a);
-        return;
-    }
     // A step of about a tenth of the radius: a ray through the middle takes all of them, one through the rim few.
     const int STEPS = 20;
     int steps = clamp(int(ceil((farT - nearT) * 10.0)), 4, STEPS);
@@ -195,12 +120,6 @@ void main() {
             vec3 fire = mix(toLinear(vec3(0.7, 0.018, 0.001)),
                   1.55 * toLinear(vec3(1.0, 0.38 / 1.55, 0.012 / 1.55)), smoothstep(0.08, 0.5, heat));
             fire = mix(fire, 2.1 * toLinear(vec3(1.0, 1.65 / 2.1, 0.7 / 2.1)), smoothstep(0.5, 0.95, heat));
-            // Burning metal in a violent blast: small blinding pockets flicker through its fire. No other blast pays
-            // for their noise.
-            if (u_look.w > 0.0) {
-                float pocket = smoothstep(0.78, 0.86, noise(p * 13.0 + vec3(u_effect.w * 3.1, 0.0, -u_effect.x * 9.0)));
-                fire += 2.6 * toLinear(vec3(1.0, 2.3 / 2.6, 1.7 / 2.6)) * pocket * u_look.w * smoothstep(0.2, 0.6, heat);
-            }
             smoke += toLinear(vec3(0.22, 0.045, 0.006)) * cooling * mediumSample.y;
             vec3 source = mix(smoke, fire, smoothstep(0.08, 0.5, heat));
             radiance += transmission * absorption * source;

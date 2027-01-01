@@ -210,8 +210,17 @@ record VulkanUnitCheck(VulkanBoardRenderer board, VulkanTarget target, VulkanCom
               || board.combatModels() != 0 || board.combatDraws() != 0 || board.combat().drawnVolumes != 0) {
             throw new AssertionError("Missiles, exhaust or impact survived the salvo");
         }
-        // The clouds of blasts take much memory and time, which no other game may pay for.
-        if (board.combat().loadsClouds()) { throw new AssertionError("Clouds loaded without a blast"); }
+        // Whatever is shot at can blow up. The clouds for that are put away here to see what the ground's marks add.
+        if (!board.combat().loadsClouds()) { throw new AssertionError("A shot without the clouds of what it may destroy"); }
+        board.combat().releaseClouds();
+        // In a game they load earlier, while an attack is declared.
+        var aim = new BoardScene.FiringLine(actor.location(), target.location(), 0xffffff, false, actor.id(), null);
+        timeline.accept(idle.withScene(new BoardScene(scene.boardId(), scene.width(), scene.height(), scene.tiles(), scene.units(), List.of(), scene.selectedId(),
+              scene.phase(), List.of(), scene.light(), List.of(aim), List.of())), 0, false);
+        if (!timeline.apply(board, false) || !board.combat().loadsClouds()) { throw new AssertionError("A declared attack without the clouds of what it may destroy"); }
+        timeline.accept(idle, 0, false);
+        timeline.apply(board, false);
+        board.combat().releaseClouds();
         long imageBytes = view.gpu().memoryUsage().imageBytes();
         groundImpact(timeline, idle, actor, fixture.movement().path().getLast(),
               fixture.tracked().movements().getFirst().path().getLast(), settled,
@@ -440,14 +449,14 @@ record VulkanUnitCheck(VulkanBoardRenderer board, VulkanTarget target, VulkanCom
     }
 
     private ByteBuffer settledGround(VulkanPlayback timeline, BoardSource.Frame idle) {
-        // Draw the contact before advancing. The crater can span several frames of the ground paint budget.
-        for (int frame = 0; frame < 24; frame++) {
+        // Draw the contact before advancing. The crater can span many frames, since each paints only for a few milliseconds.
+        long end = System.nanoTime() + 20_000_000_000L;
+        for (int frame = 0; frame < 2 || board.damage().painting() && System.nanoTime() < end; frame++) {
             render(board, target, commands, readback, 0);
             timeline.accept(idle, frame == 0 ? 10 : 0, false);
             if (timeline.busy() || !timeline.apply(board, false)) {
                 throw new AssertionError("Artillery did not settle");
             }
-            if (frame > 0 && !board.damage().painting()) { break; }
         }
         if (board.damage().painting()) { throw new AssertionError("Unfinished ground damage"); }
         var image = copyFrame();

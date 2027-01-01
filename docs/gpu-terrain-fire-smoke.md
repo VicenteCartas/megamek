@@ -96,10 +96,11 @@ uploaded in batches of up to 256, with one final composite draw. There is no har
 hazardous hexes. A small periodic two-channel noise lookup replaces repeated arithmetic noise evaluation; opacity can
 terminate a ray early. There is no per-particle simulation or per-frame mesh construction/allocation.
 
-## Clouds of strikes, shells and bombs
+## Clouds of strikes, shells, destroyed units and collapses
 
 These are volumes of their own and share nothing with the flames' and smoke hexes' puffs. `data/models/effects/blasts.bin`
-holds recorded flows (a rising cloud with its stem, a dust front, thrown earth, a shell's burst, burning fuel), made offline; the
+holds recorded flows (a rising cloud with its stem, a dust front, thrown earth, a shell's burst, two units that blow up, a low and a tall building that
+come down, burning fuel), made offline; the
 card moves them on between two recorded moments. The dozens of small bursts of a cluster round are too many for that: each cell of
 their carpet is worked out from where the bomblets came down (`CARPET`). Each frame `VulkanSmoke` works out the shape of each cloud
 in a small grid (`smoke-fill`), the sun and sky that reach into it (`smoke-light`), its shadow in the weather's map of sunlight
@@ -107,11 +108,21 @@ in a small grid (`smoke-fill`), the sun and sky that reach into it (`smoke-light
 stands there. `GpuBlastClouds` decides from the blast's clock which clouds there are; the quality preset sets the number of
 rays and steps, not the look.
 
-A game without a blast reads no file and makes no image, buffer or pipeline for them. `VulkanPlayback` asks for the clouds
-(`VulkanCombat.loadClouds`) as soon as a changed board brings a blast to be played, or the marker of one that is announced
+A destroyed unit burns as one of two recorded wrecks, turned by its seed, about the middle of its hull and as large as the unit is
+drawn. The flash covers the unit, which is gone a moment later (`Casualty.body()`) while its marker fades as before; the smoke can be
+seen through after some three seconds and has gone after six (`GpuArtilleryBlast.wreck`). Ammunition that goes off in a unit which fights on is
+the same at a fraction of the size, faster and shorter. What comes down raises dust of its own material: `VulkanFalls.clouds()`
+plays the recording of a low or a tall building at the size of what fell (a tower's dust is dark and thin until its walls are
+down, that of a bridge comes with the break), one for neighbours that fall together and never more
+than `FallForm.MAX_CLOUDS`, and spray where it falls into water. Without air a fire is out at once and no dust rises; inside a
+nuclear blast nothing is added to its own. Up to eight clouds are drawn at once: strikes first, then the youngest. Ordinary hits
+of missiles, shells and lasers keep the small volumes of `GpuExplosionEffects`.
+
+A game in which nothing is shot at reads no file and makes no image, buffer or pipeline for them. `VulkanPlayback` asks for the
+clouds (`VulkanCombat.loadClouds`) as soon as a changed board brings an attack, a strike or a collapse to be played, or the marker of one that is announced
 (`ARTILLERY_INCOMING`, `NUKE_INCOMING`, `ORBITAL_INCOMING`) or has happened (`BLAST_DUST`: a loaded game, a reconnect).
-`GpuBlastClouds.Recordings` says which recordings it needs: shells, bombs, cluster rounds and mines only the small ones of thrown
-earth, nuclear and orbital strikes, burning fuel and the large Cruise Missiles all of them. They are then made on a thread of their
+`GpuBlastClouds.Recordings` says which recordings it needs: any attack the small ones from thrown earth to
+collapses, nuclear and orbital strikes, burning fuel and the large Cruise Missiles all of them. They are then made on a thread of their
 own and stay until the window shows no board; if more are needed later, the whole set is made anew beside the first and takes its
 place. A blast never waits for them: until they are there it shows its flash, its light, the flying pieces and the mark on the
 ground, and the cloud joins at the age it has by then. Without `blasts.bin` it stays at that.

@@ -1,12 +1,12 @@
 #version 450
 // Copyright (C) 2026 The MegaMek Team. SPDX-License-Identifier: GPL-3.0-or-later
 layout(push_constant) uniform View { mat4 u_projView; };
-layout(location=0) in vec4 instanceData[8];
-layout(location=0) flat out vec4 volume[8];
+layout(location=0) in vec4 instanceData[7];
+layout(location=0) flat out vec4 volume[7];
 #define u_centerRadius instanceData[0]
 #define u_axis instanceData[2]
-#define u_wind instanceData[5].xyz
-#define u_stretch instanceData[5].w
+#define u_wind instanceData[4].xyz
+#define u_stretch instanceData[4].w
 void main() {
     // Outward-wound cube strip. Render its back faces even when the camera is inside.
     const int strip[14] = int[14](0, 2, 1, 3, 7, 2, 6, 0, 4, 1, 5, 7, 4, 6);

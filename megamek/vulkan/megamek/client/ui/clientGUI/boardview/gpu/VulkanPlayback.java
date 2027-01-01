@@ -350,6 +350,8 @@ final class VulkanPlayback {
         if (combat == null && pendingContacts) { playback.takeCompletedAttacks(); }
         board.falls().track(falls, atmosphere().gravity());
         if (combat != null) {
+            // Whatever is shot at can blow up. The clouds for that load while the first attack of a game is declared.
+            if (!shown.scene().firingLines().isEmpty()) { combat.loadClouds(GpuBlastClouds.Recordings.SHELLS); }
             if (dirty || installed) {
                 combat.loadClouds(playback.recordings());
                 combat.loadClouds(GpuBlastClouds.recordings(shown.scene().markers()));

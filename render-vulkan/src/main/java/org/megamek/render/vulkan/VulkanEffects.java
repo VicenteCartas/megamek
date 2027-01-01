@@ -119,7 +119,7 @@ public final class VulkanEffects implements AutoCloseable {
           ByteBuffer volumeVertex, ByteBuffer volumeFragment) {
         if (modelsReady()) { return; }
         if (volumePipeline == 0) {
-            volumePipeline = createVolumePipeline(cache, target.effectPass(), volumeVertex, volumeFragment, 8, false, 1);
+            volumePipeline = createVolumePipeline(cache, target.effectPass(), volumeVertex, volumeFragment, false, 1);
         }
         try (var stack = MemoryStack.stackPush()) {
             var bindings = VkVertexInputBindingDescription.calloc(2, stack);
@@ -187,9 +187,9 @@ public final class VulkanEffects implements AutoCloseable {
                     level.spread = VulkanGraphicsPipeline.create(gpu, cache, level.pass, layout, screen, spread, first,
                           VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, mask, blend, VK_CULL_MODE_NONE, level.stride);
                 }
-                level.march = createVolumePipeline(cache, level.pass, vertex, fragment, 7, true, level.stride);
+                level.march = createVolumePipeline(cache, level.pass, vertex, fragment, true, level.stride);
             }
-            direct = createVolumePipeline(cache, target.effectPass(), vertex, fragment, 7, false, 1);
+            direct = createVolumePipeline(cache, target.effectPass(), vertex, fragment, false, 1);
             // The scene keeps its own alpha.
             for (var output : blend) { output.colorWriteMask(7); }
             finish = VulkanGraphicsPipeline.create(gpu, cache, target.effectPass(), layout, screen, over, first,
@@ -286,12 +286,12 @@ public final class VulkanEffects implements AutoCloseable {
     }
 
     private long createVolumePipeline(long cache, long pass, ByteBuffer vertex, ByteBuffer fragment,
-          int vectors, boolean masked, int stride) {
-        // Both volume types occupy one quad slot. Terrain leaves the final vec4 unbound.
+          boolean masked, int stride) {
+        // Both volume types occupy one quad slot, whose final vec4 stays unbound.
         try (var stack = MemoryStack.stackPush()) {
             var binding = VkVertexInputBindingDescription.calloc(1, stack).stride(QUAD)
                   .inputRate(VK_VERTEX_INPUT_RATE_INSTANCE);
-            var attributes = VulkanVolumes.attributes(stack, vectors);
+            var attributes = VulkanVolumes.attributes(stack, 7);
             var input = VkPipelineVertexInputStateCreateInfo.calloc(stack).sType$Default()
                   .pVertexBindingDescriptions(binding).pVertexAttributeDescriptions(attributes);
             return VulkanGraphicsPipeline.create(gpu, cache, pass, layout, vertex, fragment, input,

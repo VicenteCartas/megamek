@@ -380,7 +380,7 @@ or the target-modified infantry casualty count. Lasers, flamers, PPCs, plasma an
 destroyed-armor texture, hold the figure fully visible for one second at normal playback, then fade it in place.
 Conventional infantry soldiers also suppress a laser's generic impact fireball; vehicle and Battle Armor impacts
 keep it, as do explosive munitions' blasts. Figures produce no internal fireball. Infantry transports
-always shatter and emit their own explosion, even when their accompanying soldiers fall or carbonize. The existing
+always shatter and burn as any destroyed unit does (`GpuArtilleryBlast.wreck`), even when their accompanying soldiers fall or carbonize. The existing
 ranged lethal-hit slowdown follows the scheduled death and ends immediately at impact, including for flamers.
 Melee stays at normal speed. Infantry and
 Battle Armor artwork tokens in Tactical View use these same light-hit, heavy-hit and heat rules for the whole

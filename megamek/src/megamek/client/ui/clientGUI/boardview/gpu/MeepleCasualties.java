@@ -27,6 +27,8 @@ final class MeepleCasualties {
     static final float LIE_SECONDS = 1.5f;
     /** Thrown pieces start to fade ({@link UnitAttack#FADE_SECONDS}) this long after their explosion, at rest or flying. */
     static final float DEBRIS_SECONDS = 3;
+    /** A unit that blows up whole vanishes in this time once its fireball has covered it, before its shape could cut the smoke. */
+    private static final float ENGULFED_AFTER = .08f, ENGULFED_SECONDS = .07f;
     /** One second at normal playback, held fully visible before carbonized figures start fading. */
     static final float BURN_HOLD_SECONDS = (float) UnitMotion.Speed.NORMAL.rate;
     /** How far a soldier is knocked back, and how high it is thrown, in its standing heights. */
@@ -51,7 +53,7 @@ final class MeepleCasualties {
         /** What still waits for its cut (#shatter), drawn as it last stood meanwhile. */
         private final List<Pending> pending = new ArrayList<>();
         private final List<Blast> blasts = new ArrayList<>();
-        private boolean carbonized;
+        private boolean carbonized, engulfed;
         private float seconds;
         private float opacity = 1;
         private int revision;
@@ -63,6 +65,8 @@ final class MeepleCasualties {
         }
 
         float opacity() { return opacity; }
+        /** Of the unit itself: gone at once in its own fireball, which its marker outlasts. */
+        float body() { return engulfed ? 1 - UnitAttack.smooth(Math.clamp((seconds - ENGULFED_AFTER) / ENGULFED_SECONDS, 0, 1)) : opacity; }
         int revision() { return revision; }
 
         /** Group a shower of fragments into one burst at the first water contact. */
@@ -79,11 +83,9 @@ final class MeepleCasualties {
         float seconds() { return seconds; }
 
         /** Infantry transports have internal explosions; infantry figures never do. */
-        void explosions(GpuExplosionEffects effects) {
-            effects.playbackSource(this, seconds);
-            for (var blast : blasts) {
-                effects.burst(blast.center(), blast.radius(), UnitAttack.smooth(seconds / UnitAttack.DEATH_SECONDS), blast.seed());
-            }
+        void explosions(GpuArtilleryBlast effects) {
+            if (seconds >= UnitAttack.DEATH_SECONDS) { return; }
+            for (var blast : blasts) { effects.wreck(blast, blast.center(), blast.radius(), false, blast.seed()); }
         }
 
         boolean infantryMeeples() {
@@ -185,6 +187,8 @@ final class MeepleCasualties {
                     if (standing.visual().rigs().stream().anyMatch(rig -> node.id.equals(rig.container()))) { figures.add(node); }
                 }
                 figures(casualty, figures, hit, cause, cuts);
+            } else {
+                casualty.engulfed = death != null;
             }
         }
         casualty.instance.index();

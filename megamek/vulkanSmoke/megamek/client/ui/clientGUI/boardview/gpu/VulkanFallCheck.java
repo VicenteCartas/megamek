@@ -266,14 +266,17 @@ final class VulkanFallCheck {
                     throw new AssertionError("Destroyed skipped the original structure");
                 }
                 if (expectedSites > 1) { shockPlayback(view, buffer); }
+                // A frame never plays more than a quarter of a second, and the dust of a tower comes only after that.
                 tick(board, .32);
+                tick(board, .32);
+                // Its recording is read beside the frames.
+                for (long start = System.nanoTime(); board.combat().cloudCount() == 0; render(view, buffer)) {
+                    if (System.nanoTime() - start > 20e9) { throw new AssertionError("Missing collapse dust"); }
+                }
                 var falling = copy(render(view, buffer));
                 int active = board.falls().source(board.picking().bridges()).moving().size();
                 if (active != expectedSites) {
                     throw new AssertionError("Expected " + expectedSites + " sites in motion, got " + active);
-                }
-                if (board.combatDraws() == 0 || board.falls().clouds().isEmpty()) {
-                    throw new AssertionError("Missing collapse dust");
                 }
                 if (covered && falling.getFloat(depth) != roof) { throw new AssertionError("What stands over the fall has moved"); }
                 timeline.history.togglePaused();
@@ -282,7 +285,7 @@ final class VulkanFallCheck {
                 timeline.history.skip();
                 tick(board, .1);
                 settled = copy(render(view, buffer));
-                if (settled.getFloat(depth) < roof == covered || !board.falls().clouds().isEmpty()) {
+                if (settled.getFloat(depth) < roof == covered || !board.falls().clouds(timeline.atmosphere()).isEmpty()) {
                     throw new AssertionError("Skip did not reveal the settled pile");
                 }
             } else if (board.falls().present() || !settled.equals(initial)) {

@@ -19,10 +19,14 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import megamek.common.ResolvedAttack;
+import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.board.HexStructure;
 import megamek.common.board.SurfaceDemo;
+import megamek.common.planetaryConditions.Atmosphere;
 import megamek.common.units.Targetable;
+import megamek.common.units.Terrain;
+import megamek.common.units.Terrains;
 import megamek.common.units.UnitLocation;
 import org.junit.jupiter.api.Test;
 import org.megamek.render.math.Matrix4;
@@ -37,6 +41,8 @@ class VulkanFallsTest {
     private static final double SETTLED = 5;
     /** The wreck beneath a piece and half its own size, in levels. */
     private static final float PILE = 1.6f;
+
+    private static final BoardAtmosphere.Settings AIR = new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0, new BoardAtmosphere.Effects(0, 0, 0, 0, 0, 0, 0), Atmosphere.STANDARD);
 
     private final BoardScene scene;
     private final Map<Coords, BoardBridge.Shape> decks = new HashMap<>();
@@ -77,13 +83,17 @@ class VulkanFallsTest {
 
     /** One shot brings the structures down. */
     private void hit(HexStructure... structures) {
+        fallen.addAll(List.of(structures));
+        clock.hit(shot(scene, List.of(structures)));
+    }
+
+    private static BoardScene.Combat shot(BoardScene scene, List<HexStructure> structures) {
         var target = new UnitLocation(-1, ANCHOR, 0, 0, scene.boardId());
         var result = new ResolvedAttack(new UUID(1, 2), ResolvedAttack.Kind.SHOT, target, target, Targetable.TYPE_BUILDING, 0,
               "ISAC20", 0, true);
-        fallen.addAll(List.of(structures));
-        clock.hit(new BoardScene.Combat(result, null, null, new BoardScene.Waypoint(ANCHOR, 0, 0), false, false, false, null,
-              List.of(structures).stream().map(structure -> BoardScene.TileTransition.collapse(scene,
-                    scene.tile(structure.coords()), structure.deck(), null)).toList()));
+        return new BoardScene.Combat(result, null, null, new BoardScene.Waypoint(ANCHOR, 0, 0), false, false, false, null,
+              structures.stream().map(structure -> BoardScene.TileTransition.collapse(scene,
+                    scene.tile(structure.coords()), structure.deck(), null)).toList());
     }
 
     /** What is drawn of the pieces {@code seconds} later. */
@@ -162,6 +172,64 @@ class VulkanFallsTest {
         assertNoneHangs(pieces);
         assertTrue(pieces.stream().allMatch(piece -> lies(piece, 0)));
     }
+
+    /** One building raises one cloud of its own material's colour, which has gone some seconds later; without air there is none. */
+    @Test void whatFallsRaisesItsOwnDust() {
+        pieces(1);
+        assertTrue(falls.clouds(AIR).isEmpty());
+        hit(base(ANCHOR));
+        pieces(.5);
+        var dust = falls.clouds(AIR);
+        assertEquals(1, dust.size());
+        assertTrue(dust.getFirst().flow().falls());
+        assertEquals(GpuBlastClouds.BRICK, dust.getFirst().vapour(), "It is a brick one");
+        assertTrue(falls.clouds(new BoardAtmosphere.Settings(13, 0, 0, 2, 0, 0, AIR.effects(), Atmosphere.VACUUM)).isEmpty());
+        pieces(SETTLED + 1);
+        assertTrue(falls.clouds(AIR).isEmpty());
+    }
+
+    /** However many buildings fall at once, each for itself, a few clouds lie over all of them; what falls later makes none of those younger. */
+    @Test void aTownSharesAFewClouds() throws Exception {
+        var board = Board.createEmptyBoard(48, 48);
+        var houses = new ArrayList<HexStructure>();
+        for (int x = 1; x < 48; x += 3) {
+            for (int y = 1; y < 48; y += 3) {
+                board.getHex(x, y).addTerrain(new Terrain(Terrains.BUILDING, 2));
+                board.getHex(x, y).addTerrain(new Terrain(Terrains.BLDG_ELEV, 3));
+                houses.add(new HexStructure(new Coords(x, y), 0, false));
+            }
+        }
+        var town = BoardScenes.scene(board);
+        var clock = new VulkanFallClock();
+        var falls = new VulkanFalls();
+        var house = new BoardScene.Feature("house", 0, 0, 0, 1, 3, 0, BoardScene.FeatureKind.BUILDING, 0, false, null, null, null, 0, null);
+        falls.capture(town, Set.copyOf(houses));
+        houses.forEach(at -> falls.structure(at.coords(), house, models.getFirst(), new Matrix4().setToTranslation(BoardGeometry.center(at.coords(), 0)),
+              0, 0xffffff, new BitSet()));
+        falls.prepare(null, Map.of(), null, (model, run) -> { });
+        falls.first(0);
+        falls.track(clock, 1);
+        var last = houses.removeLast();
+        clock.hit(shot(town, houses));
+        clock.advance(2, null, 0);
+        falls.apply(null, mock(VulkanIndexedBatch.class), null);
+        var dust = falls.clouds(AIR);
+        assertTrue(dust.size() <= FallForm.MAX_CLOUDS, dust.size() + " clouds");
+        for (var at : houses) {
+            var middle = BoardGeometry.center(at.coords(), 0);
+            assertTrue(dust.stream().anyMatch(cloud -> Math.hypot(cloud.foot().x - middle.x, cloud.foot().y - middle.y) < 30 * cloud.scale()), "None over " + at);
+        }
+
+        clock.hit(shot(town, List.of(last)));
+        clock.advance(.5, null, 0);
+        falls.apply(null, mock(VulkanIndexedBatch.class), null);
+        var later = falls.clouds(AIR);
+        assertTrue(later.size() <= FallForm.MAX_CLOUDS);
+        assertEquals(age(dust.getFirst()) + .5f * GpuArtilleryBlast.SECONDS_PER_PLAYBACK, age(later.getFirst()), .01f);
+    }
+
+    /** Since the cloud rose: that of many buildings runs slower. */
+    private static float age(GpuBlastClouds.Cloud cloud) { return cloud.seconds() * (float) Math.sqrt(Math.max(1, cloud.scale() / BoardRelief.metres(1))); }
 
     /** The boom leans from its foot in the north over the east hex. */
     @Test void aMastFallsOnTheSurfaceBesideItAndDownWithThat() {

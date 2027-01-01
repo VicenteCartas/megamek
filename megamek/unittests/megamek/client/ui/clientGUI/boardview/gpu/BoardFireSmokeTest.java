@@ -206,8 +206,8 @@ class BoardFireSmokeTest {
         // Vulkan packs each volume's wind in the sixth vec4, farthest volume first.
         float[] packed = new float[2 * GpuExplosionEffects.STRIDE];
         assertEquals(2, effects.pack(Camera.orthographic(64, 64), packed));
-        assertTrue(packed[20] > 0);
-        assertTrue(packed[GpuExplosionEffects.STRIDE + 20] < 0);
+        assertTrue(packed[16] > 0);
+        assertTrue(packed[GpuExplosionEffects.STRIDE + 16] < 0);
     }
 
     @Test
@@ -220,7 +220,7 @@ class BoardFireSmokeTest {
         var later = plume(effects, event, 4, 3);
         var laterPuff = effects.downwind(new Vector3(), 1);
         assertFalse(shortPuff.epsilonEquals(laterPuff, .001f), "Later puffs should encounter different gusts");
-        assertFalse(first[21] == later[21] || first[22] == later[22], "Both bearing and strength should vary");
+        assertFalse(first[17] == later[17] || first[18] == later[18], "Both bearing and strength should vary");
 
         var path = new BoardWind.Motion();
         var gust = new Vector3();
@@ -230,8 +230,8 @@ class BoardFireSmokeTest {
         path.update(prevailing, 3, gust);
         var puffBirth = path.travel.cpy();
         path.update(prevailing, 4, gust);
-        assertEquals(gust.y, later[21]);
-        assertEquals(gust.z, later[22]);
+        assertEquals(gust.y, later[17]);
+        assertEquals(gust.z, later[18]);
         assertEquals((path.travel.x - birth.x) / 3 * .35f, later[0], .00001f);
         assertEquals((path.travel.y - puffBirth.y) * BoardGeometry.height() * .8f, laterPuff.y, .00001f);
 

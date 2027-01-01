@@ -488,6 +488,9 @@ final class GpuAttackEffects {
 
     float settled(megamek.common.board.Coords hex) { return artilleryBlasts.settled(hex); }
 
+    /** Whether a nuclear blast is live: what falls in it falls into the dust its front has raised. */
+    boolean nuclear() { return artilleryBlasts.nuclear(); }
+
     /** How fuel-air rounds burn in the board's atmosphere, which their blast follows as the rules do. */
     void setFuelAirStrength(AreaEffectHelper.FuelAirStrength strength) { artilleryBlasts.setFuelAirStrength(strength); }
 
@@ -498,31 +501,26 @@ final class GpuAttackEffects {
         return origins[index];
     }
 
-    void collect(Camera camera, GpuMissileEffects.Bodies bodies, List<MeepleCasualties.Casualty> casualties,
-          List<Consumer<GpuExplosionEffects>> collapses) {
+    void collect(Camera camera, GpuMissileEffects.Bodies bodies, List<MeepleCasualties.Casualty> casualties) {
         explosions.begin();
         weaponLights.clear();
         missiles.begin();
         flames.begin();
         beams.begin();
         projectiles.begin();
-        if (volley.isEmpty() && artilleryBlasts.size() == 0 && casualties.isEmpty()
-              && collapses.isEmpty()) { return; }
+        if (volley.isEmpty() && artilleryBlasts.size() == 0 && casualties.isEmpty()) { return; }
         this.camera = camera;
         for (var casualty : casualties) {
-            casualty.explosions(explosions);
+            casualty.explosions(artilleryBlasts);
         }
-        // What falls in a nuclear blast falls into the dust its front has raised, and without air raises none.
-        if (!artilleryBlasts.nuclear()) { collapses.forEach(collapse -> collapse.accept(explosions)); }
         for (var shot : volley) {
             if (shot.event.attacker().sensorContact() || (shot.defensive() && shot.interception() != null)) { continue; }
             if (shot.seconds < (shot.death() ? 0 : UnitAttack.ANTICIPATION_SECONDS) && !shot.chargingPpc()
                   || shot.seconds >= shot.duration) { continue; }
             prepare(shot);
             explosions.playbackSource(shot, shot.seconds);
-            boolean infantryMeeples = shot.death() && casualties.stream()
-                  .anyMatch(casualty -> casualty.unit.id() == shot.event.entityId() && casualty.infantryMeeples());
-            renderShot(infantryMeeples);
+            renderShot(!shot.death() ? null : casualties.stream()
+                  .filter(casualty -> casualty.unit.id() == shot.event.entityId()).findFirst().orElse(null));
         }
         renderInterceptions();
         artilleryBlasts.emit(explosions);
@@ -604,13 +602,20 @@ final class GpuAttackEffects {
         }
     }
 
-    private void renderShot(boolean infantryMeeples) {
+    /** @param fallen what is left of the unit whose death this is, if it is drawn */
+    private void renderShot(MeepleCasualties.Casualty fallen) {
         if (attack.death()) {
-            if (!attack.event.result().crewLoss() && !infantryMeeples) {
-                float age = attack.deathProgress();
+            if (!attack.event.result().crewLoss() && (fallen == null || !fallen.infantryMeeples())) {
                 int seed = attack.event.result().id().hashCode();
-                explosions.burst(target, 18, age, seed);
-                blast(target, age, 5, 46, seed);
+                float size = BoardGeometry.level();
+                if (fallen != null) {
+                    var hull = fallen.instance.world();
+                    hull.getCenter(target);
+                    // Large enough to swallow the hull, whether it stands tall or lies flat.
+                    size = Math.clamp(Math.max(.47f * hull.getDimensions(point).len(), .56f * (float) Math.hypot(point.x, point.y)), BoardRelief.metres(4), BoardRelief.metres(24));
+                }
+                artilleryBlasts.wreck(attack, target, size, false, seed);
+                splinters(target, attack.seconds * GpuArtilleryBlast.SECONDS_PER_PLAYBACK, size / BoardRelief.metres(6), seed);
             }
             return;
         }
@@ -620,7 +625,7 @@ final class GpuAttackEffects {
             float age = 1 - attack.contactFlash();
             float size = Math.min(14, 3 + (float) Math.sqrt(internal.ammoDamage()));
             int seed = attack.event.result().id().hashCode();
-            explosions.burst(ammoCenter, size, age, seed);
+            artilleryBlasts.wreck(attack, ammoCenter, size, true, seed);
             impactSparks(ammoCenter, ammoCenter, age, size * .25f, 18, seed, false);
         }
         if (attack.shot()) {
@@ -1087,7 +1092,7 @@ final class GpuAttackEffects {
         }
         else if (!smoke) {
             explosions.burst(center, 6, 1 - fade, seed);
-            blast(center, 1 - fade, 1.5f, 9, seed);
+            impactSparks(center, center, 1 - fade, 1.5f, 9, seed, false);
         }
         if (smoke || fire) {
             for (int puff = 0; puff < 4; puff++) {
@@ -1098,12 +1103,7 @@ final class GpuAttackEffects {
         }
     }
 
-    /** A lit, expanding pressure front in the horizontal plane and a spray of hot fragments. */
-    private void blast(Vector3 center, float age, float size, int count, int seed) {
-        impactSparks(center, center, age, size, count, seed, false);
-        shock(center, age, size);
-    }
-
+    /** A lit, expanding pressure front in the horizontal plane. */
     private void shock(Vector3 center, float age, float size) {
         if (size < 2) { return; }
         float radius = size * (2 + 12 * age * (2 - age));
@@ -1114,7 +1114,7 @@ final class GpuAttackEffects {
     }
 
     /**
-     * A shell in earth shows few sparks: some splinters of its case that glow for a moment while they leave the jets.
+     * A shell in earth and a unit that blows up show few sparks: some splinters that glow for a moment while they leave the jets.
      * Its flash belongs to the burst and lights the ground from there ({@link GpuArtilleryBlast#lights}).
      */
     private void splinters(Vector3 center, float seconds, float scale, int seed) {

@@ -5,6 +5,7 @@ import static megamek.client.ui.clientGUI.boardview.gpu.VulkanSpirv.shader;
 import static org.megamek.render.vulkan.VulkanEffects.Style.*;
 
 import java.io.IOException;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -31,7 +32,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     private VulkanEffects quads;
     private VulkanPlumes terrain;
     /** What the clouds of blasts are drawn from: nothing before {@link #loadClouds}. */
-    private record Clouds(GpuBlastClouds played, VulkanSmoke smoke) { }
+    private record Clouds(GpuBlastClouds played, VulkanSmoke smoke, java.nio.ByteBuffer soils) { }
     private Function<GpuBlastClouds.Recordings, Clouds> loader;
     private GpuBlastClouds.Recordings asked = GpuBlastClouds.Recordings.NONE;
     /** What has been asked for last, until a frame takes it. */
@@ -113,7 +114,8 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
             quads.prepareFlash(cache, target, shader("fov.vert"), shader("flash-cover.frag"));
         }
         if (dynamic) { starShells.prepare(gpu, cache, target); }
-        if (dynamic && loader == null) { loader = wanted -> load(gpu, cache, target, field, wanted); }
+        var scene = revision.picking().scene();
+        if (dynamic) { loader = wanted -> load(gpu, cache, target, field, scene, wanted); }
         if (dynamic && revision.water() != null && revision.water().hasField() && !quads.ready(SPLASH)) {
             quads.prepareQuad(SPLASH, cache, target, shader("effect-quads.vert"), shader("unit-splash.frag"));
         }
@@ -145,7 +147,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
     /** Whether a blast on this board has asked for its clouds. */
     boolean loadsClouds() { return asked != GpuBlastClouds.Recordings.NONE; }
 
-    private static Clouds load(VulkanDevice gpu, long cache, VulkanTarget target, VulkanVolumes field, GpuBlastClouds.Recordings wanted) {
+    private static Clouds load(VulkanDevice gpu, long cache, VulkanTarget target, VulkanVolumes field, BoardScene scene, GpuBlastClouds.Recordings wanted) {
         long start = System.nanoTime();
         try {
             var played = new GpuBlastClouds(Configuration.dataDir().toPath().resolve("models/effects/blasts.bin"), wanted);
@@ -155,7 +157,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
                   shader("smoke-draw.vert"), shader("smoke-draw.frag"));
             played.blocks = played.flow = null;
             LOGGER.info("[BlastClouds] {} ready after {} ms", wanted, (System.nanoTime() - start) / 1_000_000);
-            return new Clouds(played, smoke);
+            return new Clouds(played, smoke, played.soils(scene, 0));
         } catch (IOException | RuntimeException | OutOfMemoryError failure) {
             LOGGER.warn(failure, "Could not load the clouds of blasts. They show without them.");
             return null;
@@ -193,18 +195,23 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
                 if (smoke != null) { smoke.retire(); }
                 clouds = made.played;
                 smoke = made.smoke;
+                soils = made.soils;
             }
         }
         if (smoke == null) { return; }
         clouds.settle(scene, atmosphere, windSeconds, effects::settled);
         ground.embers = clouds.embers();
         if (!showVolumes) { return; }
-        var live = active ? effects.clouds(scene, atmosphere) : List.<GpuBlastClouds.Cloud>of();
+        var live = effects.clouds(scene, atmosphere);
+        // What falls in a nuclear blast falls into the dust its front has raised.
+        if (falls != null && !effects.nuclear()) { live.addAll(falls.clouds(atmosphere)); }
+        // Where there are more than can be shown, a strike's come first and the oldest last.
+        live.sort(Comparator.comparing(GpuBlastClouds.Cloud::flow).thenComparing(GpuBlastClouds.Cloud::seconds));
         settledOnly = live.isEmpty();
         if (settledOnly && !(scenic && clouds.dusty())) { return; }
         var changed = clouds.soils(scene, windSeconds);
         if (changed != null) { soils = changed; }
-        cloudCount = clouds.pack(live, settledOnly ? List.of() : effects.lights(), scenic, sun, atmosphere, settledOnly ? windSeconds : live.getFirst().seconds(), windSeconds, cloudData, cloudBounds);
+        cloudCount = clouds.pack(live, settledOnly ? List.of() : effects.lights(), scenic, sun, atmosphere, windSeconds, cloudData, cloudBounds);
     }
 
     /** Shape and light the clouds, and let them shade the board, before it is drawn. */
@@ -365,8 +372,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         var attacks = units.attacks();
         var completed = units.takeCompletedAttacks();
         var casualties = units.casualties();
-        var clouds = falls == null ? List.<java.util.function.Consumer<GpuExplosionEffects>>of() : falls.clouds();
-        if (attacks.isEmpty() && completed.isEmpty() && casualties.isEmpty() && clouds.isEmpty()
+        if (attacks.isEmpty() && completed.isEmpty() && casualties.isEmpty()
               && effects.artilleryBlastCount() == 0) {
             if (active) {
                 effects.update(List.of(), List.of(), Map.of());
@@ -381,7 +387,7 @@ final class VulkanCombat implements GpuMissileEffects.Bodies, AutoCloseable {
         if (ground.acceptsImpacts() && (!attacks.isEmpty() || !completed.isEmpty())) {
             effects.groundImpacts(completed, ground.impacts);
         }
-        effects.collect(camera.camera, this, casualties, clouds);
+        effects.collect(camera.camera, this, casualties);
         if (effects.artilleryBlastCount() == 0) { return; }
         if (ground.acceptsImpacts()) {
             effects.artilleryGroundMarks(ground.impacts);
