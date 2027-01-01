@@ -11,15 +11,12 @@ import org.megamek.render.math.Ray;
 
 /** Resolve a primary board click against the presented frame. The source owns command execution on Swing. */
 final class GpuBoardClicks {
-    static final long DOUBLE_CLICK_MILLIS = 400;
     private final GpuBoardSource source;
     private final GpuHudState state;
     private int publishedFocus = Entity.NONE;
     private int publishedCard = Entity.NONE;
     private int publishedOwnCard = Entity.NONE;
     private int pendingSelect = Entity.NONE;
-    private Coords clickedHex;
-    private long clickedAt, generation;
     private List<BoardScene.Unit> roster;
     private Coords stackHex;
     private List<Integer> occupants;
@@ -80,22 +77,6 @@ final class GpuBoardClicks {
               && was.myTurn() == now.myTurn() && (before.scene() == after.scene()
               || before.scene() != null && after.scene() != null && before.scene().boardId() == after.scene().boardId());
     }
-
-    /** Two plain left clicks on the same hex of the same board form a pair. A third starts a new pair. */
-    boolean doubleClick(Coords coords, boolean plain, long boardGeneration) {
-        return doubleClick(coords, plain, boardGeneration, System.currentTimeMillis());
-    }
-
-    boolean doubleClick(Coords coords, boolean plain, long boardGeneration, long now) {
-        boolean second = plain && coords != null && coords.equals(clickedHex) && generation == boardGeneration
-              && now >= clickedAt && now - clickedAt <= DOUBLE_CLICK_MILLIS;
-        clickedHex = plain && !second ? coords : null;
-        clickedAt = now;
-        generation = boardGeneration;
-        return second;
-    }
-
-    void cancelClick() { clickedHex = null; }
 
     /** A unit or marker owns the measurement height. The ring still marks the floor in its hex. */
     record Pick(Coords coords, int entityId, float floorZ, boolean onTerrain) {
@@ -230,12 +211,8 @@ final class GpuBoardClicks {
         return unitId;
     }
 
-    /**
-     * Apply phase gestures during a local turn and the selection rule outside it. A second click can confirm
-     * a route or deployment when its destination matches the clicked hex.
-     */
-    void leftClick(BoardSource.Frame frame, Coords coords, int clicked, int modifiers, float pointedZ,
-          boolean doubleClick) {
+    /** Board clicks only edit movement and deployment. The dock or Done key submits them. */
+    void leftClick(BoardSource.Frame frame, Coords coords, int clicked, int modifiers, float pointedZ) {
         GpuBattleStatus.Snapshot status = frame.status();
         GpuBattleStatus.UnitStatus unit = GpuHudState.unit(status, clicked);
         GpuHudData data = frame.panels();
@@ -256,10 +233,7 @@ final class GpuBoardClicks {
             if (shift) {
                 source.moves().faceToward(coords, frame.scene().boardId());
             } else if (unit == null || control) {
-                source.moves().planTo(coords, frame.scene().boardId(), control, pointedZ);
-                if (doubleClick) {
-                    source.moves().confirmAt(coords, frame.scene().boardId());
-                }
+                source.moves().planClick(coords, frame.scene().boardId(), control, pointedZ);
             } else {
                 select(frame, unit.id());
             }
@@ -316,9 +290,6 @@ final class GpuBoardClicks {
             if (unit != null && !own) { state.inspected = unit.id(); }
             source.hover(coords, modifiers);
             source.click(coords, false, modifiers);
-            if (doubleClick && phase.isDeployment()) {
-                source.deployAt(coords);
-            }
         }
     }
 

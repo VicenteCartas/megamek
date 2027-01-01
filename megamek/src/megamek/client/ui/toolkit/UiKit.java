@@ -56,7 +56,7 @@ public final class UiKit {
     public static final String HEADER_COUNT = "header-count";
     /** Styles whose captions the prototype upper-cases (.b, .b.main, .b.mini, .b.brk.sm, .ltabs). */
     private static final Set<String> UPPER_CASE = Set.of("hud", "hud-main", "hud-mini", "hud-confirm",
-          "hud-confirm-step", "hud-utility-small",
+          "hud-utility-small",
           "hud-tab-caps");
     /** CSS's normal line height of Roboto and Roboto Condensed, their ascent plus descent, in ems. */
     private static final float NORMAL_LINE = 1.172f;
@@ -828,7 +828,7 @@ public final class UiKit {
         }
         return switch (style) {
             case "hud-icon" -> 16;
-            case "hud-mini", "hud-confirm", "hud-confirm-clear", "hud-confirm-step", "hud-turn-rim" -> 13;
+            case "hud-mini", "hud-confirm" -> 13;
             case "hud-utility", "hud-utility-row" -> 19;
             default -> 17;
         };

@@ -153,7 +153,6 @@ final class VulkanBattleHud implements AutoCloseable {
             boolean changedTurn = !GpuBoardClicks.sameTurn(frame, next);
             // Placement can redraw the controls between two clicks on the same deployment hex.
             if (changedTurn || placementChanged(was, now)) { stage().cancelTouchFocus(); }
-            if (changedTurn) { hud.clicks.cancelClick(); }
         }
         frame = next;
         pick = pointer;

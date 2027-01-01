@@ -443,7 +443,6 @@ final class GpuCommandDock implements GpuHud.Component {
     /** The thrust Evade would spend, which the thrust meter previews while the pointer is over it. */
     private int evadePreview;
     private final UiButton undo;
-    private final UiButton waypoint;
     private final UiButton clearRoute;
     private final UiTip clearRouteTip;
     private final UiButton holdAll;
@@ -572,11 +571,13 @@ final class GpuCommandDock implements GpuHud.Component {
         ui.tip(entrySetup).setText(text("GpuBoard.hud.move.entry.setupTip"));
         head.pad(0, 2, 0, 2);
 
-        main = button("hud-main", null, "", "", "dock-main");
-        mainLine = main.details.getFirst();
+        main = button("hud-main", null, "", null, "dock-main");
+        // The plan stays readable even while the unit still owes movement and cannot confirm.
+        mainLine = ui.label("", "hud-sub", 10, Color.WHITE);
         mainLine.setName("dock-main-line");
-        mainLineCell = main.getCell(mainLine);
-        mainLineCell.height(0).padTop(0);
+        mainLine.setEllipsis(true);
+        main.row();
+        mainLineCell = main.add(mainLine).minWidth(0).height(0);
 
         onChange(main, this::mainButton);
         secondary = button("hud", null, "", null, "dock-secondary");
@@ -850,9 +851,6 @@ final class GpuCommandDock implements GpuHud.Component {
         undo = button("hud", "undo", null, null, "dock-undo");
         undo.pad(0, 8, 0, 8);
         onChange(undo, () -> source.moves().undo());
-        waypoint = button("hud-mini", null, text("GpuBoard.hud.dock.waypoint"), null, "dock-waypoint");
-        onChange(waypoint, () -> source.moves().pinDestination());
-        ui.tip(waypoint).setText(text("GpuBoard.hud.dock.waypointTip"));
         clearRoute = button("hud-mini", null, "X", null, "dock-clear-route");
         onChange(clearRoute, () -> source.moves().clearOrWithdraw());
         clearRouteTip = ui.tip(clearRoute);
@@ -1415,7 +1413,7 @@ final class GpuCommandDock implements GpuHud.Component {
         switch (shape.variant()) {
             case PLAN -> {
                 // The gaits as one segmented control, the elevation stepper, then the context slot at a fixed width.
-                // The unit turns on the board (its arrows, a drag) or from More.
+                // The unit turns on the board (the facing ring, a drag) or from More.
                 boolean first = true;
                 for (int i = 0; i < MODES.size(); i++) {
                     GpuMovePlan.Mode mode = MODES.get(i);
@@ -1603,7 +1601,6 @@ final class GpuCommandDock implements GpuHud.Component {
         foot.add(shape.legend() ? legend : footLine).growX().minWidth(0);
         if (shape.variant() == Variant.PLAN && !shape.attack()) {
             footRight.add(holdAll).padLeft(8);
-            footRight.add(waypoint).padLeft(8);
             footRight.add(clearRoute).padLeft(8);
         } else if (shape.variant() == Variant.FLIGHT && !shape.space() && !shape.flightActions().contains(EDIT_RUN)) {
             footRight.add(clearRoute).padLeft(8);
@@ -1744,7 +1741,7 @@ final class GpuCommandDock implements GpuHud.Component {
         if (!shown.groundActions().isEmpty()) {
             groundRow.show(ground, name(unit));
         }
-        List<String> line = new ArrayList<>();
+        List<String> line = movementDetails(move);
         if (carrying) {
             line.add(transportLine(transport));
         }
@@ -1752,7 +1749,7 @@ final class GpuCommandDock implements GpuHud.Component {
             line.add(groundLine(ground));
         }
         if (!line.isEmpty()) {
-            mainLine(String.join(" \u00B7 ", line));
+            mainLine(String.join(SEPARATOR, line));
         }
         // One button, named for what it does: Confirm move once anything is planned, else Hold position (as Fire
         // weapons and Hold fire share one in the firing phase).
@@ -1770,8 +1767,12 @@ final class GpuCommandDock implements GpuHud.Component {
             main(armed ? text("GpuBoard.hud.attack.confirm", attack.label(), attack.name())
                   : text("GpuBoard.hud.dock.confirmMove"), armed && move.legal());
         } else {
-            main(text(planning ? "GpuBoard.hud.dock.confirmMove" : "GpuBoard.hud.dock.holdPosition"),
-                  planning ? enabled(done()) : enabled(command(holdId())));
+            String caption = route && !move.typeLabel().isBlank()
+                  ? text("GpuBoard.hud.move.confirmPlan", move.typeLabel(), move.cost(), move.budget())
+                  : text(planning ? "GpuBoard.hud.dock.confirmMove" : "GpuBoard.hud.dock.holdPosition");
+            main(caption, planning ? enabled(done()) : enabled(command(holdId())));
+            tip(main, mainTip, planning ? text("GpuBoard.hud.move.confirmTip",
+                  GpuHintLine.key(inputs.preferences(), KeyCommandBind.DONE)) : text("GpuBoard.hud.move.holdTip"));
         }
         GpuGroundActions.Flee flee = fleeing();
         if (flee != null) {
@@ -1781,7 +1782,6 @@ final class GpuCommandDock implements GpuHud.Component {
             }
         }
         tip(secondary, secondaryTip, flee != null ? text("GpuBoard.hud.ground.fleeTip", name(unit)) : null);
-        waypoint.setDisabled(!move.canPin());
         clearRoute.setDisabled(!route && !carrying && !acting && !move.walkedOn());
         clearRouteTip.setText(text(route ? "GpuBoard.hud.dock.clearRoute"
               : entered ? "GpuBoard.hud.move.entry.setupTip"
@@ -1916,6 +1916,11 @@ final class GpuCommandDock implements GpuHud.Component {
         showSetup(setup);
         main(placement.main(), placement.ready());
         secondary(placement.clear(), placement.clears());
+        if (setup != null && setup.changes() > 0) {
+            tip(main, mainTip, setup.tiles().stream().filter(GpuDeploySetup.Tile::changed)
+                  .map(tile -> tile.caption() + ": " + tile.shown(tile.selected()))
+                  .collect(Collectors.joining("\n")));
+        }
         String line = deployLine(placement.unit(), setup);
         String then = placement.placed() ? placement.then() : "";
         mainLine(then.isEmpty() ? line : line.isEmpty() ? then : line + SEPARATOR + then);
@@ -2001,6 +2006,8 @@ final class GpuCommandDock implements GpuHud.Component {
             main(text("GpuBoard.hud.dock.confirmMove"), false);
         } else {
             showFlightNote(flight, name(unit));
+            List<String> details = movementDetails(move);
+            int thrustBudget = flight.space() == null ? flight.safe() : flight.max();
             GpuFlightActions.Landing landing = flight.actions().landing();
             if (landing.armed() != null) {
                 GpuFlightActions.Approach approach = landing.approach(landing.armed() == MoveStepType.VERTICAL_LAND);
@@ -2021,19 +2028,20 @@ final class GpuCommandDock implements GpuHud.Component {
                 BoardScene.Command off = command(FLY_OFF);
                 main(off == null ? text("GpuBoard.hud.flight.flyOff") : off.label(), enabled(off));
             } else if (flight.left() > 0) {
+                details.addFirst(text("GpuBoard.hud.move.thrustStats", flight.thrust(), thrustBudget));
                 main(flight.space() != null ? text("SpaceFlight.confirm")
                       : text("GpuBoard.hud.flight.flyMore", flight.togo()), false);
                 tip(main, mainTip, text("GpuBoard.hud.move.flightOwes", flight.togo()));
             } else {
                 // Even without edits, Done must commit a walk-on unit's deployment.
                 flightHolds = !move.walkedOn() && !move.canUndo() && enabled(skip()) && !skipIsDone();
-                String action = flightHolds ? "GpuBoard.hud.dock.holdPosition" : "GpuBoard.hud.dock.confirmMove";
-                if (flight.vector()) {
-                    action = flight.space().offBoard() ? "GpuBoard.hud.flight.flyOff"
-                          : flight.velocity() == 0 ? "SpaceFlight.stay" : "GpuBoard.hud.dock.confirmMove";
-                }
-                main(text(action), flightHolds || enabled(done()));
+                String caption = flight.vector() ? text(flight.space().offBoard() ? "GpuBoard.hud.flight.flyOff"
+                      : flight.velocity() == 0 ? "SpaceFlight.stay" : "GpuBoard.hud.dock.confirmMove")
+                      : flightHolds ? text("GpuBoard.hud.dock.holdPosition")
+                      : text("GpuBoard.hud.move.confirmFlight", flight.thrust(), thrustBudget);
+                main(caption, flightHolds || enabled(done()));
             }
+            mainLine(String.join(SEPARATOR, details));
         }
         if (flyingOn(flight, entering)) {
             GpuFlight.FlyOn on = flight.flyOn();
@@ -3067,11 +3075,38 @@ final class GpuCommandDock implements GpuHud.Component {
               || (ground != null) && ground.planned();
     }
 
-    /** The Confirm's sub-line for a ground unit's actions: "EVADE", "LIGHT ON", "MINE", joined. */
+    /** Costs and modifiers belong to the displayed plan, never the hex under the pointer. */
+    private List<String> movementDetails(GpuMovePlan.Snapshot move) {
+        List<String> parts = new ArrayList<>();
+        if (shown.elevation()) {
+            parts.add(GpuDeployHeight.label(GpuDeployHeight.Kind.of(move.traits()), move.traits().elevation()));
+        }
+        GpuFlight flight = move.traits().flight();
+        if (flight == null) {
+            if (planning(move)) {
+                parts.add(text("GpuBoard.hud.move.confirmStats", GpuHudKit.signed(move.tmm()),
+                      GpuHudKit.signed(move.heat())));
+            }
+        } else {
+            if (flight.vector()) {
+                parts.add(text("SpaceFlight.arrival", flight.space().end().getBoardNum(), GpuHudKit.facing(move.facing())));
+            } else if (flight.space() != null && flight.overThrust()) {
+                parts.add(text("SpaceFlight.over"));
+            }
+            var evade = flight.actions().evade();
+            if (evade.planned()) {
+                parts.add(text("GpuBoard.hud.move.confirmEvading", GpuHudKit.signed(evade.bonus())));
+            }
+            parts.add(text("GpuBoard.hud.move.confirmHeat", GpuHudKit.signed(move.heat())));
+        }
+        return parts;
+    }
+
+    /** The Confirm's sub-line for a ground unit's actions. */
     private static String groundLine(GpuGroundActions ground) {
         List<String> parts = new ArrayList<>();
         if ((ground.evade() != null) && ground.evade().planned()) {
-            parts.add(text("GpuBoard.hud.ground.line.evade"));
+            parts.add(text("GpuBoard.hud.move.confirmEvading", GpuHudKit.signed(ground.evade().bonus())));
         }
         if ((ground.light() != null) && ground.light().planned()) {
             parts.add(text(ground.light().on() ? "GpuBoard.hud.ground.line.lightOn"
@@ -4329,7 +4364,7 @@ final class GpuCommandDock implements GpuHud.Component {
 
 
     /** Deploy's sub-line: the hex and, when it means anything, facing the unit is placed at, and the setup changes. */
-    private static String deployLine(GpuBattleStatus.UnitStatus actor, GpuDeploySetup.Choice setup) {
+    private String deployLine(GpuBattleStatus.UnitStatus actor, GpuDeploySetup.Choice setup) {
         List<String> parts = new ArrayList<>();
         if (actor != null && actor.position() != null) {
             parts.add(actor.position().getBoardNum());
@@ -4338,8 +4373,11 @@ final class GpuCommandDock implements GpuHud.Component {
                 parts.add(facing);
             }
         }
+        if (shown.heights()) {
+            parts.add(height.getText().toString());
+        }
         if (setup != null && setup.changes() > 0) {
-            parts.add(GpuDeploySetup.text("changeCount", setup.changes()));
+            parts.add(setup.tag());
         }
         return String.join(SEPARATOR, parts);
     }
@@ -4684,6 +4722,7 @@ final class GpuCommandDock implements GpuHud.Component {
     private void main(String text, boolean enabled) {
         main.setText(UiTheme.upper(text));
         main.setDisabled(!enabled);
+        mainLine.setColor(enabled ? UiTheme.FILL_MUTED : UiTheme.TEXT);
     }
 
     private void secondary(String text, boolean enabled) {

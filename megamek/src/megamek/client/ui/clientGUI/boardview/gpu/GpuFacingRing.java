@@ -109,7 +109,7 @@ final class GpuFacingRing extends Group {
         frame = next;
     }
 
-    /** Returns the upper edge to keep the confirmation chip clear even at low zoom or in tactical view. */
+    /** Returns the upper edge so the unit's nameplate can clear the ring. */
     float show(GpuHud.Inputs inputs, GpuHudState state, Coords hex, float level, int current) {
         var scene = frame.scene();
         var move = frame.panels().move();

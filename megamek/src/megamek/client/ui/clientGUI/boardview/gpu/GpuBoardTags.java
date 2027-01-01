@@ -64,7 +64,7 @@ final class GpuBoardTags implements GpuHud.Component {
     private static final float EDGE = 8;
 
     private final UiKit ui;
-    private final GpuMoveConfirm movement;
+    private final GpuMovementOverlay movement;
     private final Map<Coords, Float> bases = new HashMap<>();
     private final List<Rectangle> occupied = new ArrayList<>();
     private final Group root = new Group();
@@ -79,7 +79,7 @@ final class GpuBoardTags implements GpuHud.Component {
         this(kit, name, null);
     }
 
-    GpuBoardTags(GpuHudKit kit, String name, GpuMoveConfirm movement) {
+    GpuBoardTags(GpuHudKit kit, String name, GpuMovementOverlay movement) {
         ui = kit.ui;
         this.movement = movement;
         root.setName(name);

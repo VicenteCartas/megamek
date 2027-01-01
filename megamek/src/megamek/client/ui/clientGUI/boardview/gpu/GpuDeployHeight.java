@@ -10,7 +10,7 @@ import megamek.common.units.EntityMovementMode;
 
 /**
  * The height a placed unit deploys at (an aerospace unit's altitude, a VTOL's elevation), or a walk-on unit enters at
- * while it sets up its entry, shared by the dock's stepper and the one over the unit, so all show the height asked for
+ * while it sets up its entry, shared by the dock's stepper and Ctrl+wheel, showing the height asked for
  * last until MegaMek's placed unit takes it. Deployment and walk-on entry offer the same heights
  * ({@code DeploymentHelper.placementHeights}) and name them alike.
  */

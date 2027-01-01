@@ -375,7 +375,7 @@ public final class UiTheme {
         hudMain.overFontColor = Color.valueOf("0D1412");
         hudMain.disabledFontColor = Color.valueOf("6F7A78");
         skin.add("hud-main", hudMain);
-        // The on-map Deploy / Clear pair (GpuDeployConfirm): as wide as the unit's nameplate, so small and solid.
+        // Compact confirmation for the dock.
         TextButton.TextButtonStyle confirm = new TextButton.TextButtonStyle(hudMain);
         confirm.font = skin.getFont("hud-mini");
         confirm.up = box("button-confirm", MAIN, Color.valueOf("E5EEE7"), 1, 3, null, 2, 6, 22);
@@ -383,36 +383,6 @@ public final class UiTheme {
         confirm.down = confirm.over;
         confirm.disabled = null;
         skin.add("hud-confirm", confirm);
-        TextButton.TextButtonStyle clear = new TextButton.TextButtonStyle();
-        clear.font = skin.getFont("hud-mini");
-        clear.up = box("button-confirm-clear", rgba(12, 17, 19, .9f), CORAL, 1, 3, null, 2, 4, 22);
-        clear.over = box("button-confirm-clear-over", alpha(CORAL, .45f), CORAL, 1, 3, null, 2, 4, 22);
-        clear.down = clear.over;
-        clear.fontColor = CORAL;
-        clear.overFontColor = Color.WHITE;
-        skin.add("hud-confirm-clear", clear);
-        // The placed unit's height steps above the pair (GpuDeployConfirm): the same small box, in the accent.
-        TextButton.TextButtonStyle step = new TextButton.TextButtonStyle();
-        step.font = skin.getFont("hud-mini");
-        step.up = box("button-confirm-step", rgba(12, 17, 19, .9f), MAIN, 1, 3, null, 2, 4, 22);
-        step.over = box("button-confirm-step-over", alpha(MAIN, .35f), MAIN, 1, 3, null, 2, 4, 22);
-        step.down = step.over;
-        step.fontColor = MAIN;
-        step.overFontColor = Color.WHITE;
-        skin.add("hud-confirm-step", step);
-        // The turn arrows at a unit's sides (GpuBoardChip.TurnArrows): quiet glass discs that light mint on hover.
-        TextButton.TextButtonStyle rim = new TextButton.TextButtonStyle();
-        rim.font = skin.getFont("hud-mini");
-        rim.up = box("button-turn-rim", rgba(12, 16, 17, .55f), alpha(Color.WHITE, .16f), 1, 11, null, 0, 0, 22);
-        rim.over = box("button-turn-rim-over", MINT, MINT, 1, 11, null, 0, 0, 22);
-        rim.down = rim.over;
-        rim.disabled = box("button-turn-rim-disabled", rgba(12, 16, 17, .35f), null, 0, 11, null, 0, 0, 22);
-        rim.fontColor = alpha(Color.WHITE, .72f);
-        rim.overFontColor = FILL_INK;
-        rim.downFontColor = FILL_INK;
-        rim.disabledFontColor = DISABLED;
-        skin.add("hud-turn-rim", rim);
-        // The placed unit's setup tag above the pair (GpuDeployConfirm): what differs from how it started, in amber.
         box("deploy-tag", rgba(12, 17, 19, .9f), alpha(AMBER, .6f), 1, 3, null, 2, 7, 20);
         // ImageTextButton lays out in a row, so a utility places an icon Image above this style's label.
         TextButton.TextButtonStyle utility = utility(hud, "hud-utility", 6, 9, 5, 62, 56);

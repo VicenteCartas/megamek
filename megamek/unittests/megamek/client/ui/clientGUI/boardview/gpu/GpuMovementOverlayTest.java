@@ -6,6 +6,7 @@ import static megamek.client.ui.clientGUI.boardview.gpu.GpuBoardActions.SKIP_ID;
 import static megamek.client.ui.clientGUI.boardview.gpu.GpuHudFixtures.FIRST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -21,7 +22,6 @@ import java.util.Map;
 
 import megamek.client.ui.clientGUI.boardview.gpu.GpuBattleStatus.Side;
 import megamek.client.ui.panels.phaseDisplay.commands.MoveCommand;
-import megamek.client.ui.toolkit.UiButton;
 import megamek.client.ui.toolkit.UiTestStage;
 import megamek.client.ui.toolkit.UiTheme;
 import megamek.client.ui.widgets.Actor;
@@ -37,37 +37,31 @@ import org.megamek.render.math.Rectangle;
 import org.megamek.render.math.Vector2;
 import org.mockito.ArgumentCaptor;
 
-/**
- * The board's Move chip on a flat board under an isometric camera: the tag where a flight's owed hexes leave the map,
- * a VTOL's Go down and Go up, and Hold before a route, which commits a walked-on unit's entry.
- */
-class GpuMoveConfirmTest {
+class GpuMovementOverlayTest {
     private static final Coords AT = new Coords(4, 7);
-    private static final String GO_UP = MoveCommand.MOVE_RAISE_ELEVATION.getCmd();
-    private static final String GO_DOWN = MoveCommand.MOVE_LOWER_ELEVATION.getCmd();
     private static final BoardScene BOARD = BoardScenes.scene(hex -> BoardScenes.tile(hex, 0, 0));
 
     @Test
     void facingTargetsFollowTheCameraAndOnlyLegalClicksChangeThePlan() {
         GpuHudTestStage.run(hud -> {
-            Chip chip = new Chip(hud);
+            Fixture fixture = new Fixture(hud);
             var step = new GpuMovePlan.Step(AT, BOARD.boardId(), 0, 0, GpuMovePlan.Band.WALK, false);
             var move = GpuHudFixtures.with(GpuHudFixtures.move(true, List.of(step)),
                   Map.of("destination", AT, "facingCosts", List.of(1, 2, 3, -1, 3, 2)));
             for (int pixels : List.of(112, 65, 24)) {
                 boolean tactical = pixels != 112;
-                chip.camera.setIsometric(!tactical);
-                if (!tactical) { chip.camera.orbit(43, 12); }
-                chip.camera.center(BoardGeometry.center(AT, 0));
-                chip.camera.camera.zoom = BoardGeometry.width() / pixels;
-                chip.camera.update();
+                fixture.camera.setIsometric(!tactical);
+                if (!tactical) { fixture.camera.orbit(43, 12); }
+                fixture.camera.center(BoardGeometry.center(AT, 0));
+                fixture.camera.camera.zoom = BoardGeometry.width() / pixels;
+                fixture.camera.update();
                 var view = new GpuHud.HudView(tactical, false, Map.of(), Map.of(), Map.of(), null, FIRST);
-                var inputs = chip.show(move, view, chip.command(DONE_ID, true));
-                Vector2 center = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(AT, 0));
-                assertEquals(null, chip.root.hit(center.x, center.y, true));
+                var inputs = fixture.show(move, view, fixture.command(DONE_ID, true));
+                Vector2 center = GpuNameplates.project(fixture.camera.camera, BoardGeometry.center(AT, 0));
+                assertEquals(null, fixture.root.hit(center.x, center.y, true));
                 for (int side = 0; side < 6; side++) {
-                    Actor arrow = chip.find("move-confirm-facing-" + side);
-                    Vector2 next = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(AT.translated(side), 0));
+                    Actor arrow = fixture.find("movement-facing-" + side);
+                    Vector2 next = GpuNameplates.project(fixture.camera.camera, BoardGeometry.center(AT.translated(side), 0));
                     // The projected sector's bounding box is asymmetric. Check the painted tip itself.
                     var batch = mock(Batch.class);
                     var quads = ArgumentCaptor.forClass(float[].class);
@@ -83,7 +77,7 @@ class GpuMoveConfirmTest {
                     for (float along : List.of(.12f, .88f)) {
                         var wing = a.cpy().lerp(b, along).mulAdd(BoardGeometry.center(AT.translated(side), 0)
                               .sub(BoardGeometry.center(AT, 0)), .1f);
-                        var projected = GpuNameplates.project(chip.camera.camera, wing);
+                        var projected = GpuNameplates.project(fixture.camera.camera, wing);
                         assertEquals(arrow, hud.stage.hit(projected.x, projected.y, true));
                     }
                     Vector2 axis = next.sub(center).nor();
@@ -91,65 +85,63 @@ class GpuMoveConfirmTest {
                     assertEquals(axis.x, actual.x, .01);
                     assertEquals(axis.y, actual.y, .01);
                 }
-                hud.move(chip.find("move-confirm-facing-2"));
-                chip.confirm.update(inputs);
-                assertEquals(2, chip.state.facingPreview.facing());
+                hud.move(fixture.find("movement-facing-2"));
+                fixture.overlay.update(inputs);
+                assertEquals(2, fixture.state.facingPreview.facing());
                 hud.stage.mouseMoved(1, 1);
                 hud.draw();
-                chip.confirm.update(inputs);
-                assertEquals(0, chip.state.facingPreview.facing());
-                hud.click(chip.find("move-confirm-facing-3"));
-                org.mockito.Mockito.verifyNoInteractions(chip.moves);
+                fixture.overlay.update(inputs);
+                assertEquals(0, fixture.state.facingPreview.facing());
+                hud.click(fixture.find("movement-facing-3"));
+                org.mockito.Mockito.verifyNoInteractions(fixture.moves);
             }
-            hud.click(chip.find("move-confirm-facing-4"));
-            verify(chip.moves).faceAt(FIRST, AT, BOARD.boardId(), 4);
-            assertTrue(chip.ran.isEmpty());
+            hud.click(fixture.find("movement-facing-4"));
+            verify(fixture.moves).faceAt(FIRST, AT, BOARD.boardId(), 4);
+            assertTrue(fixture.ran.isEmpty());
         });
     }
 
     @Test
     void flightRingPreviewsOnlyLegalHeadingsAndReplacesTheSideButtons() {
         GpuHudTestStage.run(hud -> {
-            Chip chip = new Chip(hud);
+            Fixture fixture = new Fixture(hud);
             var move = GpuHudFixtures.with(flight(null), Map.of("planner", false,
                   "facingCosts", List.of(0, 2, -1, -1, -1, 2)));
             var at = move.route().getLast().coords();
-            chip.camera.center(BoardGeometry.center(at, 0));
-            chip.camera.camera.zoom = BoardGeometry.width() / 96;
-            chip.camera.update();
-            var inputs = chip.show(move, GpuHud.HudView.EMPTY, chip.command(DONE_ID, false),
-                  chip.command(MoveCommand.MOVE_TURN.getCmd(), true));
-            assertFalse(chip.find("move-confirm-turn-left").isVisible());
-            assertFalse(chip.find("move-confirm-turn-right").isVisible());
-            assertEquals(at, chip.state.facingPreview.at());
-            hud.move(chip.find("move-confirm-facing-3"));
-            chip.confirm.update(inputs);
-            assertEquals(0, chip.state.facingPreview.facing());
-            hud.click(chip.find("move-confirm-facing-3"));
-            org.mockito.Mockito.verifyNoInteractions(chip.moves);
-            hud.move(chip.find("move-confirm-facing-1"));
-            chip.confirm.update(inputs);
-            assertEquals(1, chip.state.facingPreview.facing());
-            hud.click(chip.find("move-confirm-facing-1"));
-            verify(chip.moves).faceFlightAt(FIRST, at, BOARD.boardId(), 1);
+            fixture.camera.center(BoardGeometry.center(at, 0));
+            fixture.camera.camera.zoom = BoardGeometry.width() / 96;
+            fixture.camera.update();
+            var inputs = fixture.show(move, GpuHud.HudView.EMPTY, fixture.command(DONE_ID, false),
+                  fixture.command(MoveCommand.MOVE_TURN.getCmd(), true));
+            assertEquals(at, fixture.state.facingPreview.at());
+            hud.move(fixture.find("movement-facing-3"));
+            fixture.overlay.update(inputs);
+            assertEquals(0, fixture.state.facingPreview.facing());
+            hud.click(fixture.find("movement-facing-3"));
+            org.mockito.Mockito.verifyNoInteractions(fixture.moves);
+            hud.move(fixture.find("movement-facing-1"));
+            fixture.overlay.update(inputs);
+            assertEquals(1, fixture.state.facingPreview.facing());
+            hud.click(fixture.find("movement-facing-1"));
+            verify(fixture.moves).faceFlightAt(FIRST, at, BOARD.boardId(), 1);
         });
     }
 
     @Test
     void crossingBetweenChevronsNeverDropsThePreviewOntoTheBoard() {
         GpuHudTestStage.run(hud -> {
-            var chip = new Chip(hud);
+            var fixture = new Fixture(hud);
             var step = new GpuMovePlan.Step(AT, BOARD.boardId(), 0, 0, GpuMovePlan.Band.WALK, false);
             var move = GpuHudFixtures.with(GpuHudFixtures.move(true, List.of(step)),
                   Map.of("destination", AT, "facingCosts", List.of(2, 2, 2, 2, 2, 2)));
             for (boolean tactical : List.of(false, true)) {
-                chip.camera.setIsometric(!tactical);
-                if (!tactical) { chip.camera.orbit(34, -12); }
-                chip.camera.center(BoardGeometry.center(AT, 0));
-                chip.camera.camera.zoom = BoardGeometry.width() / 320;
-                chip.camera.update();
+                fixture.camera.setIsometric(!tactical);
+                if (!tactical) { fixture.camera.orbit(34, -12); }
+                fixture.camera.center(BoardGeometry.center(AT, 0));
+                fixture.camera.camera.zoom = BoardGeometry.width() / 320;
+                fixture.camera.update();
                 var view = new GpuHud.HudView(tactical, false, Map.of(), Map.of(), Map.of(), null, FIRST);
-                var inputs = chip.show(move, view, chip.command(DONE_ID, true));
+                var inputs = fixture.show(move, view, fixture.command(DONE_ID, true));
                 for (int side = 0; side < 6; side++) {
                     int next = (side + 1) % 6;
                     var center = BoardGeometry.center(AT, 0);
@@ -157,57 +149,57 @@ class GpuMoveConfirmTest {
                     var to = center.cpy().lerp(BoardGeometry.center(AT.translated(next), 0), .67f);
                     int previous = side;
                     for (int i = 0; i <= 20; i++) {
-                        var p = GpuNameplates.project(chip.camera.camera, from.cpy().lerp(to, i / 20f));
+                        var p = GpuNameplates.project(fixture.camera.camera, from.cpy().lerp(to, i / 20f));
                         hud.stage.stageToScreenCoordinates(p);
                         hud.stage.mouseMoved(Math.round(p.x), Math.round(p.y));
                         hud.stage.act(0);
-                        chip.confirm.update(inputs);
-                        int shown = chip.state.facingPreview.facing();
+                        fixture.overlay.update(inputs);
+                        int shown = fixture.state.facingPreview.facing();
                         assertTrue(shown == previous || shown == next, "Unexpected facing " + shown + " from " + side);
-                        assertEquals(chip.find("move-confirm-facing-" + shown),
+                        assertEquals(fixture.find("movement-facing-" + shown),
                               hud.stage.hit(Math.round(p.x), hud.height() - Math.round(p.y), true));
                         previous = shown;
                     }
                     assertEquals(next, previous);
                 }
             }
-            org.mockito.Mockito.verifyNoInteractions(chip.moves);
+            org.mockito.Mockito.verifyNoInteractions(fixture.moves);
         });
     }
 
     @Test
     void aChosenFacingSurvivesCrossingOtherArrowsUntilUnlockedOrMovingOn() {
         GpuHudTestStage.run(hud -> {
-            var chip = new Chip(hud);
+            var fixture = new Fixture(hud);
             var step = new GpuMovePlan.Step(AT, BOARD.boardId(), 0, 0, GpuMovePlan.Band.WALK, false);
             var move = GpuHudFixtures.with(GpuHudFixtures.move(true, List.of(step)),
                   Map.of("destination", AT, "facingCosts", List.of(1, 2, 3, -1, 3, 2)));
-            var done = chip.command(DONE_ID, true);
-            chip.show(move, done);
-            hud.click(chip.find("move-confirm-facing-2"));
-            verify(chip.moves).faceAt(FIRST, AT, BOARD.boardId(), 2);
+            var done = fixture.command(DONE_ID, true);
+            fixture.show(move, done);
+            hud.click(fixture.find("movement-facing-2"));
+            verify(fixture.moves).faceAt(FIRST, AT, BOARD.boardId(), 2);
             var selected = GpuHudFixtures.with(move, Map.of("facing", 2));
-            chip.show(selected, done);
-            hud.move(chip.find("move-confirm-facing-4"));
-            chip.show(selected, done);
-            assertEquals(2, chip.state.facingPreview.facing());
-            hud.click(chip.find("move-confirm-facing-2"));
-            hud.move(chip.find("move-confirm-facing-4"));
-            chip.show(selected, done);
-            assertEquals(4, chip.state.facingPreview.facing());
-            hud.click(chip.find("move-confirm-facing-2"));
-            hud.move(chip.find("move-confirm-facing-1"));
-            chip.show(selected, done);
-            assertEquals(2, chip.state.facingPreview.facing());
+            fixture.show(selected, done);
+            hud.move(fixture.find("movement-facing-4"));
+            fixture.show(selected, done);
+            assertEquals(2, fixture.state.facingPreview.facing());
+            hud.click(fixture.find("movement-facing-2"));
+            hud.move(fixture.find("movement-facing-4"));
+            fixture.show(selected, done);
+            assertEquals(4, fixture.state.facingPreview.facing());
+            hud.click(fixture.find("movement-facing-2"));
+            hud.move(fixture.find("movement-facing-1"));
+            fixture.show(selected, done);
+            assertEquals(2, fixture.state.facingPreview.facing());
             var next = AT.translated(1);
             var plotted = GpuHudFixtures.with(move, Map.of("destination", next,
                   "route", List.of(GpuHudFixtures.with(step, Map.of("coords", next)))));
-            chip.show(plotted, done);
-            hud.move(chip.find("move-confirm-facing-5"));
-            chip.show(plotted, done);
-            assertEquals(5, chip.state.facingPreview.facing());
-            org.mockito.Mockito.verifyNoMoreInteractions(chip.moves);
-            assertTrue(chip.ran.isEmpty());
+            fixture.show(plotted, done);
+            hud.move(fixture.find("movement-facing-5"));
+            fixture.show(plotted, done);
+            assertEquals(5, fixture.state.facingPreview.facing());
+            org.mockito.Mockito.verifyNoMoreInteractions(fixture.moves);
+            assertTrue(fixture.ran.isEmpty());
         });
     }
 
@@ -215,93 +207,93 @@ class GpuMoveConfirmTest {
     void onlyShiftPreviewsThePickedHexAndReleasingItRestoresThePlanWithoutMouseMotion() {
         GpuHudTestStage.run(hud -> {
             hud.window.setTouchable(Touchable.childrenOnly);
-            Chip chip = new Chip(hud);
+            Fixture fixture = new Fixture(hud);
             var step = new GpuMovePlan.Step(AT, BOARD.boardId(), 0, 0, GpuMovePlan.Band.WALK, false);
             var move = GpuHudFixtures.with(GpuHudFixtures.move(true, List.of(step)),
                   Map.of("destination", AT, "facingCosts", List.of(1, 2, 3, -1, 3, 2)));
             for (int viewIndex = 0; viewIndex < 3; viewIndex++) {
                 boolean tactical = viewIndex == 2;
-                chip.camera.setIsometric(!tactical);
-                chip.camera.setPerspective(viewIndex == 1);
-                if (!tactical) { chip.camera.orbit(39, 12); }
-                chip.camera.center(BoardGeometry.center(AT, 0));
-                chip.camera.camera.zoom = BoardGeometry.width() / 80;
-                chip.camera.update();
+                fixture.camera.setIsometric(!tactical);
+                fixture.camera.setPerspective(viewIndex == 1);
+                if (!tactical) { fixture.camera.orbit(39, 12); }
+                fixture.camera.center(BoardGeometry.center(AT, 0));
+                fixture.camera.camera.zoom = BoardGeometry.width() / 80;
+                fixture.camera.update();
                 for (int side : List.of(2, 4, 3, 1, 5, 0)) {
                     var far = AT.translated(side, 3);
                     var view = new GpuHud.HudView(tactical, false, Map.of(), Map.of(), Map.of(), far, -1);
-                    var point = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(far, 0));
+                    var point = GpuNameplates.project(fixture.camera.camera, BoardGeometry.center(far, 0));
                     hud.stage.stageToScreenCoordinates(point);
                     hud.host.pointerX = (int) point.x;
                     hud.host.pointerY = (int) point.y;
                     hud.stage.mouseMoved(hud.host.pointerX, hud.host.pointerY);
                     hud.draw();
-                    var inputs = chip.show(move, view, chip.command(DONE_ID, true));
+                    var inputs = fixture.show(move, view, fixture.command(DONE_ID, true));
                     assertEquals(null, hud.stage.hit(hud.host.pointerX, hud.height() - hud.host.pointerY, true));
-                    assertEquals(0, chip.state.facingPreview.facing());
+                    assertEquals(0, fixture.state.facingPreview.facing());
                     int shift = tactical ? Keys.SHIFT_RIGHT : Keys.SHIFT_LEFT;
                     hud.host.held.add(shift);
-                    chip.confirm.update(inputs);
-                    assertEquals(side == 3 ? 0 : side, chip.state.facingPreview.facing(), "View " + viewIndex);
-                    chip.confirm.update(GpuHudFixtures.with(inputs, Map.of("view", GpuHud.HudView.EMPTY)));
-                    assertEquals(0, chip.state.facingPreview.facing());
+                    fixture.overlay.update(inputs);
+                    assertEquals(side == 3 ? 0 : side, fixture.state.facingPreview.facing(), "View " + viewIndex);
+                    fixture.overlay.update(GpuHudFixtures.with(inputs, Map.of("view", GpuHud.HudView.EMPTY)));
+                    assertEquals(0, fixture.state.facingPreview.facing());
                     hud.host.held.remove(shift);
-                    chip.confirm.update(inputs);
-                    assertEquals(0, chip.state.facingPreview.facing());
+                    fixture.overlay.update(inputs);
+                    assertEquals(0, fixture.state.facingPreview.facing());
                 }
             }
-            org.mockito.Mockito.verifyNoInteractions(chip.moves);
-            assertTrue(chip.ran.isEmpty());
+            org.mockito.Mockito.verifyNoInteractions(fixture.moves);
+            assertTrue(fixture.ran.isEmpty());
         });
     }
 
     @Test
     void shiftCanAimAgainFromALockedJumpLandingWithoutChangingTheLockUntilClicked() {
         GpuHudTestStage.run(hud -> {
-            var chip = new Chip(hud);
+            var fixture = new Fixture(hud);
             var landing = AT.translated(0, 2);
             var step = new GpuMovePlan.Step(landing, BOARD.boardId(), 0, 0, GpuMovePlan.Band.JUMP, false);
             var move = GpuHudFixtures.with(GpuHudFixtures.move(true, List.of(step)),
                   Map.of("destination", landing, "facingCosts", List.of(2, 2, 2, 2, 2, 2)));
             var view = new GpuHud.HudView(false, false, Map.of(), Map.of(), Map.of(), landing.translated(2, 2), -1);
-            var inputs = chip.show(move, view, chip.command(DONE_ID, true));
+            var inputs = fixture.show(move, view, fixture.command(DONE_ID, true));
             hud.host.held.add(Keys.SHIFT_LEFT);
-            chip.state.shiftFacing = landing.translated(0, 3);
-            chip.confirm.update(inputs);
-            chip.state.shiftFacing = null;
-            assertEquals(0, chip.state.facingPreview.facing());
+            fixture.state.shiftFacing = landing.translated(0, 3);
+            fixture.overlay.update(inputs);
+            fixture.state.shiftFacing = null;
+            assertEquals(0, fixture.state.facingPreview.facing());
             hud.host.held.clear();
-            chip.confirm.update(inputs);
+            fixture.overlay.update(inputs);
             hud.host.held.add(Keys.SHIFT_LEFT);
-            chip.confirm.update(inputs);
-            assertEquals(landing, chip.state.facingPreview.at());
-            assertEquals(2, chip.state.facingPreview.facing());
+            fixture.overlay.update(inputs);
+            assertEquals(landing, fixture.state.facingPreview.at());
+            assertEquals(2, fixture.state.facingPreview.facing());
             hud.host.held.clear();
-            hud.move(chip.find("move-confirm-facing-4"));
-            chip.confirm.update(inputs);
-            assertEquals(0, chip.state.facingPreview.facing());
-            org.mockito.Mockito.verifyNoInteractions(chip.moves);
+            hud.move(fixture.find("movement-facing-4"));
+            fixture.overlay.update(inputs);
+            assertEquals(0, fixture.state.facingPreview.facing());
+            org.mockito.Mockito.verifyNoInteractions(fixture.moves);
         });
     }
 
-    /** The chip in the harness's window over a mocked source, the commands it ran and the camera that places it. */
-    private static final class Chip {
+    /** The fixture in the harness's window over a mocked source, the commands it ran and the camera that places it. */
+    private static final class Fixture {
         final GpuHudTestStage hud;
         final GpuBoardSource source = mock(GpuBoardSource.class);
         final GpuMovePlan moves = mock(GpuMovePlan.class);
         final BoardCamera camera = new BoardCamera();
-        final GpuMoveConfirm confirm;
+        final GpuMovementOverlay overlay;
         final GpuHudState state = new GpuHudState(new GpuPlaybackHistory(new UnitPlayback()));
         final GpuNameplates plates;
         final Group root;
         final List<String> ran = new ArrayList<>();
 
-        Chip(GpuHudTestStage hud) {
+        Fixture(GpuHudTestStage hud) {
             this.hud = hud;
             when(source.moves()).thenReturn(moves);
             plates = new GpuNameplates(hud.kit, source, state);
-            confirm = new GpuMoveConfirm(hud.kit, source, state, camera, plates, new GpuDeployHeight(source));
-            root = (Group) confirm.actor();
+            overlay = new GpuMovementOverlay(hud.kit, source, state, camera, plates);
+            root = (Group) overlay.actor();
             hud.window.addActor(root);
             root.setBounds(0, 0, hud.width(), hud.height());
             camera.resize(hud.width(), hud.height());
@@ -309,7 +301,7 @@ class GpuMoveConfirmTest {
             camera.fit(BOARD);
         }
 
-        /** A command of the movement display that records its id when the chip runs it. */
+        /** A command of the movement display that records its id when the fixture runs it. */
         BoardScene.Command command(String id, boolean enabled) {
             return new BoardScene.Command(id, id, "", enabled, false, List.of(), () -> ran.add(id));
         }
@@ -331,7 +323,10 @@ class GpuMoveConfirmTest {
                   GpuHudFixtures.preferences(), GpuHud.Metrics.of(hud.width(), hud.height()), List.of());
             state.update(status, GpuUnitRecord.Snapshot.EMPTY, false);
             plates.update(inputs);
-            confirm.update(inputs);
+            overlay.update(inputs);
+            for (String action : List.of("done", "clear", "height-up", "height-down", "context", "turn-left", "turn-right")) {
+                assertNull(root.findActor("move-confirm-" + action), action);
+            }
             hud.draw();
             return inputs;
         }
@@ -342,11 +337,11 @@ class GpuMoveConfirmTest {
     }
 
     @Test
-    void vectorEntryKeepsEnterAtTheUnitThenLabelsTheChangeBesideTheDestination() {
+    void vectorEntryAndChangesKeepTheirLabelsClearOfTheUnitAndFacingRing() {
         GpuHudTestStage.run(hud -> {
-            Chip chip = new Chip(hud);
-            var tags = new GpuBoardTags(hud.kit, "route-rolls", chip.confirm);
-            for (Actor layer : List.of(chip.plates.actor(), tags.actor(), tags.card())) {
+            Fixture fixture = new Fixture(hud);
+            var tags = new GpuBoardTags(hud.kit, "route-rolls", fixture.overlay);
+            for (Actor layer : List.of(fixture.plates.actor(), tags.actor(), tags.card())) {
                 hud.window.addActor(layer);
                 layer.setBounds(0, 0, hud.width(), hud.height());
             }
@@ -361,14 +356,14 @@ class GpuMoveConfirmTest {
                   List.of("Without thrust · 0507", "1 thrust S"));
             var start = new Example(AT, AT.translated(0).translated(1), 1, -1, "1 N + 1 NE", List.of("Thrust"));
             for (boolean tactical : List.of(true, false)) {
-                chip.camera.setIsometric(!tactical);
+                fixture.camera.setIsometric(!tactical);
                 if (!tactical) {
-                    chip.camera.orbit(35, 0);
+                    fixture.camera.orbit(35, 0);
                 }
-                chip.camera.center(BoardGeometry.center(AT, 0).lerp(BoardGeometry.center(coast, 0), .5f));
-                chip.camera.camera.zoom = BoardGeometry.width() / (tactical ? 100 : 58);
-                chip.camera.update();
-                var origin = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(AT, 0));
+                fixture.camera.center(BoardGeometry.center(AT, 0).lerp(BoardGeometry.center(coast, 0), .5f));
+                fixture.camera.camera.zoom = BoardGeometry.width() / (tactical ? 100 : 58);
+                fixture.camera.update();
+                var origin = GpuNameplates.project(fixture.camera.camera, BoardGeometry.center(AT, 0));
                 var rect = new Rectangle(origin.x - 28, origin.y - (tactical ? 28 : 0), 56, 56);
                 var view = new GpuHud.HudView(tactical, false, Map.of(FIRST, rect),
                       Map.of(FIRST, new Vector2(origin.x, rect.y + rect.height)), Map.of(), null, FIRST);
@@ -387,38 +382,26 @@ class GpuMoveConfirmTest {
                     var move = GpuHudFixtures.with(GpuHudFixtures.move(true, List.of()),
                           Map.of("walkedOn", true, "facing", example.facing(), "traits", traits,
                                 "facingCosts", placing ? List.of() : costs));
-                    when(chip.source.walkOnEntry()).thenReturn(new GpuBoardSource.WalkOnEntry(FIRST, placing
+                    when(fixture.source.walkOnEntry()).thenReturn(new GpuBoardSource.WalkOnEntry(FIRST, placing
                           ? GpuBoardSource.EntryStage.SETTING_UP : GpuBoardSource.EntryStage.ENTERED, true));
-                    var inputs = chip.show(move, view, chip.command(DONE_ID, true), chip.command(SKIP_ID, false),
-                          chip.command(MoveCommand.MOVE_TURN_LEFT.getCmd(), true));
-                    var projected = GpuBoardTagProjection.routeRolls(inputs.frame().scene(), inputs.frame(), chip.state,
-                          chip.camera, hud.stage, 1);
+                    var inputs = fixture.show(move, view, fixture.command(DONE_ID, true), fixture.command(SKIP_ID, false),
+                          fixture.command(MoveCommand.MOVE_TURN_LEFT.getCmd(), true));
+                    var projected = GpuBoardTagProjection.routeRolls(inputs.frame().scene(), inputs.frame(), fixture.state,
+                          fixture.camera, hud.stage, 1);
                     tags.tags(projected);
                     tags.update(inputs);
                     hud.draw();
-                    var done = GpuHudTestStage.bounds(chip.find("move-confirm-done"));
-                    var target = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(placing ? AT : end, 0));
-                    assertTrue(done.x < target.x && done.x + done.width > target.x);
-                    if (!placing) {
-                        var scene = inputs.frame().scene();
-                        var route = GpuMoveRoute.build(scene, new BoardSurface.Cache(), move, scene.units().getFirst(), -1);
-                        assertTrue(done.y > GpuNameplates.project(chip.camera.camera, route.arrow().tip()).y);
-                    }
                     assertEquals(example.labels(), projected.stream().map(GpuBoardTags.Tag::text).toList());
-                    var blocked = new ArrayList<>(List.of(done, rect));
-                    if (placing) {
-                        blocked.add(GpuHudTestStage.bounds(chip.find("move-confirm-turn-left")));
-                        blocked.add(GpuHudTestStage.bounds(chip.find("move-confirm-turn-right")));
-                    } else {
+                    var blocked = new ArrayList<>(List.of(rect));
+                    if (!placing) {
                         for (int side = 0; side < 6; side++) {
-                            Actor arrow = chip.find("move-confirm-facing-" + side);
+                            Actor arrow = fixture.find("movement-facing-" + side);
                             assertTrue(UiTestStage.shown(arrow));
                             blocked.add(GpuHudTestStage.bounds(arrow));
                         }
                     }
                     if (example == brake) {
-                        var point = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(example.unpowered(), 0));
-                        assertFalse(done.contains(point.x, point.y));
+                        var point = GpuNameplates.project(fixture.camera.camera, BoardGeometry.center(example.unpowered(), 0));
                         blocked.add(new Rectangle(point.x - 10, point.y - 10, 20, 20));
                     }
                     for (Actor actor : ((Group) tags.actor()).getChildren()) {
@@ -438,9 +421,9 @@ class GpuMoveConfirmTest {
     @Test
     void movementChecksClearTheUnitAndTheGhostInBothViews() {
         GpuHudTestStage.run(hud -> {
-            Chip chip = new Chip(hud);
-            var tags = new GpuBoardTags(hud.kit, "route-rolls", chip.confirm);
-            for (Actor layer : List.of(chip.plates.actor(), tags.actor(), tags.card())) {
+            Fixture fixture = new Fixture(hud);
+            var tags = new GpuBoardTags(hud.kit, "route-rolls", fixture.overlay);
+            for (Actor layer : List.of(fixture.plates.actor(), tags.actor(), tags.card())) {
                 hud.window.addActor(layer);
                 layer.setBounds(0, 0, hud.width(), hud.height());
             }
@@ -448,11 +431,11 @@ class GpuMoveConfirmTest {
             var step = new GpuMovePlan.Step(end, BOARD.boardId(), 0, 0, GpuMovePlan.Band.WALK, false);
             var checks = List.of(new GpuMovePlan.Check("Piloting", List.of(), "5+"));
             for (boolean tactical : List.of(false, true)) {
-                chip.camera.setIsometric(!tactical);
-                chip.camera.center(BoardGeometry.center(AT, 0));
-                chip.camera.camera.zoom = BoardGeometry.width() / 60;
-                chip.camera.update();
-                var origin = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(AT, 0));
+                fixture.camera.setIsometric(!tactical);
+                fixture.camera.center(BoardGeometry.center(AT, 0));
+                fixture.camera.camera.zoom = BoardGeometry.width() / 60;
+                fixture.camera.update();
+                var origin = GpuNameplates.project(fixture.camera.camera, BoardGeometry.center(AT, 0));
                 float offset = tactical ? 20 : 0;
                 var rect = new Rectangle(origin.x - 20, origin.y - offset, 40, 40);
                 var head = new Vector2(origin.x, rect.y + rect.height);
@@ -465,21 +448,20 @@ class GpuMoveConfirmTest {
                           "Piloting", checks);
                     var move = GpuHudFixtures.with(aero ? flight(null) : GpuHudFixtures.move(true, List.of(step)),
                           Map.of("route", List.of(step), "destination", end, "rolls", List.of(start, finish)));
-                    var inputs = chip.show(move, view, chip.command(DONE_ID, true));
-                    tags.tags(GpuBoardTagProjection.routeRolls(inputs.frame().scene(), inputs.frame(), chip.state,
-                          chip.camera, hud.stage, 1));
+                    var inputs = fixture.show(move, view, fixture.command(DONE_ID, true));
+                    tags.tags(GpuBoardTagProjection.routeRolls(inputs.frame().scene(), inputs.frame(), fixture.state,
+                          fixture.camera, hud.stage, 1));
                     tags.update(inputs);
                     hud.draw();
                     var plates = ((Group) tags.actor()).getChildren();
                     assertEquals(2, plates.size());
                     var first = GpuHudTestStage.bounds(plates.getFirst());
                     var last = GpuHudTestStage.bounds(plates.getLast());
-                    assertBelowHex(chip, AT, first);
-                    assertBelowHex(chip, end, last);
+                    assertBelowHex(fixture, AT, first);
+                    assertBelowHex(fixture, end, last);
                     assertFalse(first.overlaps(rect));
-                    assertFalse(last.overlaps(GpuHudTestStage.bounds(chip.find("move-confirm-done"))));
                     var names = new ArrayList<Rectangle>();
-                    chip.plates.addBounds(names, 1);
+                    fixture.plates.addBounds(names, 1);
                     assertFalse(names.isEmpty());
                     assertTrue(names.stream().noneMatch(first::overlaps));
                     hud.move(plates.getLast());
@@ -503,9 +485,9 @@ class GpuMoveConfirmTest {
         });
     }
 
-    private static void assertBelowHex(Chip chip, Coords hex, Rectangle plate) {
+    private static void assertBelowHex(Fixture fixture, Coords hex, Rectangle plate) {
         for (int i = 0; i < 6; i++) {
-            var corner = GpuNameplates.project(chip.camera.camera, BoardGeometry.corner(hex, 0, i));
+            var corner = GpuNameplates.project(fixture.camera.camera, BoardGeometry.corner(hex, 0, i));
             assertTrue(plate.y + plate.height <= corner.y - GpuBoardTags.CLEAR + .5f,
                   () -> plate + " crosses the footprint at " + corner);
         }
@@ -514,8 +496,8 @@ class GpuMoveConfirmTest {
     @Test
     void acceleratingInPlaceKeepsBothChecksBelowTheSelectedHexAsTheCameraTurnsAndZooms() {
         GpuHudTestStage.run(hud -> {
-            Chip chip = new Chip(hud);
-            var tags = new GpuBoardTags(hud.kit, "route-rolls", chip.confirm);
+            Fixture fixture = new Fixture(hud);
+            var tags = new GpuBoardTags(hud.kit, "route-rolls", fixture.overlay);
             hud.window.addActor(tags.actor());
             tags.actor().setBounds(0, 0, hud.width(), hud.height());
             var step = new GpuMovePlan.Step(AT, BOARD.boardId(), 0, 0, GpuMovePlan.Band.WALK, false);
@@ -526,21 +508,21 @@ class GpuMoveConfirmTest {
             var move = GpuHudFixtures.with(flight(null), Map.of("route", List.of(step), "destination", AT,
                   "rolls", List.of(start)));
             for (int width : List.of(175, 580)) {
-                chip.camera.orbit(35, 0);
-                chip.camera.center(BoardGeometry.center(AT, 0));
-                chip.camera.camera.zoom = BoardGeometry.width() / width;
-                chip.camera.update();
-                var point = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(AT, 0));
+                fixture.camera.orbit(35, 0);
+                fixture.camera.center(BoardGeometry.center(AT, 0));
+                fixture.camera.camera.zoom = BoardGeometry.width() / width;
+                fixture.camera.update();
+                var point = GpuNameplates.project(fixture.camera.camera, BoardGeometry.center(AT, 0));
                 var rect = new Rectangle(point.x - 30, point.y, 60, 60);
                 var view = new GpuHud.HudView(false, false, Map.of(FIRST, rect),
                       Map.of(FIRST, new Vector2(point.x, point.y + rect.height)), Map.of(), null, FIRST);
-                var inputs = chip.show(move, view, chip.command(DONE_ID, false));
-                tags.tags(GpuBoardTagProjection.routeRolls(inputs.frame().scene(), inputs.frame(), chip.state,
-                      chip.camera, hud.stage, 1));
+                var inputs = fixture.show(move, view, fixture.command(DONE_ID, false));
+                tags.tags(GpuBoardTagProjection.routeRolls(inputs.frame().scene(), inputs.frame(), fixture.state,
+                      fixture.camera, hud.stage, 1));
                 tags.update(inputs);
                 hud.draw();
                 var plate = GpuHudTestStage.bounds(((Group) tags.actor()).getChildren().getFirst());
-                assertBelowHex(chip, AT, plate);
+                assertBelowHex(fixture, AT, plate);
                 assertTrue(plate.y > 0);
                 assertEquals(point.x, plate.x + plate.width / 2, 1);
             }
@@ -554,64 +536,19 @@ class GpuMoveConfirmTest {
     @Test
     void aFlightLeavingTheMapIsTaggedOverTheHexItLeavesFrom() {
         GpuHudTestStage.run(hud -> {
-            Chip chip = new Chip(hud);
+            Fixture fixture = new Fixture(hud);
             Coords from = new Coords(4, 0);
-            chip.show(flight(new GpuFlight.Exit(GpuFlight.Edge.NORTH, from, 18)));
-            Actor tag = chip.find("move-confirm-fly-off");
+            fixture.show(flight(new GpuFlight.Exit(GpuFlight.Edge.NORTH, from, 18)));
+            Actor tag = fixture.find("movement-fly-off");
             assertTrue(UiTestStage.shown(tag));
             assertEquals(List.of("FLIES OFF \u00B7 18 HEXES UNUSED"), UiTestStage.texts(tag));
             Rectangle box = GpuHudTestStage.bounds(tag.getParent());
-            Vector2 hex = GpuNameplates.project(chip.camera.camera, BoardGeometry.center(from, 0));
+            Vector2 hex = GpuNameplates.project(fixture.camera.camera, BoardGeometry.center(from, 0));
             assertEquals(hex.x, box.x + box.width / 2, 1.5f, "centred over the hex it leaves from");
             assertTrue(box.y > hex.y, "above it");
 
-            chip.show(flight(null));
+            fixture.show(flight(null));
             assertFalse(UiTestStage.shown(tag));
-        });
-    }
-
-    /** A VTOL's chip leads with its elevation, and its ends run MegaMek's Go down and Go up while enabled. */
-    @Test
-    void aVtolsChipEndsChangeItsElevation() {
-        GpuHudTestStage.run(hud -> {
-            Chip chip = new Chip(hud);
-            GpuMovePlan.Snapshot vtol = GpuHudFixtures.with(GpuHudFixtures.move(true, List.of(
-                  new GpuMovePlan.Step(new Coords(4, 4), BOARD.boardId(), 4, 0, GpuMovePlan.Band.WALK, false))),
-                  Map.of("traits", new GpuMovePlan.Traits(true, false, true, 4, false)));
-            chip.show(vtol, chip.command(DONE_ID, true), chip.command(GO_UP, true), chip.command(GO_DOWN, false));
-            assertTrue(UiTestStage.texts(chip.find("move-confirm-stats")).getFirst().startsWith("ELEV 4 \u00B7 "),
-                  () -> "the elevation leads the second line: " + UiTestStage.texts(chip.find("move-confirm-stats")));
-            UiButton down = chip.find("move-confirm-height-down");
-            assertTrue(UiTestStage.shown(down) && down.isDisabled());
-            hud.click(down);
-            hud.click(chip.find("move-confirm-height-up"));
-            chip.show(vtol, chip.command(DONE_ID, true), chip.command(GO_UP, true), chip.command(GO_DOWN, true));
-            hud.click(down);
-            assertEquals(List.of(GO_UP, GO_DOWN), chip.ran);
-        });
-    }
-
-    /**
-     * Before a route the chip on the unit holds it with MegaMek's Skip; a walked-on unit, whose Skip is off, holds
-     * with Done, which commits its entry, and its ✕ takes the walk-on back.
-     */
-    @Test
-    void holdSkipsButCommitsAWalkedOnUnitsEntry() {
-        GpuHudTestStage.run(hud -> {
-            Chip chip = new Chip(hud);
-            GpuMovePlan.Snapshot unmoved = GpuHudFixtures.move(true, List.of());
-            chip.show(unmoved, chip.command(SKIP_ID, true), chip.command(DONE_ID, true));
-            UiButton hold = chip.find("move-confirm-done");
-            assertEquals("HOLD", hold.getText().toString());
-            assertFalse(UiTestStage.shown(chip.find("move-confirm-clear")), "nothing to take back");
-            hud.click(hold);
-
-            chip.show(GpuHudFixtures.with(unmoved, Map.of("walkedOn", true)), chip.command(SKIP_ID, false),
-                  chip.command(DONE_ID, true));
-            hud.click(hold);
-            assertEquals(List.of(SKIP_ID, DONE_ID), chip.ran);
-            hud.click(chip.find("move-confirm-clear"));
-            verify(chip.moves).clearOrWithdraw();
         });
     }
 

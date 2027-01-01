@@ -104,7 +104,6 @@ final class GpuBoardFacing {
     void place(int modifiers, int x, int y) {
         // A menu can open in the same input batch as the release.
         if (hud.isModal()) { return; }
-        hud.clicks.cancelClick();
         hud.boardClick(from, Entity.NONE, Buttons.LEFT, modifiers, x, y, Float.NaN);
         if (aim != null) { released = System.currentTimeMillis(); }
     }

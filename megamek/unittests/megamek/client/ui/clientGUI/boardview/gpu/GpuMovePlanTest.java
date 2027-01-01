@@ -965,7 +965,7 @@ class GpuMovePlanTest {
             assertFalse(automatic.explicit());
             assertEquals(Set.of(Band.WALK, Band.RUN), Set.copyOf(automatic.envelope().values()));
 
-            // Ctrl+click pins a waypoint.
+            // A waypoint anchors the next leg.
             plan.planTo(NORTH_1, 0, true);
             Snapshot pinned = shown(moving);
             assertEquals(List.of(NORTH_1), pinHexes(pinned));
@@ -3148,7 +3148,6 @@ class GpuMovePlanTest {
             plan.showAttack(charge, true);
             assertEquals(NORTH_3, shown(moving).destination());
             plan.planTo(NORTH_2, 0, false);
-            plan.confirmAt(NORTH_1, 0);
             assertTrue(shown(moving).attacks().planned());
             plan.undo();
             Snapshot restored = shown(moving);

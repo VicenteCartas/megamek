@@ -2,9 +2,8 @@
 package megamek.client.ui.clientGUI.boardview.gpu;
 
 import static megamek.client.ui.clientGUI.boardview.gpu.GpuHudFixtures.FIRST;
-import static megamek.client.ui.clientGUI.boardview.gpu.GpuHudTestStage.bounds;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -15,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 
 import megamek.client.ui.toolkit.UiTestStage;
-import megamek.client.ui.toolkit.UiTheme;
 import megamek.client.ui.widgets.Actor;
 import megamek.client.ui.widgets.Group;
 import megamek.common.Player;
@@ -27,7 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.megamek.render.math.Rectangle;
 import org.megamek.render.math.Vector2;
 
-/** The deployment HUD: its incoming walk-on edges, the rail's unit names and the chip over a placed unit. */
+/** The deployment HUD: its incoming walk-on edges, the rail's unit names and the facing ring. */
 class GpuDeploymentHudTest {
     @Test
     void incomingEdgesGroupOnlyTheOwnUnitsStillToWalkOn() {
@@ -60,13 +58,8 @@ class GpuDeploymentHudTest {
               GpuForcesPanel.code(named("Manticore Heavy Tank", ""))));
     }
 
-    /**
-     * The chip over a placed unit: Deploy sends MegaMek's Done, the unit's height reads on Deploy's second line and
-     * the chip's ends step it, and a setup that differs from how the unit began stands above as a tag that names the
-     * changes in short and lists them under the pointer, opening upward so nothing below it moves.
-     */
     @Test
-    void aPlacedUnitsChipDeploysStepsItsHeightAndListsItsChangedSetupUnderThePointer() {
+    void onlyFacingIsInteractiveOnAPlacedUnitEvenWithHeightAndSetupChoices() {
         GpuDeploySetup.Tile masc = new GpuDeploySetup.Tile("equip-4", "MASC", List.of("Armed", "Off"), 1, 0,
               GpuDeploySetup.Kind.TOGGLE, 1, "");
         GpuDeploySetup.Tile ecm = new GpuDeploySetup.Tile("equip-7", "ECM Suite (Guardian)", List.of("ECM", "Off"), 1,
@@ -89,50 +82,28 @@ class GpuDeploymentHudTest {
             camera.center(BoardGeometry.center(new Coords(FIRST, FIRST), 0));
             camera.camera.zoom = BoardGeometry.width() / 80;
             camera.update();
-            GpuDeployConfirm confirm = new GpuDeployConfirm(hud.kit, source, state,
-                  new GpuNameplates(hud.kit, source, state), new GpuDeployHeight(source), camera);
-            Group root = (Group) confirm.actor();
+            var facing = new GpuDeploymentFacing(hud.kit, source, state,
+                  new GpuNameplates(hud.kit, source, state), camera);
+            Group root = (Group) facing.actor();
             hud.window.addActor(root);
             root.setBounds(0, 0, hud.width(), hud.height());
             List<String> ran = new ArrayList<>();
-            place(hud, confirm, state, ran);
-            assertEquals(List.of(UiTheme.upper(GpuDeployHeight.label(GpuDeployHeight.Kind.LIFT, 2))),
-                  UiTestStage.texts(root.findActor("deploy-confirm-stats")));
-            Actor arrow = root.findActor("deploy-confirm-facing-3");
-            assertTrue(UiTestStage.shown(arrow) && !GpuHudTestStage.overlap(bounds(arrow),
-                  bounds(root.findActor("deploy-confirm-done").getParent()), 0), "the turn arrows keep off the chip");
+            place(hud, facing, state, ran);
+            Actor arrow = root.findActor("deployment-facing-3");
+            assertTrue(UiTestStage.shown(arrow));
+            assertNull(root.findActor("deploy-confirm-done"));
+            assertNull(root.findActor("deploy-confirm-clear"));
+            assertNull(root.findActor("deploy-confirm-height-up"));
+            assertNull(root.findActor("deploy-confirm-height-down"));
+            assertNull(root.findActor("deploy-setup-tag-box"));
             hud.click(arrow);
             verify(source).facePlaced(FIRST, new Coords(FIRST, FIRST), 0, 3);
             assertTrue(ran.isEmpty());
-            hud.click(root.findActor("deploy-confirm-height-up"));
-            hud.click(root.findActor("deploy-confirm-done"));
-            verify(source).setPlacedHeight(FIRST, 3);
-            assertEquals(List.of("deployNext"), ran);
-
-            GpuSetupTag tag = root.findActor("deploy-setup-tag-box");
-            assertEquals(List.of("MASC OFF \u00B7 +2"), UiTestStage.texts(tag));
-            Rectangle collapsed = bounds(tag);
-            hud.move(tag);
-            hud.draw();
-            assertTrue(tag.isOpen() && tag.getHeight() > collapsed.height, "the pointer over the tag opens it");
-            assertEquals(collapsed.y, tag.getY(), .5f, "it opens upward: its bottom keeps its place");
-            assertEquals(collapsed.x + collapsed.width / 2, tag.getX() + tag.getWidth() / 2, 1, "and its middle");
-            assertEquals(List.of("MASC", "OFF", "ECM SUITE (GUARDIAN)", "OFF", "HEAT SINKS", "8 / 10",
-                  "\u25B2 2 heat sinks switched off"), UiTestStage.texts(tag));
-            hud.stage.mouseMoved(1, 1);
-            hud.draw();
-            assertFalse(tag.isOpen(), "off the tag it closes");
-
-            // Without a choice of heights the chip has no ends and Deploy reads on one line.
-            when(source.heightChoice()).thenReturn(null);
-            place(hud, confirm, state, ran);
-            assertFalse(UiTestStage.shown(root.findActor("deploy-confirm-height-up")));
-            assertFalse(UiTestStage.shown(root.findActor("deploy-confirm-stats")));
         });
     }
 
     /** One frame of the local deployment turn with the first unit placed and on screen, MegaMek's Done enabled. */
-    private static void place(GpuHudTestStage hud, GpuDeployConfirm confirm, GpuHudState state, List<String> ran) {
+    private static void place(GpuHudTestStage hud, GpuDeploymentFacing facing, GpuHudState state, List<String> ran) {
         String done = "deployNext";
         BoardScene scene = mock(BoardScene.class);
         Coords at = new Coords(FIRST, FIRST);
@@ -150,7 +121,7 @@ class GpuDeploymentHudTest {
               scene);
         state.update(status, GpuUnitRecord.Snapshot.EMPTY, false);
         Vector2 head = new Vector2(960, 500);
-        confirm.update(new GpuHud.Inputs(frame, new GpuHud.HudView(false, false, Map.of(FIRST,
+        facing.update(new GpuHud.Inputs(frame, new GpuHud.HudView(false, false, Map.of(FIRST,
               new Rectangle(head.x - 30, head.y - 70, 60, 70)), Map.of(FIRST, head), Map.of(), null, Entity.NONE),
               null, GpuHudFixtures.preferences(), GpuHud.Metrics.of(hud.width(), hud.height()), List.of()));
         hud.draw();

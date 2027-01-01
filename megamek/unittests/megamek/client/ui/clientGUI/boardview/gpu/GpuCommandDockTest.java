@@ -245,12 +245,14 @@ class GpuCommandDockTest {
             assertEquals(List.of("2 / 3 MP", " \u00B7 walk auto \u00B7 facing N \u00B7 heat +1"),
                   List.of(label(dock, "dock-foot-bold"), label(dock, "dock-foot")));
             assertTrue(usable(dock).isEmpty(), "Turning is on the board and Go Prone is in the context slot");
-            press(hud, dock, plan, "dock-mode-walk", "dock-mode-back", "dock-undo", "dock-waypoint",
+            assertNull(dock.find("dock-waypoint"));
+            assertEquals("MOVE \u00B7 WALK 2/3", caption(dock, "dock-main"));
+            assertEquals("TMM +0 \u00B7 Heat +1", label(dock, "dock-main-line"));
+            press(hud, dock, plan, "dock-mode-walk", "dock-mode-back", "dock-undo",
                   "dock-clear-route", "dock-main");
             verify(moves).setMode(GpuMovePlan.Mode.WALK);
             verify(moves).setMode(GpuMovePlan.Mode.BACK);
             verify(moves).undo();
-            verify(moves).pinDestination();
             verify(moves).clearOrWithdraw();
             assertEquals(List.of(DONE), ran);
             assertNull(dock.find("dock-secondary"), "a plan off a flee hex has no second button");
@@ -450,6 +452,7 @@ class GpuCommandDockTest {
             assertNull(dock.find("dock-mode-jump"));
             assertNull(dock.find("dock-context"));
             assertEquals("3", label(dock, "dock-elevation-value"));
+            assertTrue(label(dock, "dock-main-line").startsWith("Elev 3"));
             assertTrue(button(dock, "dock-go-down").isDisabled());
             press(hud, dock, vtol, "dock-go-up");
             assertEquals(List.of("moveRaiseElevation"), ran);
@@ -826,9 +829,11 @@ class GpuCommandDockTest {
             ran.clear();
             press(hud, dock, unplotted, "dock-main");
             assertEquals(List.of(SKIP), ran);
-            show(hud, dock, flight(unmoved(left, right, owed, landing.apply(low)), holdable, true));
-            assertEquals(UiTheme.upper(Messages.getString("GpuBoard.hud.dock.confirmMove")),
-                  caption(dock, "dock-main"));
+            var plotted = unmoved(left, right, owed, landing.apply(low));
+            show(hud, dock, flight(plotted, holdable, true));
+            assertEquals(UiTheme.upper(Messages.getString("GpuBoard.hud.move.confirmFlight", plotted.thrust(),
+                  plotted.safe())), caption(dock, "dock-main"));
+            assertTrue(label(dock, "dock-main-line").contains("Heat"));
 
             // Only Confirm submits. Clicking the selected action again cancels, as for Ram.
             Case armed = flight(unmoved(left, right, owed, landing.apply(new GpuFlightActions.Landing(1, true, false,
@@ -1172,6 +1177,21 @@ class GpuCommandDockTest {
     }
 
     @Test
+    void deploymentHeightAndConfirmationShareTheDock() {
+        GpuHudTestStage.run(hud -> {
+            when(source.heightChoice()).thenReturn(new GpuBoardSource.HeightChoice(ATLAS, 2, List.of(0, 1, 2, 3),
+                  GpuDeployHeight.Kind.ALTITUDE));
+            Case deploy = deployment();
+            Dock dock = dock(hud, deploy);
+            show(hud, dock, deploy);
+            assertTrue(label(dock, "dock-main-line").contains("ALT 2"));
+            press(hud, dock, deploy, "dock-height-up", "dock-main");
+            verify(source).setPlacedHeight(ATLAS, 3);
+            assertEquals(List.of(DONE), ran);
+        });
+    }
+
+    @Test
     void setupTilesSetTheStartingChoicesInDeploymentAndBeforeAWalkOnUnitEnters() {
         GpuHudTestStage.run(hud -> {
             GpuDeploySetup.Tile stance = new GpuDeploySetup.Tile("stance", "Stance", List.of("Standing", "Prone"), 0, 0,
@@ -1195,6 +1215,7 @@ class GpuCommandDockTest {
             Case deploy = deployment();
             Dock dock = dock(hud, deploy);
             show(hud, dock, deploy);
+            assertTrue(label(dock, "dock-main-line").contains("2 CHANGES"));
             assertEquals(List.of("dock-setup-stance", "dock-setup-sinks", "dock-setup-equip-3",
                   "dock-setup-equip-7", "dock-setup-power"), names(dock.root(), "dock-setup-"));
             assertTrue(names(dock.root(), "dock-command-").isEmpty());

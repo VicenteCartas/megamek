@@ -86,7 +86,7 @@ final class GpuDeploySetup {
 
     /**
      * The unit's setup tiles, how many differ from how it started out, what the setup costs it (amber lines), and a
-     * short tag naming the change, or counting them, for the chip on the unit.
+     * short tag naming or counting the changes for the dock's confirmation button.
      */
     record Choice(int unitId, List<Tile> tiles, int changes, List<String> consequences, String tag) {
         static final Choice NONE = new Choice(Entity.NONE, List.of(), 0, List.of(), "");
