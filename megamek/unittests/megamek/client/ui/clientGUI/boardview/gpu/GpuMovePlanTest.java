@@ -2521,6 +2521,8 @@ class GpuMovePlanTest {
             assertEquals(List.of(), hoverAfterCapture(source, NORTH_2));
             settle();
             assertEquals(List.of(), hoverAfterCapture(source, NORTH_2), "No search inside the dialog's loop");
+            // The source may capture on its own once the dialog has closed: without a hover, that searches nothing.
+            source.setHover(null);
             source.answer(shown.id(), new DialogAnswer(0, List.of(), null, false, List.of()));
             asked.get(20, SECONDS);
 
