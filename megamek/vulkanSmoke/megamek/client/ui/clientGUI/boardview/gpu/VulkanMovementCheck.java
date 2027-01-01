@@ -3,6 +3,7 @@ package megamek.client.ui.clientGUI.boardview.gpu;
 
 import static org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SHIFT;
 import static org.lwjgl.glfw.GLFW.GLFW_KEY_T;
+import static org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL;
 import static org.lwjgl.glfw.GLFW.GLFW_MOD_SHIFT;
 import static org.lwjgl.glfw.GLFW.GLFW_PRESS;
 import static org.lwjgl.glfw.GLFW.GLFW_RELEASE;
@@ -31,7 +32,7 @@ final class VulkanMovementCheck {
     private enum Step {
         PRONE, CENTERED, SWEEP, STAND, HOVER, BOARD, DISTANT, LEAVE, CHOOSE, LOCKED, CROSS, TACTICAL, DIRECT, AUTO, RISK, TIP,
         RESET, OVERLAYS, ENABLE, DAMAGE, DISABLE, HIDE, START, WALK, PLAN, MAP, TURN, FACE, ARROW, CONFIRM_HOVER,
-        CLEAR, REPLAN, DONE
+        RECALCULATE, UNDO, CLEAR, REPLAN, DONE
     }
 
     private Coords destination;
@@ -135,8 +136,8 @@ final class VulkanMovementCheck {
                 }
                 if (sweep == 6) { VulkanClientCheck.capture(session, "client-prone-seam"); }
                 if (sweep < 12) {
-                    var from = VulkanClientCheck.visibleButton(session, "move-confirm-facing-2");
-                    var to = VulkanClientCheck.visibleButton(session, "move-confirm-facing-3");
+                    var from = VulkanClientCheck.visibleButton(session, "movement-facing-2");
+                    var to = VulkanClientCheck.visibleButton(session, "movement-facing-3");
                     if (from == null || to == null) { throw new AssertionError("Missing prone facing arrows"); }
                     var p = from.lerp(to, ++sweep / 12f);
                     var metrics = session.window().metrics();
@@ -253,6 +254,8 @@ final class VulkanMovementCheck {
             }
             case WALK -> {
                 if (plan.mode() == GpuMovePlan.Mode.WALK) {
+                    // A double click should leave one editable waypoint and send no movement packet.
+                    VulkanClientCheck.pickHex(session, destination);
                     VulkanClientCheck.pickHex(session, destination);
                     step = Step.PLAN;
                 }
@@ -337,6 +340,9 @@ final class VulkanMovementCheck {
                 }
                 VulkanUiCheck.onSwing(() -> verifyPath(display.getPlannedMovement()));
                 if (step == Step.PLAN) {
+                    if (plan.pins().size() != 1 || !destination.equals(plan.pins().getFirst().coords())) {
+                        throw new AssertionError("The destination click did not add a waypoint");
+                    }
                     VulkanClientCheck.capture(session, "client-move");
                     openedMap = VulkanClientCheck.visibleButton(session, "minimap-canvas") == null;
                     if (openedMap) { VulkanClientCheck.button(session, "utility-map"); }
@@ -351,10 +357,10 @@ final class VulkanMovementCheck {
                 } else if (step == Step.TURN) {
                     if (openedMap && VulkanClientCheck.visibleButton(session, "minimap-canvas") != null) { break; }
                     facing = (plan.facing() + 1) % 6;
-                    VulkanClientCheck.button(session, "move-confirm-facing-" + facing);
+                    VulkanClientCheck.button(session, "movement-facing-" + facing);
                     step = Step.FACE;
                 } else {
-                    VulkanClientCheck.button(session, "dock-main", "move-confirm-done");
+                    VulkanClientCheck.button(session, "dock-main");
                     step = Step.DONE;
                 }
             }
@@ -368,7 +374,7 @@ final class VulkanMovementCheck {
                     }
                 });
                 facing = (facing + 4) % 6;
-                VulkanClientCheck.button(session, "move-confirm-facing-" + facing);
+                VulkanClientCheck.button(session, "movement-facing-" + facing);
                 step = Step.ARROW;
             }
             case ARROW -> {
@@ -392,7 +398,22 @@ final class VulkanMovementCheck {
                     throw new AssertionError("Moving to Confirm changed the chosen destination facing");
                 }
                 VulkanClientCheck.capture(session, "client-move-locked");
-                System.out.println("Verified stand, hover, locked facing, auto-stand and destination facing");
+                var point = VulkanClientCheck.hexPoint(session, destination, false);
+                if (point == null) { throw new AssertionError("Lost the planned destination"); }
+                var metrics = session.window().metrics();
+                double x = (point.x + .5) / metrics.ratioX(), y = (point.y + .5) / metrics.ratioY();
+                session.input().button(x, y, Buttons.LEFT, GLFW_PRESS, GLFW_MOD_CONTROL);
+                session.input().button(x, y, Buttons.LEFT, GLFW_RELEASE, GLFW_MOD_CONTROL);
+                step = Step.RECALCULATE;
+            }
+            case RECALCULATE -> {
+                if (plan.cost() != 1 || !destination.equals(plan.destination())) { break; }
+                VulkanClientCheck.button(session, "dock-undo");
+                step = Step.UNDO;
+            }
+            case UNDO -> {
+                if (plan.cost() != 2 || plan.facing() != facing || !destination.equals(plan.destination())) { break; }
+                System.out.println("Verified stand, hover, waypoint facing, Ctrl+click and Undo");
                 VulkanClientCheck.button(session, "dock-clear-route");
                 step = Step.CLEAR;
             }
@@ -450,7 +471,7 @@ final class VulkanMovementCheck {
     }
 
     private static void hoverFacing(VulkanBoardSession session, int side) {
-        var point = VulkanClientCheck.visibleButton(session, "move-confirm-facing-" + side);
+        var point = VulkanClientCheck.visibleButton(session, "movement-facing-" + side);
         if (point == null) { throw new AssertionError("Missing facing " + side); }
         var metrics = session.window().metrics();
         session.input().move(point.x / metrics.ratioX(), point.y / metrics.ratioY());

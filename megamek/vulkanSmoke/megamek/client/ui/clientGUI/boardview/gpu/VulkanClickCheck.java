@@ -81,17 +81,17 @@ final class VulkanClickCheck {
             var state = new GpuHudState(timeline.history);
             var clicks = new GpuBoardClicks(source, state);
             clicks.update(idle, false);
-            clicks.leftClick(idle, hover.coords(), hover.entityId(), 0, hover.pointedZ(), false);
+            clicks.leftClick(idle, hover.coords(), hover.entityId(), 0, hover.pointedZ());
             if (state.focus() != id || idle.status().myTurn()) { throw new AssertionError("Missing local focus"); }
             clicks.update(turn, false);
             frames.glow(turn, state, true, actorImage);
             clicks.update(turn, true);
-            clicks.leftClick(turn, hover.coords(), hover.entityId(), 0, hover.pointedZ(), false);
+            clicks.leftClick(turn, hover.coords(), hover.entityId(), 0, hover.pointedZ());
             clicks.update(turn, false);
             VulkanUiCheck.onSwing(() -> {
                 if (!selected.isEmpty()) { throw new AssertionError("Sent a selection before the click " + selected); }
             });
-            clicks.leftClick(turn, hover.coords(), hover.entityId(), 0, hover.pointedZ(), false);
+            clicks.leftClick(turn, hover.coords(), hover.entityId(), 0, hover.pointedZ());
             VulkanUiCheck.onSwing(() -> {
                 if (!selected.equals(List.of(id))) {
                     throw new AssertionError("Expected one board selection " + selected);

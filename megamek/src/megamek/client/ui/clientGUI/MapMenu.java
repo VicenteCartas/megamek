@@ -853,7 +853,7 @@ public class MapMenu extends JPopupMenu {
             JMenuItem pin = contextJMenuItem(UnitActionType.PIN_MOVE, Entity.NONE, boardLocation,
                   Messages.getString("GpuBoard.hud.context.planPin"));
             pin.setEnabled(contextTools.canPin());
-            pin.setToolTipText(Messages.getString("GpuBoard.hud.mouse.ctrlClick"));
+            pin.setToolTipText(Messages.getString("GpuBoard.hud.mouse.leftClick"));
             menu.add(pin);
         }
 

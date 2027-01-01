@@ -473,6 +473,10 @@ final class GpuBoardLabels implements GpuHud.Component {
         boolean planned = scene != null && move.active() && move.planner() && move.destination() != null
               && !move.route().isEmpty() && move.route().getLast().boardId() == scene.boardId();
         List<GpuMovePlan.Step> shown = planned ? move.pins() : List.of();
+        // The destination already has a ghost and facing ring. Number it once the next leg starts.
+        if (!shown.isEmpty() && shown.getLast().equals(move.route().getLast())) {
+            shown = shown.subList(0, shown.size() - 1);
+        }
         GpuFlight flight = move.active() && scene != null ? move.traits().flight() : null;
         List<GpuFlight.Owed> ahead = flight != null && flight.space() != null ? flight.owed() : List.of();
         while (pinActors.size() < Math.max(shown.size(), ahead.size())) {

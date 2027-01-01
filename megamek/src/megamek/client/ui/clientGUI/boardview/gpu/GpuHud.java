@@ -302,8 +302,8 @@ final class GpuHud implements GpuBoardHud {
         waypoint = new GpuWaypointPopover(kit, source);
         nameplates = new GpuNameplates(kit, source, state);
         deployHeight = new GpuDeployHeight(source);
-        GpuDeployConfirm deployConfirm = new GpuDeployConfirm(kit, source, state, nameplates, deployHeight, camera);
-        GpuMoveConfirm moveConfirm = new GpuMoveConfirm(kit, source, state, camera, nameplates, deployHeight);
+        var deployFacing = new GpuDeploymentFacing(kit, source, state, nameplates, camera);
+        var movement = new GpuMovementOverlay(kit, source, state, camera, nameplates);
         targetCards = new GpuTargetCards(kit, source, state, contextMenu);
         losPanel = new GpuLosPanel(kit.ui, stage, source, camera);
         phaseHeader = new GpuPhaseHeader(kit);
@@ -345,9 +345,9 @@ final class GpuHud implements GpuBoardHud {
         arrivalCues = new GpuArrivalCues(kit, source, state);
         incomingCues = new GpuIncomingCues(kit, source, state);
         boardTags = new GpuBoardTags(kit, "board-tags");
-        routeRolls = new GpuBoardTags(kit, "route-rolls", moveConfirm);
+        routeRolls = new GpuBoardTags(kit, "route-rolls", movement);
         GpuAimDialog aim = new GpuAimDialog(kit, source, state, paperdolls);
-        List<Component> parts = new ArrayList<>(List.of(nameplates, deployConfirm, moveConfirm, boardLabels,
+        List<Component> parts = new ArrayList<>(List.of(nameplates, deployFacing, movement, boardLabels,
               targetCards, losPanel,
               phaseHeader,
               initiativeCard, conditionsCard, forces, unitCard, otherUnitCard, recordSheet, utilities,
@@ -368,7 +368,7 @@ final class GpuHud implements GpuBoardHud {
               slot(labels, nameplates.actor()), slot(labels, boardLabels.actor()), slot(labels, targetCards.actor()), slot(labels, losPanel.actor()),
               // Place movement checks after the nameplates so they can avoid this frame's labels.
               slot(labels, routeRolls.actor()),
-              slot(labels, deployConfirm.actor()), slot(labels, moveConfirm.actor()),
+              slot(labels, deployFacing.actor()), slot(labels, movement.actor()),
               slot(popover, hexTip.actor()), slot(popover, incomingCues.actor()), slot(popover, arrivalCues.actor()),
               slot(popover, unitCard.overlay()),
               slot(popover, otherUnitCard.overlay()),
@@ -1281,15 +1281,6 @@ final class GpuHud implements GpuBoardHud {
      * click takes the unit {@link #clickedUnit} gives.
      */
     void boardClick(Coords coords, int unitId, int button, int modifiers, int x, int y, float pointedZ) {
-        boardClick(coords, unitId, button, modifiers, x, y, pointedZ, false);
-    }
-
-    /**
-     * The click, which as the second of a double click ({@code doubleClick}) also sends what it did in the local turn:
-     * the unit it placed in deployment, the route it plotted in the movement planner.
-     */
-    void boardClick(Coords coords, int unitId, int button, int modifiers, int x, int y, float pointedZ,
-          boolean doubleClick) {
         if (inputs == null || inputs.dialog() != null || coords == null || inputs.frame().scene() == null) {
             return;
         }
@@ -1311,7 +1302,7 @@ final class GpuHud implements GpuBoardHud {
                 if (state.facingPreview != null && (modifiers & InputEvent.SHIFT_DOWN_MASK) != 0) {
                     state.shiftFacing = coords;
                 }
-                clicks.leftClick(inputs.frame(), coords, clicked, modifiers, pointedZ, doubleClick);
+                clicks.leftClick(inputs.frame(), coords, clicked, modifiers, pointedZ);
             }
         }
     }

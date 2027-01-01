@@ -119,6 +119,8 @@ final class VulkanDeploymentCheck {
                 }
                 VulkanClientCheck.capture(session, "client-deploy-preview");
                 facing = (int) ghost.get().location().facing();
+                // Both releases can arrive in one poll. Neither may submit the placement.
+                VulkanClientCheck.pickHex(session, first);
                 VulkanClientCheck.pickHex(session, first);
                 step = Step.PLACE;
             }
@@ -137,11 +139,11 @@ final class VulkanDeploymentCheck {
                 });
                 if (step == Step.PLACE) {
                     source.setHover(null);
-                    VulkanClientCheck.button(session, "deploy-confirm-clear");
+                    VulkanClientCheck.button(session, "dock-secondary");
                     step = Step.CLEAR;
                 } else {
                     facing = (current.facing() + 3) % 6;
-                    VulkanClientCheck.button(session, "deploy-confirm-facing-" + facing);
+                    VulkanClientCheck.button(session, "deployment-facing-" + facing);
                     step = Step.FACE;
                 }
             }
@@ -164,7 +166,7 @@ final class VulkanDeploymentCheck {
                 });
                 if (step == Step.FACE) {
                     facing = (current.facing() + 2) % 6;
-                    VulkanClientCheck.button(session, "deploy-confirm-facing-" + facing);
+                    VulkanClientCheck.button(session, "deployment-facing-" + facing);
                     step = Step.TURN;
                 } else if (step == Step.TURN) {
                     VulkanClientCheck.capture(session, "client-deploy");
@@ -174,9 +176,7 @@ final class VulkanDeploymentCheck {
                     cancelConfirm(session);
                     step = Step.SUBMIT;
                 } else {
-                    // The HUD press broke the previous click pair. Both releases must survive the next presentation.
-                    VulkanClientCheck.pick(session, actor);
-                    VulkanClientCheck.pick(session, actor);
+                    VulkanClientCheck.button(session, "dock-main");
                     step = Step.DONE;
                 }
             }
@@ -185,9 +185,9 @@ final class VulkanDeploymentCheck {
         return false;
     }
 
-    /** Drag off the actual Done chip. The next frame must still have the placed actor and no deployment packet. */
+    /** Drag off the dock button. The next frame must still have the placed actor and no deployment packet. */
     private void cancelConfirm(VulkanBoardSession session) {
-        var done = VulkanClientCheck.visibleButton(session, "deploy-confirm-done");
+        var done = VulkanClientCheck.visibleButton(session, "dock-main");
         var end = VulkanClientCheck.hexPoint(session, second, false);
         if (done == null || end == null) { throw new AssertionError("No exposed deployment control or hex"); }
         var size = session.window().metrics();
@@ -221,7 +221,7 @@ final class VulkanDeploymentCheck {
     }
 
     private void verifyEmpty(VulkanBoardSession session) throws IOException {
-        if (VulkanClientCheck.visibleButton(session, "deploy-confirm-done") != null) {
+        if (VulkanClientCheck.visibleButton(session, "dock-main") != null) {
             throw new AssertionError("Deploy enabled without a placement");
         }
         VulkanUiCheck.onSwing(() -> {

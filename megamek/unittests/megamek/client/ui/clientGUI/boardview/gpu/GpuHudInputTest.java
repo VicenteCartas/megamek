@@ -773,7 +773,7 @@ class GpuHudInputTest {
               actor, ready, foe, GpuHudFixtures.unit(THIRD, OWN, false, false));
         update(moving, GpuHudFixtures.panels(GpuHudFixtures.move(true, List.of()), GpuPhysicalOptions.Snapshot.EMPTY), null);
         click(GpuHudFixtures.HEX, Entity.NONE, CTRL_DOWN_MASK);
-        verify(moves).planTo(GpuHudFixtures.HEX, 0, true, Float.NaN);
+        verify(moves).planClick(GpuHudFixtures.HEX, 0, true, Float.NaN);
         click(GpuHudFixtures.HEX, SECOND, 0);
         verify(source).selectUnit(SECOND);
         click(GpuHudFixtures.HEX, FOE, 0);
@@ -788,10 +788,10 @@ class GpuHudInputTest {
         // At the height the pointer shows, ser's decision of 2026-10-03), the terrain hit's world height.
         hud.boardClick(GpuHudFixtures.HEX, Entity.NONE, Buttons.LEFT, ALT_DOWN_MASK, 100, 100, 3.5f);
         verify(source).measure(GpuHudFixtures.HEX, ALT_DOWN_MASK, 3.5f);
-        // Ctrl on an own unit pins a waypoint in its hex instead of selecting it.
+        // Ctrl on an own unit recalculates to its hex instead of selecting it.
         update(moving, GpuHudFixtures.panels(GpuHudFixtures.move(true, List.of(STEP)), GpuPhysicalOptions.Snapshot.EMPTY), null);
         click(GpuHudFixtures.HEX, SECOND, CTRL_DOWN_MASK);
-        verify(moves, times(3)).planTo(GpuHudFixtures.HEX, 0, true, Float.NaN);
+        verify(moves, times(3)).planClick(GpuHudFixtures.HEX, 0, true, Float.NaN);
         verify(source, times(1)).selectUnit(anyInt());
 
         update(GpuHudFixtures.status(3, GamePhase.FIRING, true, GpuHudFixtures.FIRST, 1, actor, ready, foe, blip), GpuHudData.EMPTY, null);
@@ -920,7 +920,7 @@ class GpuHudInputTest {
             click(GpuHudFixtures.HEX, target, SHIFT_DOWN_MASK);
         }
         verify(moves, times(3)).faceToward(GpuHudFixtures.HEX, 0);
-        verify(moves, never()).planTo(any(), anyInt(), anyBoolean(), anyFloat());
+        verify(moves, never()).planClick(any(), anyInt(), anyBoolean(), anyFloat());
         verify(source, never()).selectUnit(anyInt());
         verify(source, never()).measure(any(), anyInt(), anyFloat());
     }
@@ -931,9 +931,9 @@ class GpuHudInputTest {
               GpuHudFixtures.panels(GpuHudFixtures.move(true, List.of()), GpuPhysicalOptions.Snapshot.EMPTY), null);
         float floor = 21 * BoardGeometry.level();
         hud.boardClick(GpuHudFixtures.HEX, Entity.NONE, Buttons.LEFT, 0, 100, 100, floor);
-        verify(moves).planTo(GpuHudFixtures.HEX, 0, false, floor);
+        verify(moves).planClick(GpuHudFixtures.HEX, 0, false, floor);
         hud.boardClick(GpuHudFixtures.HEX, Entity.NONE, Buttons.LEFT, CTRL_DOWN_MASK, 100, 100, floor);
-        verify(moves).planTo(GpuHudFixtures.HEX, 0, true, floor);
+        verify(moves).planClick(GpuHudFixtures.HEX, 0, true, floor);
     }
 
     /**
@@ -1011,7 +1011,7 @@ class GpuHudInputTest {
         verifyNoInteractions(moves);
         update(moving, GpuHudFixtures.panels(GpuHudFixtures.move(true, List.of()), GpuPhysicalOptions.Snapshot.EMPTY), null);
         click(GpuHudFixtures.HEX, Entity.NONE, 0);
-        verify(moves).planTo(GpuHudFixtures.HEX, 0, false, Float.NaN);
+        verify(moves).planClick(GpuHudFixtures.HEX, 0, false, Float.NaN);
     }
 
     /**
@@ -1317,7 +1317,7 @@ class GpuHudInputTest {
         draw(frame);
         assertTrue(shown(find("dock-mine-form")));
         click(GpuHudFixtures.HEX, Entity.NONE, 0);
-        verify(moves).planTo(GpuHudFixtures.HEX, 0, false, Float.NaN);
+        verify(moves).planClick(GpuHudFixtures.HEX, 0, false, Float.NaN);
         verify(moves, never()).layMine(anyInt(), anyInt());
         click(actor.position(), GpuHudFixtures.FIRST, 0);
         verify(moves).layMine(7, 0);

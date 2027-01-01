@@ -236,9 +236,12 @@ class GpuBoardLabelsTest {
             labels.show(scene, plan(route, List.of(), List.of(first)), view);
             assertPin(labels, 1, first);
             assertFalse(UiTestStage.shown(labels.root.findActor("pin-2")), "The undone pin's number is gone");
-            // A new pin elsewhere takes the free number at its own hex.
+            // A destination click pins the hex without covering the ghost with a number.
             labels.show(scene, plan(route, List.of(), List.of(first, third)), view);
             assertPin(labels, 1, first);
+            assertFalse(UiTestStage.shown(labels.root.findActor("pin-2")));
+            var extended = List.of(first, second, third, step(scene, third.coords().translated(1), 0));
+            labels.show(scene, plan(extended, List.of(), List.of(first, third)), view);
             assertPin(labels, 2, third);
             assertNull(labels.root.findActor("pin-3"));
             labels.hud.draw();
@@ -248,13 +251,13 @@ class GpuBoardLabelsTest {
 
             // Two pins in one hex on different floors each stand at their own.
             List<GpuMovePlan.Step> floors = List.of(step(scene, first.coords(), 1), step(scene, first.coords(), 2));
-            labels.show(scene, plan(floors, List.of(), floors), view);
+            labels.show(scene, plan(List.of(floors.getFirst(), floors.getLast(), second), List.of(), floors), view);
             assertPin(labels, 1, floors.get(0));
             assertPin(labels, 2, floors.get(1));
 
             // The Tactical View's larger discs sit on the same points of the route.
             labels.camera.setTactical(true, scene);
-            labels.show(scene, plan(route, List.of(), List.of(first, third)), view(true, Entity.NONE, Map.of()));
+            labels.show(scene, plan(extended, List.of(), List.of(first, third)), view(true, Entity.NONE, Map.of()));
             assertPin(labels, 1, first);
             assertPin(labels, 2, third);
         });

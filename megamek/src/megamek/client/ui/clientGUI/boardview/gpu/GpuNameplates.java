@@ -312,8 +312,7 @@ final class GpuNameplates implements GpuHud.Component {
                 plate.tag(Look.CONTACT, hovered || !many ? text(SENSOR_CONTACT) : CONTACT_UNKNOWN, "", null,
                       "", "", Move.NONE, List.of());
             } else if (tag) {
-                // The unit placed in the local deployment turn keeps its full plate, so the Deploy pair standing on it
-                // (GpuDeployConfirm) does not jump as the pointer enters and leaves the unit.
+                // Keep the placed unit's plate stable as the pointer enters and leaves the unit.
                 boolean placed = status.myTurn() && status.phase().isDeployment() && unit.id() == status.actorId()
                       && unit.position() != null;
                 boolean expanded = (reading || placed) && !unit.destroyed();

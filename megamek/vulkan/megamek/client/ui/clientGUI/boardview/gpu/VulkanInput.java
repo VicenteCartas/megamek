@@ -44,8 +44,7 @@ final class VulkanInput implements AutoCloseable {
     private Vector3 carried;
     private GpuBoardClicks.Pick destination = GpuBoardClicks.Pick.NONE;
     private boolean widget, minimap, blocked, measuring, sampling;
-    // GLFW can deliver several releases in one poll. Pair them by release time, independent of presentation latency.
-    private record Click(double x, double y, int button, int modifiers, long releasedAt, boolean measuring,
+    private record Click(double x, double y, int button, int modifiers, boolean measuring,
           boolean sampling, GpuBots.Waypoint waypoint, Coords to) { }
     private final ArrayDeque<Click> pending = new ArrayDeque<>();
     private final EnumSet<KeyCommandBind> held = EnumSet.noneOf(KeyCommandBind.class);
@@ -165,11 +164,10 @@ final class VulkanInput implements AutoCloseable {
     }
 
     void button(double px, double py, int pressed, int action, int mods) {
-        long releasedAt = action == GLFW_RELEASE ? System.currentTimeMillis() : 0;
-        events.dispatch(() -> button(px, py, pressed, action, mods, releasedAt));
+        events.dispatch(() -> handleButton(px, py, pressed, action, mods));
     }
 
-    private void button(double px, double py, int pressed, int action, int mods, long releasedAt) {
+    private void handleButton(double px, double py, int pressed, int action, int mods) {
         if (blocked) { return; }
         if (pressed == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && canInterrupt()) {
             cancelPointer();
@@ -203,7 +201,7 @@ final class VulkanInput implements AutoCloseable {
             orbiting = BoardCameraControls.orbits(pressed, pressModifiers);
         } else if (action == GLFW_RELEASE && pressed == button) {
             if (stroke != null && (lastX != px || lastY != py)) { drag(px, py); }
-            up(px, py, pressed, releasedAt);
+            up(px, py, pressed);
             release();
         }
     }
@@ -265,7 +263,7 @@ final class VulkanInput implements AutoCloseable {
         }
     }
 
-    private void up(double x, double y, int code, long releasedAt) {
+    private void up(double x, double y, int code) {
         if (battle != null) {
             var size = battle.services.metrics();
             int px = (int) Math.floor(x * size.ratioX()), py = (int) Math.floor(y * size.ratioY());
@@ -274,9 +272,8 @@ final class VulkanInput implements AutoCloseable {
             if (dragged && waypoint != null) {
                 // A complete drag may arrive in one poll. Save its destination, then revalidate on presentation.
                 carry(size, x, y);
-                battle.hud.clicks.cancelClick();
                 if (destination.coords() != null) {
-                    pending.addLast(new Click(x, y, code, pressModifiers, releasedAt,
+                    pending.addLast(new Click(x, y, code, pressModifiers,
                           false, false, waypoint, destination.coords()));
                 }
                 return;
@@ -294,7 +291,7 @@ final class VulkanInput implements AutoCloseable {
             return;
         }
         if (dragged || code != GLFW_MOUSE_BUTTON_LEFT && (battle == null || code != GLFW_MOUSE_BUTTON_RIGHT)) { return; }
-        pending.addLast(new Click(x, y, code, pressModifiers, releasedAt, measuring, sampling, waypoint, null));
+        pending.addLast(new Click(x, y, code, pressModifiers, measuring, sampling, waypoint, null));
     }
 
     private boolean inGame() { return battle != null && battle.hud != null; }
@@ -619,7 +616,6 @@ final class VulkanInput implements AutoCloseable {
 
     void discardClick() {
         pending.clear();
-        if (inGame()) { battle.hud.clicks.cancelClick(); }
     }
 
     private void cancelGestures() {
@@ -700,27 +696,20 @@ final class VulkanInput implements AutoCloseable {
           Click click) {
         int x = host.metrics().pixelX(click.x()), y = host.metrics().pixelY(click.y());
         if (x < 0 || y < 0 || battle != null && battle.hit(x, y)) {
-            if (inGame()) { battle.hud.clicks.cancelClick(); }
             return;
         }
         if (inGame()) {
             if (click.waypoint() != null && !current(click.waypoint())) {
-                battle.hud.clicks.cancelClick();
                 return;
             }
             if (click.to() != null) {
-                battle.hud.clicks.cancelClick();
                 battle.hud.moveWaypoint(click.waypoint(), click.to());
                 return;
             }
             var picked = board.selection(x, y, host.width(), host.height());
-            boolean plain = click.button() == GLFW_MOUSE_BUTTON_LEFT
-                  && GpuBoardClicks.clickModifiers(frame, click.modifiers()) == 0;
-            boolean twice = battle.hud.clicks.doubleClick(picked.coords(), plain, frame.boardGeneration(),
-                  click.releasedAt());
             if (picked.coords() != null) {
                 battle.hud.boardClick(picked.coords(), picked.entityId(), click.button(), click.modifiers(), x, y,
-                      picked.pointedZ(), twice);
+                      picked.pointedZ());
             }
         } else if (click.sampling()) {
             var at = board.selection(x, y, host.width(), host.height()).coords();

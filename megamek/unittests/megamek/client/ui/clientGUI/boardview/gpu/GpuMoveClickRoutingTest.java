@@ -280,7 +280,7 @@ class GpuMoveClickRoutingTest {
         assertEquals(ARCHER, hud.state.inspected);
         assertEquals("[]", onSwing(() -> steps(moving.display.getPlannedMovement())));
 
-        // Ctrl pins a waypoint on a unit too: the rules cut the walk where it would enter the enemy Mek's hex.
+        // Ctrl recalculates even on a unit: the rules cut the walk where it would enter the enemy Mek's hex.
         click(archerHex, ARCHER, InputEvent.CTRL_DOWN_MASK, Float.NaN);
         assertWarning(mekStackingWarning(archerHex));
 
@@ -406,12 +406,31 @@ class GpuMoveClickRoutingTest {
         assertWarning(mekStackingWarning(reached));
     }
 
-    /**
-     * A double click plans the move as a click does and confirms it (MegaMek's Done sends it), running for a hex past
-     * the walk MP. One on a hex beyond the running MP, where the route stops short, sends nothing.
-     */
     @Test
-    void aDoubleClickPlansAndConfirmsTheMove() throws Exception {
+    void clicksKeepTheDetourUntilCtrlRecalculatesAndUndoRestoresIt() throws Exception {
+        Coords north = GpuMovementFixture.START.translated(0);
+        Coords east = GpuMovementFixture.START.translated(1);
+        selectAndMode(SAGITTAIRE, GpuMovePlan.Mode.AUTO);
+        click(north, Entity.NONE, 0, ground(north));
+        click(east, Entity.NONE, 0, ground(east));
+        var detour = snapshot();
+        assertEquals(List.of(north, east), detour.pins().stream().map(GpuMovePlan.Step::coords).toList());
+        assertEquals(4, detour.cost());
+        click(east, Entity.NONE, InputEvent.CTRL_DOWN_MASK, ground(east));
+        var direct = snapshot();
+        assertEquals(List.of(east), direct.pins().stream().map(GpuMovePlan.Step::coords).toList());
+        assertEquals(2, direct.cost());
+        moving.board.source.moves().undo();
+        assertEquals(detour.route(), snapshot().route());
+        assertEquals(detour.pins(), snapshot().pins());
+        moving.board.source.moves().clearOrWithdraw();
+        assertTrue(snapshot().route().isEmpty());
+        assertTrue(snapshot().pins().isEmpty());
+        verify(moving.client, never()).moveEntity(anyInt(), any());
+    }
+
+    @Test
+    void repeatedBoardClicksNeverSubmitEvenWhenTheMoveIsLegal() throws Exception {
         Coords far = GpuMovementFixture.START.translated(0, 8);
         Coords run = GpuMovementFixture.START.translated(0, 5);
         onSwing(() -> {
@@ -420,19 +439,11 @@ class GpuMoveClickRoutingTest {
             }
             return null;
         });
-        List<String> sent = new ArrayList<>();
-        doAnswer(call -> {
-            MovePath path = call.getArgument(1);
-            sent.add(call.getArgument(0) + "@" + path.getFinalCoords() + " " + path.getLastStepMovementType());
-            return null;
-        }).when(moving.client).moveEntity(anyInt(), any());
-
         selectAndMode(SAGITTAIRE, GpuMovePlan.Mode.AUTO);
         doubleClick(far, ground(far));
-        assertEquals(List.of(), sent, "the route stops short of the hex");
-
         doubleClick(run, ground(run));
-        assertEquals(List.of(SAGITTAIRE + "@" + run + " " + EntityMovementType.MOVE_RUN), sent);
+        assertPlanned(SAGITTAIRE, run, EntityMovementType.MOVE_RUN);
+        verify(moving.client, never()).moveEntity(anyInt(), any());
     }
 
     /**
@@ -539,12 +550,13 @@ class GpuMoveClickRoutingTest {
     }
 
     /**
-     * The hint line names the left click's gesture: plan move (a unit out of reach is selected or inspected) while
-     * planning, and the target choice in the charge and DFA gears.
+     * The hint line distinguishes waypoints, a single jump landing and target selection in charge and DFA gears.
      */
     @Test
     void theHintLineNamesPlanningAndTheTargetChoice() throws Exception {
         selectAndMode(SAGITTAIRE, GpuMovePlan.Mode.AUTO);
+        assertEquals(UiKit.text("GpuBoard.hud.hint.addWaypoint"), hint());
+        selectAndMode(SAGITTAIRE, GpuMovePlan.Mode.JUMP);
         assertEquals(UiKit.text("GpuBoard.hud.hint.planMove"), hint());
         for (MoveCommand attack : List.of(MoveCommand.MOVE_CHARGE, MoveCommand.MOVE_DFA)) {
             selectAndMode(SAGITTAIRE, GpuMovePlan.Mode.AUTO);
@@ -656,12 +668,9 @@ class GpuMoveClickRoutingTest {
         settle();
     }
 
-    /** A 3D double click on a hex without a unit: the board input handler hands its second click over as one. */
     private void doubleClick(Coords coords, float pointedZ) throws Exception {
         click(coords, Entity.NONE, 0, pointedZ);
-        hudUpdate(null);
-        hud.boardClick(coords, Entity.NONE, Buttons.LEFT, 0, 100, 100, pointedZ, true);
-        settle();
+        click(coords, Entity.NONE, 0, pointedZ);
     }
 
     private void assertPlanned(int actor, Coords end, EntityMovementType type) throws Exception {

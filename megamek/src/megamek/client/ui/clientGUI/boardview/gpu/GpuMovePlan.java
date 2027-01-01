@@ -1021,34 +1021,26 @@ final class GpuMovePlan implements AutoCloseable {
     // Commands from the render thread. Each is posted through the source's input guard and runs only while the plan's unit
     // still moves in a planner gear in the local movement turn.
 
-    /** G6, G7: plots from the last pin to the hex; with {@code pin} the destination becomes a waypoint. */
+    private enum Plot { DRAFT, WAYPOINT, RECALCULATE }
+
+    /** Board clicks extend the plan. Ctrl replaces its waypoints; a jump always has a single landing hex. */
+    void planClick(Coords hex, int boardId, boolean recalculate, float pointedZ) {
+        command(md -> {
+            Plot action = md.getGear() == MovementDisplay.GEAR_JUMP ? Plot.DRAFT
+                  : recalculate ? Plot.RECALCULATE : Plot.WAYPOINT;
+            plot(md, hex, boardId, action, floorElevation(hex, boardId, pointedZ));
+        });
+    }
+
+    /** The hex menu can also plot an unpinned draft from the last waypoint. */
     void planTo(Coords hex, int boardId, boolean pin) {
         planTo(hex, boardId, pin, Float.NaN);
     }
 
     /** Plots to the picked building floor, when the pointer supplied a walkable surface height. */
     void planTo(Coords hex, int boardId, boolean pin, float pointedZ) {
-        command(md -> plot(md, hex, boardId, pin, floorElevation(hex, boardId, pointedZ)));
-    }
-
-    /**
-     * A double click's second half, after its {@link #planTo}: confirms the move as Confirm move does (MegaMek's Done)
-     * while the route ends legally on {@code hex}. A click that stopped short of it (beyond the MP, an occupied hex, a
-     * transport to mount) confirms nothing.
-     */
-    void confirmAt(Coords hex, int boardId) {
-        command(md -> {
-            MovePath path = md.getPlannedMovement();
-            if ((path.length() > base(path)) && hex.equals(path.getFinalCoords()) && (path.getFinalBoardId() == boardId)
-                  && path.isMoveLegal() && md.getButDone().isEnabled()) {
-                md.getButDone().doClick(0);
-            }
-        });
-    }
-
-    /** G7: pins the destination ("+ Waypoint"). */
-    void pinDestination() {
-        command(md -> keeping(md, () -> pin(md)));
+        command(md -> plot(md, hex, boardId, pin ? Plot.WAYPOINT : Plot.DRAFT,
+              floorElevation(hex, boardId, pointedZ)));
     }
 
     /**
@@ -2683,12 +2675,12 @@ final class GpuMovePlan implements AutoCloseable {
      * unloads that still apply where the route then ends ({@link #keeping}). While a unit's hex beside the carrier is
      * picked, the click picks it instead.
      */
-    private void plot(MovementDisplay md, Coords hex, int boardId, boolean pin, @Nullable Integer elevation) {
+    private void plot(MovementDisplay md, Coords hex, int boardId, Plot action, @Nullable Integer elevation) {
         if (unloading != Entity.NONE) {
             unloadAt(md, hex, boardId);
             return;
         }
-        keeping(md, () -> plotRoute(md, hex, boardId, pin, elevation));
+        keeping(md, () -> plotRoute(md, hex, boardId, action, elevation));
     }
 
     /**
@@ -2698,8 +2690,8 @@ final class GpuMovePlan implements AutoCloseable {
      * a unit the carrier can drive to and load ({@link GpuTransport#reachable}) only drives there: its Load chip
      * loads it, as for a unit already beside the carrier.
      */
-    private void plotRoute(MovementDisplay md, Coords hex, int boardId, boolean pin, @Nullable Integer elevation) {
-        if (pin && (md.getGear() == MovementDisplay.GEAR_JUMP)) {
+    private void plotRoute(MovementDisplay md, Coords hex, int boardId, Plot action, @Nullable Integer elevation) {
+        if (action == Plot.WAYPOINT && md.getGear() == MovementDisplay.GEAR_JUMP) {
             toast(md, "GpuBoard.hud.move.jumpSingleHex");
             return;
         }
@@ -2715,12 +2707,20 @@ final class GpuMovePlan implements AutoCloseable {
             md.enter();
         }
         MovePath path = md.getPlannedMovement();
+        Entry before = entry(md);
+        if (action == Plot.RECALCULATE) {
+            // A command outside the planner (e.g. raising elevation) owns the first pin. Keep that prefix.
+            pins = external && !pins.isEmpty() ? List.of(pins.getFirst()) : List.of();
+        }
         int anchor = anchor(path);
-        if (!pin && hex.equals(position(path, anchor)) && (boardId == board(path, anchor))
+        if (hex.equals(position(path, anchor)) && (boardId == board(path, anchor))
               && (elevation == null || elevation == elevation(path, anchor))) {
+            if (action == Plot.RECALCULATE) {
+                md.truncateTo(anchor);
+                record(md, before);
+            }
             return;
         }
-        Entry before = entry(md);
         md.truncateTo(anchor);
         if (elevation != null && !path.contains(MoveStepType.JUMP_MEK_MECHANICAL_BOOSTER)) {
             MovePath start = md.getPlannedMovement();
@@ -2777,20 +2777,9 @@ final class GpuMovePlan implements AutoCloseable {
             } else {
                 toast(md, "GpuBoard.hud.move.notReachable", label(mode, vehicle).toUpperCase(Locale.ROOT));
             }
-        } else if (pin) {
+        } else if (action != Plot.DRAFT) {
             addPin(md, path);
         }
-        record(md, before);
-    }
-
-    /** G7: pins the destination when it moved and is not pinned already; a jump has no waypoints. */
-    private void pin(MovementDisplay md) {
-        if (md.getGear() == MovementDisplay.GEAR_JUMP) {
-            toast(md, "GpuBoard.hud.move.jumpSingleHex");
-            return;
-        }
-        Entry before = entry(md);
-        addPin(md, md.getPlannedMovement());
         record(md, before);
     }
 
@@ -2885,8 +2874,16 @@ final class GpuMovePlan implements AutoCloseable {
     /** Price and apply the same legal alternative. A new facing replaces the previous end turn, not the move. */
     private @Nullable MovePath facingPath(MovePath path, int facing, Mode mode, MovementDisplay.Envelope searched) {
         MovePath turned = path.clone();
-        // A stand's free turns anchor the next destination click, but another facing replaces them.
-        int keep = pins.isEmpty() ? base(path) : pins.getLast();
+        // A waypoint's facing anchors the next leg, but changing it replaces its own end turns.
+        int keep = base(path);
+        if (!pins.isEmpty()) {
+            int last = pins.getLast();
+            if (last < path.length() || (external && pins.size() == 1)) {
+                keep = last;
+            } else if (pins.size() > 1) {
+                keep = pins.get(pins.size() - 2);
+            }
+        }
         while (turned.length() > keep && TURN_STEPS.contains(turned.getLastStep().getType())) {
             turned.removeLastStep();
         }
