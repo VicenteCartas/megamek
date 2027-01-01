@@ -1702,7 +1702,8 @@ void main() {
     int at = cell.y * size.x + cell.x, plane = size.x * size.y;
     // Trust only what a frame before this one wrote. In one plane with this ground there can be another.
     ivec2 last = ivec2(gl_FragCoord.xy) + u_storeStep;
-    bool seen = keeps && last == clamp(last, ivec2(0), size - 1);
+    bool seen = keeps && last == clamp(last, ivec2(0), size - 1)
+          && (any(lessThan(ivec2(gl_FragCoord.xy), u_storeBare.xy)) || any(greaterThanEqual(ivec2(gl_FragCoord.xy), u_storeBare.zw)));
     uint joint = 2047u | tag << 22;
     if (seen) { kept.x = u_ground[at]; }
     keeps = keeps && kept.x != joint;
@@ -2255,7 +2256,7 @@ void main() {
         }
     }
 #endif
-    float ashen = 0.0;
+    float ashen = 0.0, charcoal = 0.0;
     // Only terrain and road coats receive ground marks. Use the continuous world gradients computed above
     // even at sparse tile boundaries, where adjacent fragments may sample different layers.
     if ((projected || coat) && (u_groundDamageSize.x > 0.0 || u_groundScorch.x > 0.0 || burned > 0.0)) {
@@ -2282,12 +2283,37 @@ void main() {
             scarMaterial(scar, slope * exposed, face, substrate, u_normalMaps, base.rgb, N, orm.r, orm.g);
             orm.b *= 1.0 - scar.r;
         }
-        vec2 scorch = groundScorches(world.xy) * exposed;
+        vec3 scorch = groundScorches(world.xy) * exposed;
+#ifdef SOIL_PASS
+        bool snowy = (flags & 4) != 0;
+#else
+        const bool snowy = false;
+#endif
 #ifdef SOIL_PASS
         // The scorch comes with the blast's front: until then this ground is not kept (VulkanGroundStore).
         if (shockReached(world.xy) < 1.0) { moving = true; }
 #endif
-        float severity = max(max(scorch.x, scorch.y), burned);
+        if (scorch.z > 0.0 && !snowy) {
+            // It fades out where a blast's scorch begins, and an authored one lies over it.
+            vec2 metres = world.xy / u_boardScale.z;
+            vec3 burnt = fuelBurnt(scorch.z * (1.0 - smoothstep(0.0, .05, scorch.x)), metres);
+            float grass = 0.0, meadow = 0.0, fine = 1.0 - smoothstep(.12, .40, max(length(wx.xy), length(wy.xy)) / u_boardScale.z);
+#ifdef SOIL_PASS
+            grass = remainingTurf;
+            meadow = dot(coverShares, vec4(equal(families, ivec4(0))) + vec4(equal(families, ivec4(int(TROPICAL_FAMILY)))));
+#endif
+            base.rgb = fuelCharred(base.rgb, burnt, grass, meadow, metres, fine);
+            // What is charred is loose: it swallows light and has no sheen.
+            orm.g = mix(orm.g, .97, .9 * burnt.x);
+            ashen = .8 * max(burnt.x, burnt.y * grass);
+            charcoal = burnt.x * max(grass, .5 * meadow);
+            orm.r *= 1.0 - .35 * charcoal;
+            scorch.z = 0.0;
+        }
+        // Snow melts, and what a nuclear blast would do away with is only charred. That lies over an authored scorch that is no
+        // deeper.
+        if (scorch.z >= scorch.y) { scorch.y = 0.0; } else { scorch.z = 0.0; }
+        float fuel = .3 * scorch.z, severity = max(max(scorch.x, scorch.y), max(burned, fuel));
         if (severity > 0.0) {
             float top = smoothstep(.35, .65, face.z);
             float height = .5, referenceRoughness = .28, ao = 1.0;
@@ -2324,8 +2350,9 @@ void main() {
                 detail = referenceFinish.ba;
             }
             Scorched deposit = scorched(severity, sites, referenceRoughness, height);
-            // A nuclear scorch is the strongest one here: no authored scorch or burn mark covers it.
-            if (scorch.x >= severity) {
+            // A blast's scorch is the strongest one here: no authored scorch or burn mark covers it.
+            if (max(scorch.x, fuel) >= severity) {
+                fuel = scorch.x < fuel ? fuel : 0.0;
                 vec4 strike = strikeAt(world.xy, u_boardScale.z);
                 // A slope towards the blast has burnt more, one behind a rise a little less.
                 // Bare rock shows its soot from the first.
@@ -2334,21 +2361,35 @@ void main() {
                 // The dust slides off a loose stone.
                 if (!coat) { level *= .4; }
 #endif
-                float share = clamp(scorch.x * (1.0 - (away > 0.0 ? .3 : .5) * away) + .12 * (1.0 - level) * smoothstep(0.0, .1, scorch.x), 0.0, 1.0);
+                float share = clamp(severity * (1.0 - (away > 0.0 ? .3 : .5) * away) + .12 * (1.0 - level) * smoothstep(0.0, .1, severity), 0.0, 1.0);
                 // Deep soot is all pores: hardly any sky gets into it. The height moves the patches on along a wall.
                 vec2 metres = (world.xy + world.z * vec2(.71, .53)) / u_boardScale.z;
-                float soot = struck(share, base.rgb, blastLay(strike, metres, scorch.x, level,
-                      max(length(wx.xy), length(wy.xy)) / u_boardScale.z), height, deposit);
+                vec2 lay = blastLay(strike, metres, fuel > 0.0 ? 0.0 : severity, level, max(length(wx.xy), length(wy.xy)) / u_boardScale.z);
+                vec3 clean = base.rgb;
+                if (fuel > 0.0) {
+                    // Burning fuel leaves patches of soot, thin enough for the hex lines to show, but no ash and no baked crust.
+                    share *= 1.0 + 2.2 * lay.x;
+                    lay = vec2(.34 * lay.x + .10 * fuel, -1.0);
+                    ao = 1.0;
+                    detail = vec2(.5);
+                }
+                float soot = struck(share, base.rgb, lay, height, deposit);
+                if (fuel > 0.0) {
+                    // Outwards ever more of the ground shows through.
+                    float thick = smoothstep(0.0, .22, share);
+                    base.rgb = mix(clean, base.rgb, thick);
+                    deposit.coverage *= thick;
+                }
                 ao *= 1.0 - .6 * soot;
                 charLight = sqrt(charLight);
-                orm.g = mix(orm.g, .95, smoothstep(0.0, .05, scorch.x));
+                orm.g = mix(orm.g, .95, smoothstep(0.0, .05, severity));
             }
             float amount = deposit.coverage;
             // The pale grey of the Moon's dust and the board's own tint, both laid on below, are not those of the ash.
 #ifdef SOIL_PASS
             lunar *= 1.0 - amount;
 #endif
-            if (scorch.x >= severity) { ashen = amount; }
+            if (max(scorch.x, fuel) >= severity) { ashen = amount; }
             base.rgb = mix(base.rgb, charLight * deposit.albedo, amount);
             orm.r = mix(orm.r, ao, amount);
             orm.g = sqrt(mix(orm.g * orm.g, deposit.roughness * deposit.roughness, amount));
@@ -2500,7 +2541,10 @@ void main() {
             gridWeight *= smoothstep(-.25 * u_levelHeight, 0.0, bankProfile.x * u_metre);
         }
 #endif
-        base.rgb *= mix(1.0, terrainGrid(world.xy / u_boardScale.x), gridWeight);
+        float grid = mix(1.0, terrainGrid(world.xy / u_boardScale.x), gridWeight);
+        base.rgb *= grid;
+        // On charred ground, which returns hardly more than a sheen, the line takes from that too.
+        orm.r *= mix(1.0, grid, .3 * charcoal);
 #ifdef CRUST_PASS
         vec3 ungraded = base.rgb;
 #endif

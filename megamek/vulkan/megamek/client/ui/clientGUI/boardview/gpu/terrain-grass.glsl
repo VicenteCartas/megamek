@@ -231,7 +231,7 @@ bool grassBlade(vec4 samplePoint, out vec3 position, out vec3 normal, out vec4 c
     float apart = tussock ? float(GRASS_ROOTS_PER_HEX) / GRASS_TUFT_BLADES : float(GRASS_ROOTS_PER_HEX) / GRASS_TILE_BLADES;
     uint seed = floatBitsToUint(root.x) ^ (floatBitsToUint(root.y) * 1664525u) ^ uint(place.rank);
     // Reject the whole rooted blade, not fragments of a swaying tip.
-    float scar = max(groundScarCover(groundDamageAt(root.xy)), scorchedGrass(root.xy));
+    float dried, scar = max(groundScarCover(groundDamageAt(root.xy)), scorchedGrass(root.xy, dried));
     if (scar > grassRandom(seed + 83u)) { return false; }
     vec2 slope = place.slope;
     // A lip's blades fan out within some 40 degrees of their heading down the bank; a tussock's head out from its centre.
@@ -442,6 +442,7 @@ bool grassBlade(vec4 samplePoint, out vec3 position, out vec3 normal, out vec4 c
         float closeUp = smoothstep(.65 * GRASS_FULL_PIXELS, 2.5 * GRASS_FULL_PIXELS, pixels);
         normal = normalize(normal + closeUp * (.32 * samplePoint.x * side + .16 * t * vec3(direction, 0.0)));
     }
+    color.rgb = mix(color.rgb, dot(color.rgb, vec3(.2126, .7152, .0722)) * STRAW, .92 * dried);
     color.rgb = mix(color.rgb, toLinear(vec3(.18, .14, .08)), scar * .75);
     v_coverData = vec2(wheat ? 1.0 : .25, t);
     v_coverRoot = vec3(root.xy / u_worldMetre, meadowBlade ? root.z / u_levelHeight : 0.0);

@@ -48,8 +48,6 @@ public final class VulkanLayerAtlas implements AutoCloseable {
         bytes = Math.multiplyExact(Math.multiplyExact(side, side), 4);
     }
 
-    private int uploads;
-
     public int capacity() { return offsets.length; }
 
     /** Release the previous image on frames that no longer display an overlay. */
@@ -57,9 +55,6 @@ public final class VulkanLayerAtlas implements AutoCloseable {
         var frame = slots.get(cmd);
         if (frame != null) { frame.retire(); }
     }
-
-    /** Counts the uploads, for whoever keeps something drawn with these layers. */
-    int uploads() { return uploads; }
 
     /** Borrowed until growth. Bind the current view only to a descriptor set whose previous use has retired. */
     VulkanImage image() { return image; }
@@ -81,7 +76,6 @@ public final class VulkanLayerAtlas implements AutoCloseable {
             slot.staging = VulkanBuffer.fit(gpu, slot.staging, reserved, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         }
         this.cmd = cmd;
-        uploads++;
         baseOnly = baseOnlyLayers;
         dirty.clear();
         used = 0;

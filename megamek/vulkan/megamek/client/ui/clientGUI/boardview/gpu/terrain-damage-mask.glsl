@@ -4,8 +4,8 @@ layout(binding=13) uniform sampler2DArray u_groundDamage;
 #define u_shockCount int(u_activeShocks)
 // SHOCKS
 
-// The directory texel of an 8 m tile: R and G name its image layer, B holds a nuclear blast's scorch, A the hex's
-// authored scorch (GpuGroundDamage.author).
+// The directory texel of an 8 m tile: R and the lower half of G name its image layer, the upper half of G holds how deep a
+// fuel-air round has burnt there, B a nuclear blast's scorch, A the hex's authored scorch (GpuGroundDamage).
 vec4 groundDamageEntry(ivec2 cell) {
     if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, ivec2(u_groundDamageGrid.yz)))) return vec4(0.0);
     int size = int(GROUND_DAMAGE_TILE);
@@ -13,27 +13,71 @@ vec4 groundDamageEntry(ivec2 cell) {
     return texelFetch(u_groundDamage, ivec3(address % size, (address / size) % size, address / (size * size)), 0);
 }
 
-// The scorch here, 0 to 1: x a nuclear blast's, y the hexes' authored one; bilinear between the tiles' centres, so its
-// 8 m tiles never show. A blast's flash singes the ground at once; its ash and soot come with the front (terrain-shocks.glsl).
-vec2 groundScorches(vec2 world) {
-    if (u_groundScorch.x <= 0.0) return vec2(0.0);
+vec3 scorchEntry(ivec2 cell) {
+    vec4 entry = groundDamageEntry(cell);
+    return vec3(entry.ba, float(int(entry.g * 255.0 + .5) >> 4) / 15.0);
+}
+
+// The scorch here, 0 to 1: x a nuclear blast's, y the hexes' authored one, z a fuel-air round's; bilinear between the tiles'
+// centres, so its 8 m tiles never show. A blast's flash singes the ground at once; its ash and soot come with the front (terrain-shocks.glsl).
+vec3 groundScorches(vec2 world) {
+    if (u_groundScorch.x <= 0.0) return vec3(0.0);
     vec2 position = vec2(world.x, -world.y) / u_groundDamageGrid.x - .5;
     ivec2 cell = ivec2(floor(position));
     vec2 f = position - vec2(cell);
-    vec2 near = mix(groundDamageEntry(cell).ba, groundDamageEntry(cell + ivec2(1, 0)).ba, f.x);
-    vec2 far = mix(groundDamageEntry(cell + ivec2(0, 1)).ba, groundDamageEntry(cell + ivec2(1, 1)).ba, f.x);
-    vec2 whole = mix(near, far, f.y);
-    return vec2(max(whole.x * shockReached(world), min(whole.x, .2)), whole.y);
+    vec3 near = mix(scorchEntry(cell), scorchEntry(cell + ivec2(1, 0)), f.x);
+    vec3 far = mix(scorchEntry(cell + ivec2(0, 1)), scorchEntry(cell + ivec2(1, 1)), f.x);
+    vec3 whole = mix(near, far, f.y);
+    return vec3(max(whole.x * shockReached(world), min(whole.x, .2)), whole.yz);
 }
 
-// The scorch that shows here: the stronger of a nuclear blast's and the authored one.
-float groundScorchAt(vec2 world) {
-    vec2 scorches = groundScorches(world);
-    return max(scorches.x, scorches.y);
+float biomeNoise(vec2 p); // terrain-hexes.glsl
+vec3 biomeNoiseGradient(vec2 p);
+
+// What a fuel-air round's fire has done where the directory says how deep it burnt: x how far the ground is charred, y how far
+// the heat has dried what grows there, z how black it is, each 0 to 1. Uneven at two to eight metres: black cores, thinner
+// places, a few islands that the fire has left out. Around the char, on the rim as in the islands, lie some three metres singed by
+// the heat: how many metres a place lies inside follows from the values of the noise there and their slopes.
+vec3 fuelBurnt(float depth, vec2 metres) {
+    if (depth <= 0.0) return vec3(0.0);
+    vec3 wide = biomeNoiseGradient(metres / 7.7 + 3.1), middle = biomeNoiseGradient(mat2(.8, -.6, .6, .8) * metres / 3.3 + 8.4);
+    vec3 left = biomeNoiseGradient(mat2(.6, .8, -.8, .6) * metres / 12.5 + 1.7);
+    float fray = .6 * biomeNoise(metres / 1.1 + 5.2) + .4 * biomeNoise(metres / .43 + 2.6) - .5;
+    float uneven = .48 * wide.x + .30 * middle.x - .39, starts = .55 * smoothstep(0.0, .15, depth);
+    float rim = (depth + starts * uneven - .19)
+          / length(vec3(.045 + .22 * max(uneven, 0.0), starts * vec2(.062 * length(wide.yz), .091 * length(middle.yz))));
+    float island = .48 + .22 * clamp((depth + .55 * uneven - .19) / max(1.0 - smoothstep(.65, 1.15, depth), .05), 0.0, 2.0);
+    island = (island - .60 * left.x - .24 * middle.x) / length(vec3(.030, .048 * length(left.yz), .073 * length(middle.yz)));
+    float inside = min(rim, island) + 2.0 * fray;
+    return vec3(smoothstep(-.6, .6, inside), smoothstep(-5.0, -.2, inside) * smoothstep(0.0, .05, depth),
+          smoothstep(.12, 1.0, .58 * depth + 2.4 * (uneven + .22 * fray)));
 }
 
-// Any authored or nuclear scorch clears grass, including the material's fading edge.
-float scorchedGrass(vec2 world) { return groundScorchAt(world) > 0.0 ? 1.0 : 0.0; }
+// Dry grass, for the brightness it had when green.
+const vec3 STRAW = vec3(2.10, 1.62, .74);
+
+// Burning fuel lasts for seconds: it blackens the ground that is there and leaves its grain and its relief. What grew (grass, the
+// share of it) turns to straw, then to brown and to charred tufts, with pale ash in the hottest places. Bare ground takes stains
+// of soot, more of them where grass burnt all around it (meadow). fine is how far tufts are larger than a pixel.
+vec3 fuelCharred(vec3 ground, vec3 burnt, float grass, float meadow, vec2 metres, float fine) {
+    float light = dot(ground, vec3(.2126, .7152, .0722));
+    vec3 dried = mix(ground, light * mix(STRAW, vec3(1.25, .88, .47), smoothstep(.80, 1.0, burnt.y)), .92 * burnt.y);
+    float tufts = mix(.5, .55 * biomeNoise(metres / .52 + 1.3) + .45 * biomeNoise(metres / .23 + 6.1), fine);
+    vec3 black = light * mix(vec3(.80, .60, .39), vec3(.20, .162, .118), burnt.z) * (.35 + 1.3 * tufts);
+    float ash = burnt.z * smoothstep(.45, .72, biomeNoise(metres / 4.6 + 4.4)) * smoothstep(.44, .72, .5 * tufts + .5 * biomeNoise(metres / 1.3 + 7.7));
+    black = mix(black, vec3(.26, .225, .170), .6 * ash);
+    float soot = burnt.x * mix(smoothstep(.10, 1.0, burnt.z + .5 * (tufts - .5)), .9, .8 * meadow);
+    vec3 stained = mix(ground, mix(ground, vec3(light), .5) * mix(vec3(.66, .56, .46), vec3(.095, .083, .068), burnt.z), .95 * soot);
+    return mix(stained, mix(dried, black, burnt.x), grass);
+}
+
+// How likely a blade is gone here. A blast's scorch and an authored one clear all of them, the material's fading edge included. A
+// fuel-air round's fire leaves black stubble, and around it dry blades.
+float scorchedGrass(vec2 world, out float dried) {
+    vec3 scorches = groundScorches(world), burnt = fuelBurnt(scorches.z, world / u_boardScale.z);
+    dried = burnt.y;
+    return max(scorches.x, scorches.y) > 0.0 ? 1.0 : .72 * burnt.x;
+}
 
 // One deposit evaluation for every land surface. Sculpt tops supply the authored reference maps; steep faces and
 // plants use their average sites, without a stretched map or extra samples. All palette values are linear reflectance.
@@ -182,7 +226,7 @@ vec4 groundDamageAt(vec2 world) {
     if (u_groundDamageSize.x <= 0.0) return vec4(0.0);
     vec2 position = vec2(world.x, -world.y) / u_groundDamageGrid.x;
     ivec2 bytes = ivec2(groundDamageEntry(ivec2(floor(position))).rg * 255.0 + .5);
-    int layer = bytes.x + bytes.y * 256;
+    int layer = bytes.x + (bytes.y & 15) * 256;
     if (layer == 0) return vec4(0.0);
     vec2 uv = (fract(position) * GROUND_DAMAGE_INNER + GROUND_DAMAGE_BORDER) / GROUND_DAMAGE_TILE;
 #ifdef GROUND_DAMAGE_FRAGMENT

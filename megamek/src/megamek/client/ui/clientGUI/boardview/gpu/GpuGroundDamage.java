@@ -26,6 +26,7 @@ import megamek.common.board.Coords;
 import megamek.common.board.HexAppearance;
 import megamek.common.weapons.handlers.AreaEffectHelper;
 import megamek.logging.MMLogger;
+import org.megamek.render.math.BoundingBox;
 import org.megamek.render.math.MathUtils;
 import org.megamek.render.math.Vector2;
 import org.megamek.render.math.Vector3;
@@ -42,12 +43,12 @@ final class GpuGroundDamage {
     static final float AUTHORED_EDGE_METRES = 8;
     static final int STAMPS_PER_FRAME = 8;
     /**
-     * Texels the marks one frame paints may cover, at least one tile's worth: a few craters fit in a frame, while a
-     * large mark (a fuel-air round's charring, any area effect's) resumes tile by tile over the next frames.
+     * Texels the marks one frame paints may cover, to within a row: a few small marks fit in a frame, while a large one
+     * resumes over the next frames.
      */
-    static final int STAMP_TEXELS_PER_FRAME = 120_000;
-    /** A frame whose mark painting takes longer than this is logged. */
-    private static final long SLOW_STAMPING_MILLIS = 20;
+    static final int STAMP_TEXELS_PER_FRAME = 60_000;
+    /** A frame stops painting marks after this long: the first ones of a game run code that is not compiled yet. */
+    private static final long STAMPING_NANOS = 6_000_000;
     private static final int MAX_PENDING_STAMPS = 256;
     private static final int MAX_EVENTS = UnitPlayback.MAX_PENDING_EVENTS * 2;
     /** An area effect marks every hex in its radius: one attack may leave as many marks as can wait. */
@@ -74,14 +75,6 @@ final class GpuGroundDamage {
 
         boolean cut() { return this == LASER || this == PPC || this == BALLISTIC; }
     }
-
-    /**
-     * A fuel-air round's charring of each 30 m hex in its radius: its soft edge reaches most of the hex. Kept to 9 m,
-     * as one mark is painted in one frame and a 13 m mark took about 45 ms.
-     */
-    static final float FUEL_AIR_CHAR_METRES = 9;
-    /** The ring damage at which fuel-air charring is darkest: a Sniper's or an Arrow IV's target hex. */
-    static final float FUEL_AIR_DARKEST_DAMAGE = 20;
 
     /** The damage at which an artillery crater keeps the size every blast crater has: a Sniper's. */
     static final float ARTILLERY_CRATER_DAMAGE = 20;
@@ -146,9 +139,6 @@ final class GpuGroundDamage {
         float radius(Style style) {
             // Zero-damage weapons still leave a visible scar; the captured game value stays unchanged.
             float damage = shot == null ? cut() ? 5 : 1 : (float) Math.max(1, shot.damagePerHit());
-            if ((style == Style.BURN) && fuelAir()) {
-                return BoardRelief.metres(FUEL_AIR_CHAR_METRES);
-            }
             if (style == Style.SHELL) {
                 // An artillery crater, and the scorch marks in its rings, grow in step with damage as its blast does.
                 return BoardRelief.metres(blastCraterMetres(ARTILLERY_CRATER_DAMAGE) * damage / ARTILLERY_CRATER_DAMAGE);
@@ -170,16 +160,11 @@ final class GpuGroundDamage {
         }
 
         float strength() {
-            if (fuelAir()) {
-                // A fuel-air round chars its target hex black and its outer rings lighter, as its damage falls.
-                double damage = Math.max(0, shot.damagePerHit());
-                return Math.clamp(.4f + .6f * (float) damage / FUEL_AIR_DARKEST_DAMAGE, .4f, 1);
-            }
             // A readable burn, lighter than an opaque crater; damage changes the footprint only.
             return burn() ? .9f : 1;
         }
 
-        /** Whether the mark is a fuel-air round's charring of one hex in its radius. */
+        /** Whether the mark is a fuel-air round's charring of one hex in its radius ({@link #burn}). */
         boolean fuelAir() {
             return (shot != null) && shot.artillery() && shot.munitions().contains("M_FAE");
         }
@@ -194,8 +179,15 @@ final class GpuGroundDamage {
     private final Map<Style, CompletableFuture<BrushArt>> brushes = new EnumMap<>(Style.class);
     private record Stamp(int level, Vector3 point, float radius, float angle, Style style, int seed, float strength) { }
     private final ArrayDeque<Stamp> pending = new ArrayDeque<>();
-    /** The tile of the oldest waiting mark that painting resumes from: 0 until a mark spans frames. */
-    private int resumeTile;
+    /** Where painting the oldest waiting mark resumes, in rows of its tiles one after another: 0 until a mark spans frames. */
+    private int resume;
+    /**
+     * The part of the board whose marks changed since whoever keeps the drawn ground last asked, at any height the ground
+     * has there (VulkanMaterials#groundStore, which empties it).
+     */
+    final BoundingBox repainted = new BoundingBox().inf();
+    /** The ground's lowest and highest z on this board, a level to spare. */
+    private float lowest, highest;
     private BoardScene groundScene;
     private final Map<Integer, Tile> tiles = new HashMap<>();
     private final List<ByteBuffer> directory = new ArrayList<>();
@@ -207,6 +199,8 @@ final class GpuGroundDamage {
     private float tileWorldSize;
     private int marks;
     private boolean scorched;
+    /** Whether a fuel-air round has burnt the ground ({@link #burn}). */
+    private boolean burnt;
     /** The last nuclear blasts' scorches, the newest first: their ash lies in streaks away from their ground zeros. */
     private final List<Scorch> strikes = new ArrayList<>();
     /** Hexes an area round's blast reached ({@link #blast}); cleared with the marks themselves. */
@@ -231,6 +225,8 @@ final class GpuGroundDamage {
     private static final int SINGED = 51;
     /** Of 255: whatever keeps the heat off, dust and soot still cover the ground at least as far as this. */
     private static final int SHADED = 77;
+    /** How deep a fuel-air round burns the ground at most, all that its four bits of a directory texel hold, and in thin air. */
+    private static final int CHARRED = 15, CHARRED_THIN = 9;
     /** The share of a nuclear scorch that means no more than settled dust (terrain-damage-mask.glsl). */
     private static final float DUSTED = .06f;
     private int nextSurfaceKey = -1;
@@ -266,8 +262,8 @@ final class GpuGroundDamage {
     float width() { return worldWidth; }
     int marks() { return marks; }
 
-    /** Whether any scorch shows: a nuclear blast's or a hex's authored one ({@link HexAppearance#scorch}). */
-    boolean scorchShown() { return scorched || authoredAny; }
+    /** Whether any scorch shows: a nuclear blast's, a fuel-air round's or a hex's authored one ({@link HexAppearance#scorch}). */
+    boolean scorchShown() { return scorched || burnt || authoredAny; }
 
     /**
      * A presentation of the captured tiles with burnt decoration cleared. Reuse unchanged tile identities
@@ -489,10 +485,71 @@ final class GpuGroundDamage {
             }
         }
         scorched = true;
+        repaint(centreX - radius - tileWorldSize, centreY - radius - tileWorldSize, centreX + radius + tileWorldSize, centreY + radius + tileWorldSize);
         strikes.addFirst(blast);
-        if (strikes.size() > GpuArtilleryBlast.MAX_SHOCKS) { strikes.removeLast(); }
+        if (strikes.size() > GpuArtilleryBlast.MAX_SHOCKS) {
+            strikes.removeLast();
+            repaint(0, 0, worldWidth, worldHeight);
+        }
         scorchAge = 0;
         scorchRevision++;
+    }
+
+    /**
+     * A fuel-air round's fire burns for seconds over its whole blast area and leaves one patch there: charred in the
+     * middle, thinner outwards, with an uneven rim, and lighter in thin air. Each hex's mark burns the part of it in
+     * that hex. It has bits of its own in the directory, so that the shader can tell it from a nuclear blast's scorch
+     * (terrain-damage-mask.glsl).
+     */
+    private void burn(Impact impact, Coords at) {
+        var landing = GpuArtilleryBlast.landingHex(impact.shot(), impact.attack());
+        int rings = GpuArtilleryBlast.areaEffect(impact.attack().event.result().equipmentName(), impact.shot()).hexRadius();
+        int most = impact.shot().damagePerHit() < AreaEffectHelper.fuelAirRingDamage(rings, landing.distance(at)) ? CHARRED_THIN : CHARRED;
+        // It ends where the outermost hexes meet, before their own outline could cut it off.
+        float metre = BoardRelief.metres(1), radius = BoardGeometry.height() * (float) Math.sqrt(rings * rings + 1 / 3f);
+        scorch(at, (x, y, pixel) -> {
+            float within = 1 - Vector2.len(x - BoardGeometry.centerX(landing), y - BoardGeometry.centerY(landing)) / radius;
+            float uneven = .55f * BoardRelief.noise(x / metre / 40, y / metre / 40) + .45f * BoardRelief.noise(x / metre / 17, y / metre / 17) - .5f;
+            int depth = Math.round(most * BoardRelief.smooth(1.5f * within + 1.2f * uneven * Math.clamp(3 * within, 0, 1)));
+            return pixel & ~(15 << 20) | Math.max(pixel >>> 20 & 15, depth) << 20;
+        });
+        burnt = true;
+        marks++;
+    }
+
+    /** What becomes of the directory texel at a place in the world. */
+    private interface Scorching { int at(float x, float y, int pixel); }
+
+    /** Changes each directory texel whose centre lies in the hex. */
+    private void scorch(Coords coords, Scorching scorching) {
+        int pageSize = TILE_SIZE * TILE_SIZE;
+        float centreX = BoardGeometry.centerX(coords), centreY = -BoardGeometry.centerY(coords);
+        float halfWidth = BoardGeometry.width() * .5f, halfHeight = BoardGeometry.height() * .5f;
+        int firstX = Math.max(0, (int) Math.floor((centreX - halfWidth) / tileWorldSize));
+        int lastX = Math.min(tileColumns - 1, (int) Math.floor((centreX + halfWidth) / tileWorldSize));
+        int firstY = Math.max(0, (int) Math.floor((centreY - halfHeight) / tileWorldSize));
+        int lastY = Math.min(tileRows - 1, (int) Math.floor((centreY + halfHeight) / tileWorldSize));
+        for (int y = firstY; y <= lastY; y++) {
+            for (int x = firstX; x <= lastX; x++) {
+                float px = (x + .5f) * tileWorldSize, py = -(y + .5f) * tileWorldSize;
+                if (!BoardGeometry.contains(coords, px, py)) { continue; }
+                int key = y * tileColumns + x;
+                var page = directory.get(key / pageSize);
+                int address = key % pageSize * 4, pixel = page.getInt(address);
+                int next = scorching.at(px, py, pixel);
+                if (next == pixel) { continue; }
+                page.putInt(address, next);
+                dirtyDirectory.set(key / pageSize);
+                // The shader blends between the centres of neighbouring texels.
+                repaint((x - 1) * tileWorldSize, (y - 1) * tileWorldSize, (x + 2) * tileWorldSize, (y + 2) * tileWorldSize);
+            }
+        }
+    }
+
+    /** Notes a part of the board as {@link #repainted}, in world units from its upper left corner. */
+    private void repaint(float left, float top, float right, float bottom) {
+        float margin = BoardRelief.metres(1);
+        repainted.ext(left - margin, -bottom - margin, lowest).ext(right + margin, margin - top, highest);
     }
 
     /**
@@ -533,7 +590,7 @@ final class GpuGroundDamage {
     /** A Vulkan device supplies the maximum image array size for this board. */
     void update(BoardScene scene, int layerLimit) {
         if (layerLimit < 1) { throw new IllegalArgumentException("Invalid ground damage layer limit"); }
-        maxLayers = Math.min(1 << 16, layerLimit); // Two directory bytes hold the layer index.
+        maxLayers = Math.min(1 << 12, layerLimit); // Twelve bits of a directory texel hold the layer index.
         update(scene);
     }
 
@@ -562,10 +619,13 @@ final class GpuGroundDamage {
         if (directory.isEmpty() || scene.tiles() == authoredTiles) { return; }
         authoredTiles = scene.tiles();
         if (authored.length != columns * rows) { authored = new byte[columns * rows]; }
-        int pageSize = TILE_SIZE * TILE_SIZE;
         Set<Coords> changed = new HashSet<>();
         boolean any = false;
+        lowest = Float.POSITIVE_INFINITY;
+        highest = Float.NEGATIVE_INFINITY;
         for (BoardScene.Tile tile : scene.tiles()) {
+            lowest = Math.min(lowest, BoardGeometry.groundZ(tile) - BoardGeometry.level());
+            highest = Math.max(highest, (tile.elevation() + 1) * BoardGeometry.level());
             int value = Math.round(HexAppearance.scorch(tile.appearance()) * 255);
             any |= value > 0;
             int index = tile.coords().getY() * columns + tile.coords().getX();
@@ -578,28 +638,7 @@ final class GpuGroundDamage {
             }
         }
         // Publish every byte before sampling the field, so painting/erasing a group is independent of tile order.
-        for (Coords coords : changed) {
-            Vector3 centre = BoardGeometry.center(coords, 0);
-            float halfWidth = BoardGeometry.width() * .5f, halfHeight = BoardGeometry.height() * .5f;
-            int firstX = Math.max(0, (int) Math.floor((centre.x - halfWidth) / tileWorldSize));
-            int lastX = Math.min(tileColumns - 1, (int) Math.floor((centre.x + halfWidth) / tileWorldSize));
-            int firstY = Math.max(0, (int) Math.floor((-centre.y - halfHeight) / tileWorldSize));
-            int lastY = Math.min(tileRows - 1, (int) Math.floor((-centre.y + halfHeight) / tileWorldSize));
-            for (int y = firstY; y <= lastY; y++) {
-                for (int x = firstX; x <= lastX; x++) {
-                    float px = (x + .5f) * tileWorldSize, py = -(y + .5f) * tileWorldSize;
-                    if (!BoardGeometry.contains(coords, px, py)) { continue; }
-                    int value = authoredAt(px, py);
-                    int key = y * tileColumns + x;
-                    var page = directory.get(key / pageSize);
-                    int address = key % pageSize;
-                    int pixel = page.getInt(address * 4);
-                    if ((pixel & 255) == value) { continue; }
-                    page.putInt(address * 4, pixel & 0xFFFFFF00 | value);
-                    dirtyDirectory.set(key / pageSize);
-                }
-            }
-        }
+        for (Coords coords : changed) { scorch(coords, (x, y, pixel) -> pixel & 0xFFFFFF00 | authoredAt(x, y)); }
         authoredAny = any;
     }
 
@@ -675,12 +714,16 @@ final class GpuGroundDamage {
         var incoming = impact.incoming();
         // Only a gouge keeps the shot's direction; its brush turns a round mark.
         float angle = style.cut() ? MathUtils.atan2(incoming.y, incoming.x) : 0;
-        if (pending.size() >= MAX_PENDING_STAMPS) {
-            pending.removeFirst();
-            resumeTile = 0;
+        if (impact.fuelAir()) {
+            burn(impact, tile.coords());
+        } else {
+            if (pending.size() >= MAX_PENDING_STAMPS) {
+                pending.removeFirst();
+                resume = 0;
+            }
+            pending.addLast(new Stamp(tile.elevation(), stampAt.cpy(), impact.radius(style), angle, style, impact.seed(),
+                  impact.strength()));
         }
-        pending.addLast(new Stamp(tile.elevation(), stampAt.cpy(), impact.radius(style), angle, style, impact.seed(),
-              impact.strength()));
         if (isArtillery(impact) && !awaited.containsKey(impact.attack())) {
             // An area round's mark clears the dressing of the hex it lands on and, with it, of the rest of the round's
             // blast area. All of it goes with the round's first mark: every hex cleared later is another terrain to
@@ -877,7 +920,7 @@ final class GpuGroundDamage {
             int sample = filtered(image, (x * .5f + .5f) * image.width - .5f, (.5f - y * .5f) * image.height - .5f);
             // Undisturbed ground lies at half of the coverage; scale the height's distance from it.
             float coverage = sample >>> 24, level = coverage * .5f;
-            int height = Math.round(Math.clamp(level + ((sample & 255) - level) * relief, 0, coverage));
+            int height = Math.round(within(level + ((sample & 255) - level) * relief, coverage));
             return sample & 0xFFFFFF00 | height;
         }
     }
@@ -899,6 +942,10 @@ final class GpuGroundDamage {
     static void blend(Tile tile, int x, int y, int sample, float strength) {
         float alpha = (sample >>> 24) / 255f * strength;
         int index = y * TILE_SIZE + x, old = tile.texels().get(index), combined = 0;
+        if (old == 0 && strength == 1) {
+            tile.texels().put(index, sample);
+            return;
+        }
         for (int shift = 0; shift <= 24; shift += 8) {
             int value = Math.round((sample >>> shift & 255) * strength + (old >>> shift & 255) * (1 - alpha));
             combined |= Math.min(255, value) << shift;
@@ -907,17 +954,17 @@ final class GpuGroundDamage {
     }
 
     /**
-     * Paints a mark's tiles from {@link #resumeTile} on until {@code budget} texels are spent, and returns the texels
-     * spent. It leaves {@link #resumeTile} at the next tile, or at 0 once the mark is finished, so a frame costs at most
-     * about one budget and one tile however large an area effect's marks grow.
+     * Paints a mark's tiles from {@link #resume} on until {@code budget} texels are spent, and returns the texels
+     * spent. It leaves {@link #resume} at the next row, or at 0 once the mark is finished, so a frame costs at most
+     * about one budget however large an area effect's marks grow, and no more than a row after {@code end}.
      */
-    private int stamp(Stamp mark, int budget) {
+    private int stamp(Stamp mark, int budget, long end) {
         float density = TILE_INTERIOR / tileWorldSize;
         float cos = MathUtils.cos(mark.angle()), sin = MathUtils.sin(mark.angle());
         float radius = mark.radius();
         var brush = brush(mark.style(), radius, mark.strength(), mark.seed());
         if (brush == null) {
-            resumeTile = 0;
+            resume = 0;
             return 0;
         }
         int spent = 0;
@@ -927,18 +974,14 @@ final class GpuGroundDamage {
         float extentY = Math.abs(sin) * radius + Math.abs(cos) * halfHeight;
         var point = mark.point();
         // A brush magnified over the mask is sampled once per block of texels it spans: no detail is lost, and a
-        // fuel-air char's work drops by the square of its magnification.
+        // large mark's work drops by the square of its magnification.
         int step = Math.max(1, (int) (2 * radius * density / brush.image.width));
         BoardScene.Tile receiver = null;
         int[] range = tileRange(point, extentX, extentY);
         int index = 0;
         for (int ty = range[2]; ty <= range[3]; ty++) {
             for (int tx = range[0]; tx <= range[1]; tx++, index++) {
-                if (index < resumeTile) { continue; }
-                if (spent > 0 && spent >= budget) {
-                    resumeTile = index;
-                    return spent;
-                }
+                if ((index + 1) * TILE_SIZE <= resume) { continue; }
                 int key = ty * tileColumns + tx;
                 Tile tile = tiles.get(key);
                 float ox = tx * tileWorldSize, oy = ty * tileWorldSize;
@@ -946,39 +989,52 @@ final class GpuGroundDamage {
                 int x1 = Math.min(TILE_SIZE - 1, (int) Math.ceil((point.x + extentX - ox) * density) + TILE_BORDER);
                 int y0 = Math.max(0, (int) Math.floor((-point.y - extentY - oy) * density) + TILE_BORDER);
                 int y1 = Math.min(TILE_SIZE - 1, (int) Math.ceil((-point.y + extentY - oy) * density) + TILE_BORDER);
-                spent += Math.max(0, x1 - x0 + 1) * Math.max(0, y1 - y0 + 1);
                 // Blocks start on global texel positions so adjoining tiles have identical border samples.
                 int originX = tx * TILE_INTERIOR - TILE_BORDER, originY = ty * TILE_INTERIOR - TILE_BORDER;
-                for (int by = y0 - Math.floorMod(originY + y0, step); by <= y1; by += step) {
-                    for (int bx = x0 - Math.floorMod(originX + x0, step); bx <= x1; bx += step) {
-                        float wx = (originX + bx + step * .5f) / density;
-                        float wy = -(originY + by + step * .5f) / density;
-                        float px = wx - point.x, py = wy - point.y;
+                int top = Math.max(y0, resume - index * TILE_SIZE), left = x0 - Math.floorMod(originX + x0, step);
+                for (int by = top - Math.floorMod(originY + top, step); by <= y1; by += step) {
+                    if (spent > 0 && (spent >= budget || System.nanoTime() > end)) {
+                        resume = index * TILE_SIZE + Math.max(0, by);
+                        touch(tile, ox, oy);
+                        return spent;
+                    }
+                    spent += Math.max(0, x1 - x0 + 1) * step;
+                    float wy = -(originY + by + step * .5f) / density, py = wy - point.y;
+                    // A row that starts and ends in one hex lies in it.
+                    var first = BoardGeometry.tile(groundScene, (originX + left + step * .5f) / density, wy);
+                    boolean one = first != null && first == BoardGeometry.tile(groundScene, (originX + x1 + step * .5f) / density, wy);
+                    if (one) { receiver = first; }
+                    for (int bx = left; bx <= x1; bx += step) {
+                        float wx = (originX + bx + step * .5f) / density, px = wx - point.x;
                         float u = (px * cos + py * sin) / radius, v = (-px * sin + py * cos) / halfHeight;
                         int sample = brush.sample(u, v);
                         float alpha = (sample >>> 24) / 255f * mark.strength();
                         if (alpha < 1 / 255f) { continue; }
-                        if (receiver == null || !BoardGeometry.contains(receiver.coords(), wx, wy)) {
+                        if (!one && (receiver == null || !BoardGeometry.contains(receiver.coords(), wx, wy))) {
                             receiver = BoardGeometry.tile(groundScene, wx, wy);
                         }
                         if (receiver == null || receiver.elevation() != mark.level() || receiver.liquid().present() || receiver.frozen()) { continue; }
                         if (tile == null) {
                             if (layers() >= maxLayers) {
                                 LOGGER.warn("Ground scars exhausted the GPU's {} texture-array layers", maxLayers);
-                                resumeTile = 0;
+                                resume = 0;
                                 return spent;
                             }
                             tile = new Tile(layers(), blank());
                             tiles.put(key, tile);
                             int address = key % (TILE_SIZE * TILE_SIZE);
                             int layer = tile.layer();
-                            // The layer takes the red and green bytes; a nuclear scorch keeps its blue byte.
+                            // The layer takes the red byte and half of the green one; what is burnt there keeps the rest.
                             var page = directory.get(key / (TILE_SIZE * TILE_SIZE));
-                            int kept = page.getInt(address * 4) & 0xFFFF;
+                            int kept = page.getInt(address * 4) & 0xF0FFFF;
                             page.putInt(address * 4, (layer & 255) << 24 | (layer >>> 8) << 16 | kept);
                             dirtyDirectory.set(key / (TILE_SIZE * TILE_SIZE));
                         }
                         // Premultiplied coverage, luminance, glass and height; newer marks blend over older ones.
+                        if (step == 1) {
+                            blend(tile, bx, by, sample, mark.strength());
+                            continue;
+                        }
                         for (int y = Math.max(by, y0); y < Math.min(by + step, y1 + 1); y++) {
                             for (int x = Math.max(bx, x0); x < Math.min(bx + step, x1 + 1); x++) {
                                 blend(tile, x, y, sample, mark.strength());
@@ -986,11 +1042,17 @@ final class GpuGroundDamage {
                         }
                     }
                 }
-                if (tile != null) { dirty.add(tile); }
+                touch(tile, ox, oy);
             }
         }
-        resumeTile = 0;
+        resume = 0;
         return spent;
+    }
+
+    private void touch(@Nullable Tile tile, float left, float top) {
+        if (tile == null) { return; }
+        dirty.add(tile);
+        repaint(left, top, left + tileWorldSize, top + tileWorldSize);
     }
 
     /** The first and last tile columns and rows a mark of these extents about {@code point} reaches, borders included. */
@@ -1083,11 +1145,12 @@ final class GpuGroundDamage {
     private static int filtered(Mask mask, float x, float y) {
         int width = mask.width, height = mask.height;
         int[] image = mask.texels;
-        x = Math.clamp(x, 0, width - 1);
-        y = Math.clamp(y, 0, height - 1);
+        x = within(x, width - 1);
+        y = within(y, height - 1);
         int x0 = (int) x, y0 = (int) y;
         int x1 = Math.min(x0 + 1, width - 1), y1 = Math.min(y0 + 1, height - 1);
         int a = image[y0 * width + x0], b = image[y0 * width + x1], c = image[y1 * width + x0], d = image[y1 * width + x1];
+        if ((a | b | c | d) == 0) { return 0; }
         int result = 0;
         for (int shift = 0; shift <= 24; shift += 8) {
             result |= Math.round(MathUtils.lerp(MathUtils.lerp(a >>> shift & 255, b >>> shift & 255, x - x0),
@@ -1095,6 +1158,9 @@ final class GpuGroundDamage {
         }
         return result;
     }
+
+    /** Between 0 and {@code most}. Math.clamp took a third of the time of painting a mark. */
+    private static float within(float value, float most) { return value < 0 ? 0 : value > most ? most : value; }
 
     private static int channel(float value) { return Math.clamp(Math.round(value * 255), 0, 255); }
 
@@ -1105,21 +1171,16 @@ final class GpuGroundDamage {
         if (pending.isEmpty()) { return; }
         // Large salvos/instant playback must not rasterize every scar in one render frame. Retain newest arrivals
         // on overload; only compact stamp data waits here, never the attack's unit/model snapshots.
-        long start = System.nanoTime();
+        long end = System.nanoTime() + STAMPING_NANOS;
         int stamped = 0;
         int painted = 0;
-        while (stamped < STAMPS_PER_FRAME && !pending.isEmpty() && painted < STAMP_TEXELS_PER_FRAME) {
-            painted += stamp(pending.peekFirst(), STAMP_TEXELS_PER_FRAME - painted);
-            if (resumeTile == 0) {
+        while (stamped < STAMPS_PER_FRAME && !pending.isEmpty() && painted < STAMP_TEXELS_PER_FRAME && System.nanoTime() < end) {
+            painted += stamp(pending.peekFirst(), STAMP_TEXELS_PER_FRAME - painted, end);
+            if (resume == 0) {
                 pending.removeFirst();
                 marks++;
                 stamped++;
             }
-        }
-        long millis = (System.nanoTime() - start) / 1_000_000;
-        if (millis > SLOW_STAMPING_MILLIS) {
-            LOGGER.debug("[GroundDamage] painted {} marks ({} texels) in {} ms, {} waiting", stamped, painted, millis,
-                  pending.size());
         }
     }
 
@@ -1146,7 +1207,7 @@ final class GpuGroundDamage {
         brushes.clear();
         seen.clear();
         marks = 0;
-        scorched = false;
+        scorched = burnt = false;
         strikes.clear();
         blastedHexes.clear();
         awaited = Map.of();
@@ -1156,7 +1217,8 @@ final class GpuGroundDamage {
         scorchRevision++;
         authored = new byte[0]; authoredTiles = null; authoredAny = false;
         nextSurfaceKey = -1;
-        pending.clear(); resumeTile = 0; groundScene = null;
+        pending.clear(); resume = 0; groundScene = null;
+        repaint(0, 0, worldWidth, worldHeight);
         worldWidth = 0; worldHeight = 0; columns = 0; rows = 0;
     }
 }

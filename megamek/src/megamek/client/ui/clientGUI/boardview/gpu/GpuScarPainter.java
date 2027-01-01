@@ -113,6 +113,7 @@ final class GpuScarPainter {
             }
         }
         painted.forEach((key, written) -> { if (!written.isEmpty()) { damage.changed(tiles.get(key)); } });
+        damage.repainted.ext(impact.point(), 2 * radius);
     }
 
     private void raster(Key key, Vector3 a, Vector3 b, Vector3 c, Vector3 center, Vector3 along, Vector3 across,

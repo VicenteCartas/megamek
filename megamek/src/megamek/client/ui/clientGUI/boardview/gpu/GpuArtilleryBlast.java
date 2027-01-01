@@ -142,6 +142,12 @@ final class GpuArtilleryBlast {
      * lets the spreading cloud read as fuel before it goes up.
      */
     static final float FUEL_AIR_IGNITION_SECONDS = .5f;
+    /**
+     * When a fuel-air round burns the ground: from a moment after it lights, as the flames hide the ground by then, one
+     * hex after another from the middle on. A frame computes anew the ground that has just changed, all the hexes at once
+     * were half the picture.
+     */
+    static final float FUEL_AIR_CHAR_SECONDS = FUEL_AIR_IGNITION_SECONDS + .25f, FUEL_AIR_CHAR_STEP = .02f;
     /** How strongly a fuel-air blast draws in thin air, where it does half damage. */
     private static final float THIN_AIR_INTENSITY = .65f;
     /** The hex a fuel-air blast drawn without an attack, such as in the shader preview, is laid out around. */
@@ -1279,7 +1285,7 @@ final class GpuArtilleryBlast {
 
     /**
      * One piece for every hex a fuel-air round covers, the target hex and each ring out to {@code hexRadius}, at the
-     * hex's centre. Each lights at ignition and leaves its hex charred.
+     * hex's centre. Each lights at ignition and leaves its hex burnt.
      *
      * @param target the target hex, or {@code null} for a blast drawn without an attack, laid out around a fixed hex
      */
@@ -1291,7 +1297,7 @@ final class GpuArtilleryBlast {
             for (Coords hex : ring == 0 ? List.of(centre) : centre.allAtDistance(ring)) {
                 Vector3 hexCentre = BoardGeometry.center(hex, 0);
                 pieces.add(new Piece(hexCentre.x - origin.x, hexCentre.y - origin.y, ring, 0,
-                      FUEL_AIR_IGNITION_SECONDS, true));
+                      FUEL_AIR_CHAR_SECONDS + pieces.size() * FUEL_AIR_CHAR_STEP, true));
             }
         }
         return pieces;

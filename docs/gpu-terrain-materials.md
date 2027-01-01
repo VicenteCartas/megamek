@@ -468,10 +468,11 @@ shift of their neighbours (`BoardLandformMesh.unfold`). A few faces per board ca
 The editor's **Scorched ground** card stores one appearance on each hex: Singed
 (.15), Charred (.35), Ash (.62), or Glass (1). It changes neither terrain rules nor
 height. The sparse damage directory stores authored severity in A and nuclear
-severity in B. Authored severities feather across hex boundaries over roughly
+severity in B. The upper half of G holds how deep fuel-air rounds have charred the ground, the rest of R and G the
+layer of the marks. Authored severities feather across hex boundaries over roughly
 16 metres, written into the existing eight-metre directory cells when an edit
 changes the field. Equal neighbouring severities stay constant. Shading uses the
-stronger of authored and nuclear severity. Disabling combat scars does not hide authored scorch. Erasing
+stronger of authored and nuclear severity; burnt fuel lies over an authored scorch that is no deeper than its own. Disabling combat scars does not hide authored scorch. Erasing
 the appearance clears A without erasing combat history.
 
 Scorched hexes lose decorative props, traffic controls, all placed decals and ground scatter.
@@ -534,6 +535,25 @@ There is one appended material layer and one uniform, with no new sampler or
 shader variant. Zero severity leaves the original material unchanged. Scorched
 boards add four directory reads per receiving fragment, then four material samples
 on affected tops; performance is checked separately on Iris Xe.
+
+### What a fuel-air round leaves
+
+One burnt patch over its whole blast area, darkest in the middle and thinner outwards until the ground shows through, with an
+uneven rim. `GpuGroundDamage.burn()` writes how deep into the damage directory, hex by hex as the marks of the round land, from
+the distance to the landing hex and a noise fixed to the world: the hexes fit together whatever the order, and no texel is
+painted. They burn one after another under the flames (`FUEL_AIR_CHAR_STEP`), as each frame computes the ground anew that has
+just changed. In thin air it is lighter.
+
+The fire lasts for seconds: it darkens the ground's own material and leaves its grain and relief. `fuelBurnt()` in
+`terrain-damage-mask.glsl` tells how far the ground is charred, how far the heat has dried what grows there and how black it is,
+with black cores and thinner places at two to eight metres and islands the fire has left out; `fuelCharred()` turns that into
+colour. Along every border, round the islands too, grass becomes straw over a few metres, then brown, then charred tufts with
+some pale ash; the planted blades follow
+(`terrain-grass.glsl`): dry in the band, a quarter of them left as black stubble inside. Sand, rock and paving take stains of
+soot between which their own colour stays. Snow melts instead and shows dark wet ground with a ragged edge, drawn with `struck()`
+at a third of a strike's severity. The hex lines also take from the sheen of charred ground, or they would not show there. A
+fuel-air round does not count as a nuclear scorch: nothing smoulders, trees
+and walls keep their colour, and where a strike has burnt the ground deeper only the strike shows.
 
 ## Shores, ramps and support
 

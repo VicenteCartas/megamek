@@ -18,6 +18,7 @@ import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
 import org.lwjgl.system.MemoryStack;
+import org.megamek.render.math.BoundingBox;
 import org.lwjgl.vulkan.*;
 
 /** Albedo and material parameters in mipmapped arrays. Compatible draws share one descriptor set. */
@@ -63,11 +64,9 @@ public final class VulkanMaterials implements AutoCloseable {
     private static final int TINT_OFFSET = ENVIRONMENT_OFFSET + 4, PAN_OFFSET = TINT_OFFSET + 8;
     private static final int COVER_OFFSET = PAN_OFFSET + 4;
     private static final float[] UNOBSTRUCTED = new float[8];
-    private static final int STORE_WORDS = 8;
+    private static final int STORE_WORDS = 12;
     private VulkanGroundStore store;
     private VulkanBuffer noStore;
-    /** Uploads of the damage layers this frame draws with. */
-    private int uploads;
     private final VulkanDevice gpu;
     private final VulkanShadow shadow;
     private VulkanTransmission transmission;
@@ -669,7 +668,6 @@ public final class VulkanMaterials implements AutoCloseable {
         var image = atlas.image();
         current = slot(cmd, image);
         current.overlay = parameters;
-        uploads = atlas.uploads();
         // The header changes with the simulation. The optional directory is immutable until more pages are added.
         if (current.directory != directory) {
             int start = OVERLAY_FLOATS + relief.length;
@@ -831,30 +829,29 @@ public final class VulkanMaterials implements AutoCloseable {
     /**
      * Let the ground reuse what it computed at the same place, when nothing its material reads has changed since the last
      * frame. This list is the only judge of that; a new board has new materials and so a new store. The view is {@code held}
-     * but for a pan of whole pixels. Call after all other settings of the frame. True when this frame draws with the
-     * pipelines of the store, which must be {@code ready}.
+     * but for a pan of whole pixels. Marks on the ground are not in the list: new ones changed only the {@code repainted}
+     * part of the board, which is empty again after this. Call after all other settings of the frame. True when this frame
+     * draws with the pipelines of the store, which must be {@code ready}.
      */
     public boolean groundStore(VkCommandBuffer cmd, VulkanTarget target, boolean crust, float[] camera, float[] held, int panX, int panY,
-          boolean usable, boolean ready) {
+          boolean usable, boolean ready, BoundingBox repainted) {
         if (store == null) {
             store = new VulkanGroundStore(gpu, crust);
             noStore = new VulkanBuffer(gpu, 4 * Integer.BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
         }
         var board = current.board.mapped().asFloatBuffer();
-        var key = Arrays.copyOf(held, 55);
+        var key = Arrays.copyOf(held, 48);
         // The direction of the sun shades the ground's own relief.
         System.arraycopy(camera, 28, key, 13, 3);
         board.get(SURFACE_OFFSET, key, 16, 4).get(WAVE_OFFSET, key, 20, 4).get(TINT_OFFSET, key, 24, 8).get(COVER_OFFSET + 12, key, 32, 12);
         key[44] = board.get(REFLECTION_OFFSET + 2);
-        System.arraycopy(current.overlay, 16, key, 45, 3);
-        System.arraycopy(current.overlay, 20, key, 48, 3);
-        key[51] = uploads;
-        key[52] = filterLevel;
+        key[45] = filterLevel;
         // Target pixels of the held view, kept positive. The tag of a pixel repeats after four screens.
         int w = target.width(), h = target.height(), x = 1024 * w - panX, y = 1024 * h + panY;
-        key[53] = x / (3 * w);
-        key[54] = y / (3 * h);
-        boolean keeps = store.keeps(cmd, target, usable, ready, key, x, y);
+        key[46] = x / (3 * w);
+        key[47] = y / (3 * h);
+        boolean keeps = store.keeps(cmd, target, usable, ready, key, x, y, pixels(repainted, camera, w, h));
+        repainted.inf();
         var buffer = store.buffer() == null ? noStore : store.buffer();
         if (current.store != buffer) {
             current.store = buffer;
@@ -865,8 +862,26 @@ public final class VulkanMaterials implements AutoCloseable {
             }
         }
         current.board.mapped().asIntBuffer().position(parameterBytes / Integer.BYTES - STORE_WORDS)
-              .put(usable ? x : 0).put(y).put(w).put(h).put(store.stepX()).put(store.stepY()).put(store.current() ? 1 : 0);
+              .put(usable ? x : 0).put(y).put(w).put(h).put(store.stepX()).put(store.stepY()).put(store.current() ? 1 : 0)
+              .put(0).put(store.bare());
         return keeps;
+    }
+
+    /** The pixels that a part of the board covers in a parallel view, one to spare around them: from the first two to before the last two. */
+    private static int[] pixels(BoundingBox part, float[] camera, int width, int height) {
+        if (!part.isValid()) { return VulkanGroundStore.NONE; }
+        float x0 = width, y0 = height, x1 = 0, y1 = 0;
+        for (int i = 0; i < 8; i++) {
+            float x = (i & 1) == 0 ? part.min.x : part.max.x, y = (i & 2) == 0 ? part.min.y : part.max.y, z = (i & 4) == 0 ? part.min.z : part.max.z;
+            float px = (.5f + .5f * (camera[0] * x + camera[4] * y + camera[8] * z + camera[12])) * width;
+            float py = (.5f - .5f * (camera[1] * x + camera[5] * y + camera[9] * z + camera[13])) * height;
+            x0 = Math.min(x0, px);
+            y0 = Math.min(y0, py);
+            x1 = Math.max(x1, px);
+            y1 = Math.max(y1, py);
+        }
+        int left = Math.max(0, (int) x0 - 1), top = Math.max(0, (int) y0 - 1), right = Math.min(width, (int) x1 + 2), bottom = Math.min(height, (int) y1 + 2);
+        return left < right && top < bottom ? new int[] { left, top, right, bottom } : VulkanGroundStore.NONE;
     }
 
     private static void putLight(FloatBuffer target, float[] light, float vegetationPhase) {

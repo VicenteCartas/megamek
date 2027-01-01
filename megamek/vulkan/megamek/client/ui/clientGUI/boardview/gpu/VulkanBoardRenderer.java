@@ -880,7 +880,7 @@ final class VulkanBoardRenderer implements BiConsumer<VkCommandBuffer, VulkanTar
         if (!eid && section == null && cover != null && cover.storable() && depthFirst()) {
             // The editor cuts its sections with these passes. Without the depth of the pre-pass hidden ground would be stored too.
             cover.store(materials.groundStore(cmd, target, cover.hasCrust(), camera.camera, board.camera.held, board.camera.panX, board.camera.panY,
-                  cover.rounds() && !board.perspective() && printTile == null, cover.stores() && !board.camera.restless));
+                  cover.rounds() && !board.perspective() && printTile == null, cover.stores() && !board.camera.restless, damage.ground.repainted));
         }
         if (ice != null && !eid) {
             ice.materials.clearOverlay();

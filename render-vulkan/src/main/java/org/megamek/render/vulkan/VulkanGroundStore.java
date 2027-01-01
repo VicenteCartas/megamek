@@ -18,6 +18,9 @@ final class VulkanGroundStore implements AutoCloseable {
     private final int words;
     private float[] key = {};
     private int width, height, x, y, stepX, stepY;
+    /** The pixels emptied for this frame alone, from the first two to before the last two. */
+    private int[] bare = NONE;
+    static final int[] NONE = new int[4];
     private boolean fresh, current;
     private VulkanBuffer buffer;
 
@@ -33,15 +36,17 @@ final class VulkanGroundStore implements AutoCloseable {
      * Whether this frame draws the ground with the pipelines of the store. The first frame after a change of what the
      * material depends on, beside its place, does so without writing: the next one may differ again. A view that keeps
      * turning is not {@code ready}. The ordinary pipelines round the material to the same words, so that does not show.
+     * Where the ground alone changed, only the pixels that show that place are forgotten: {@code changed}, as {@link #bare}.
      */
-    boolean keeps(VkCommandBuffer cmd, VulkanTarget target, boolean usable, boolean ready, float[] next, int nextX, int nextY) {
+    boolean keeps(VkCommandBuffer cmd, VulkanTarget target, boolean usable, boolean ready, float[] next, int nextX, int nextY, int[] changed) {
         if (width != target.width() || height != target.height()) {
             // Whoever resized the target has waited for the frames that used it.
             close();
             width = target.width();
             height = target.height();
         }
-        boolean same = usable && Arrays.equals(key, next);
+        // What changed in a frame that does not read the store is not emptied there.
+        boolean same = usable && ready && Arrays.equals(key, next);
         fresh |= !same;
         key = next;
         stepX = nextX - x;
@@ -62,19 +67,30 @@ final class VulkanGroundStore implements AutoCloseable {
         }
         if (!usable || !ready) { return false; }
         current = same;
+        bare = NONE;
         if (!same) { return true; }
         try (var stack = MemoryStack.stackPush()) {
             var wait = VkMemoryBarrier.calloc(1, stack).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
                   .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, wait, null, null);
-            if (fresh) {
+            if (!fresh) { bare = changed; }
+            if (fresh || bare[2] > bare[0]) {
                 // A packed normal never has all its bits set.
-                vkCmdFillBuffer(cmd, buffer.handle(), 0, VK_WHOLE_SIZE, -1);
+                if (fresh) { vkCmdFillBuffer(cmd, buffer.handle(), 0, VK_WHOLE_SIZE, -1); }
+                // All words of a pixel: the shader tells two surfaces in one plane by them. The store wraps around its edges.
+                int first = (bare[0] + x) % width, wrapped = Math.max(0, first + bare[2] - bare[0] - width);
+                for (int row = bare[1]; row < bare[3]; row++) {
+                    for (int word = 0; word < words; word++) {
+                        long line = ((long) word * height + (row + y) % height) * width;
+                        vkCmdFillBuffer(cmd, buffer.handle(), (line + first) * Integer.BYTES, (bare[2] - bare[0] - wrapped) * Integer.BYTES, -1);
+                        if (wrapped > 0) { vkCmdFillBuffer(cmd, buffer.handle(), line * Integer.BYTES, wrapped * Integer.BYTES, -1); }
+                    }
+                }
                 wait.srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, wait, null, null);
+                if (fresh) { stepX = width; }
                 fresh = false;
-                stepX = width;
             }
         }
         return true;
@@ -87,6 +103,8 @@ final class VulkanGroundStore implements AutoCloseable {
     int stepX() { return stepX; }
 
     int stepY() { return stepY; }
+
+    int[] bare() { return bare; }
 
     @Override
     public void close() {

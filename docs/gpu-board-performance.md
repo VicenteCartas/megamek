@@ -739,9 +739,13 @@ neither gains nor loses. At Low it loses about 0.5 ms on the RTX 4070.
 
 - **Whether it still holds** is decided by `VulkanMaterials.groundStore` alone. The store starts anew when one of these changes: the view's
   direction or scale, the direction of the sun, normal maps, rock relief, ground layers, filtering, wave or blade detail, daylight, tints, wetness,
-  snow and the other cover values, the grid's shade, the settings and uploads of the ground damage, the target's size, a jump of half a picture, a
+  snow and the other cover values, the grid's shade, the target's size, a jump of half a picture, a
   pan beyond three. It does not see how deep the view stands: a parallel camera belongs outside the board, as `BoardCamera` places it.
-  A new board has a new store. A new input of the ground's material belongs in that list. A value that moves by itself sets `moving` in the
+  A new board has a new store. Marks on the ground empty only the pixels they
+  may have changed, in all words of a pixel: `GpuGroundDamage.repainted` is the part of the board that was painted since the last
+  frame, `groundStore` turns it into a rectangle of the screen, and the shader computes what lies in it (`u_storeBare`). Before 31
+  December each frame that painted a mark computed the whole ground again: a fuel-air round took 12 ms more graphics time in 88
+  frames at 4K on an RTX 4070 Laptop, now 1.5 ms more in 34. A new input of the ground's material belongs in that list. A value that moves by itself sets `moving` in the
   shader where it is read, and that pixel is computed in every frame. `VulkanGroundStoreCheck` fails, on plain ground and on lava, when a changed
   hex, a new crater, rain or the scorch behind a blast's front is missed, and when a picture changes as it is read back. It runs at High and Medium.
 - **The camera** (`BoardProjectionCamera.hold`): a view that turns or zooms is drawn exactly where it is, and so is the shake of an impact. From there

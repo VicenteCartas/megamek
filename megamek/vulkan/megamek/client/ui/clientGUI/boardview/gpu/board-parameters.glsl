@@ -92,6 +92,7 @@ layout(std140, binding=5) uniform Board {
     ivec4 u_store; // Pixel offset and size of the ground store. All zero where the material is not rounded for it.
     ivec2 u_storeStep; // How far the view went since the frame before.
     int u_storeKeeps; // Zero in the first frame after a change: it only computes.
+    ivec4 u_storeBare; // The pixels from .xy to before .zw were emptied for this frame.
 #endif
 };
 #ifdef SOIL_PASS
