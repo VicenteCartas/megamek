@@ -75,6 +75,7 @@ import megamek.common.compute.ComputeECM;
 import megamek.common.enums.GamePhase;
 import megamek.common.enums.MoveStepType;
 import megamek.common.equipment.EquipmentActivation;
+import megamek.common.equipment.GunEmplacement;
 import megamek.common.equipment.Minefield;
 import megamek.common.equipment.Mounted;
 import megamek.common.equipment.WeaponType;
@@ -503,11 +504,27 @@ public final class BoardClientState implements BoardGlyphContext, AutoCloseable 
     }
 
 
+    /** Any can be a bounded rectangle. Only omit the zone if it spans the entire board. */
+    public boolean showsDeploymentZone() {
+        if (en_Deployer == null) {
+            return false;
+        }
+        if (!game.getPhase().isDeployment() || en_Deployer.getStartingPos() != Board.START_ANY
+              || (en_Deployer instanceof GunEmplacement && Game.rulesManager.getRulesGame().deploysEmplacementsAsAssets())) {
+            // Emplacement assets use distance from enemy zones rather than their own starting rectangle.
+            return true;
+        }
+        Board board = getBoard();
+        return !board.isLegalDeployment(new Coords(0, 0), en_Deployer)
+              || !board.isLegalDeployment(new Coords(board.getWidth() - 1, board.getHeight() - 1), en_Deployer);
+    }
+
     /**
      * The selected deployer's border colours on {@code coords}, in painting order: yellow where it may deploy, cyan
-     * where only at a higher elevation, the warning colour where the hex is deadly; empty without a deployer.
+     * where only at a higher elevation, the warning colour where the hex is deadly. When {@code showZone} is false,
+     * keep only the exceptional hexes.
      */
-    public List<Color> deploymentColors(Coords coords) {
+    public List<Color> deploymentColors(Coords coords, boolean showZone) {
         Board board = game.getBoard(boardId);
         if (en_Deployer == null || !board.isLegalDeployment(coords, en_Deployer)) {
             return List.of();
@@ -538,6 +555,9 @@ public final class BoardClientState implements BoardGlyphContext, AutoCloseable 
                 colors.add(Color.cyan);
             }
         } else if (en_Deployer instanceof AbstractBuildingEntity) {
+            if (!showZone) {
+                return List.of();
+            }
             var deploymentHelper = new AllowedDeploymentHelper(en_Deployer, coords, board, board.getHex(coords), game);
             FacingOption facingOption = deploymentHelper.findAllowedFacings(0);
             if (facingOption != null && facingOption.hasValidFacings()) {
@@ -549,14 +569,17 @@ public final class BoardClientState implements BoardGlyphContext, AutoCloseable 
             return colors;
         }
 
-        if (!en_Deployer.isLocationProhibited(BoardLocation.of(coords, boardId)) && !boardProhibited) {
+        boolean prohibited = en_Deployer.isLocationProhibited(BoardLocation.of(coords, boardId));
+        boolean deadly = !prohibited && en_Deployer.isLocationDeadly(coords);
+        if (!prohibited && !boardProhibited) {
             // Draw hexes that are legal at lowest deployment elevation
             colors.add(Color.yellow);
         }
 
-        if (!en_Deployer.isLocationProhibited(BoardLocation.of(coords, boardId))
-              && en_Deployer.isLocationDeadly(coords)) {
+        if (deadly) {
             colors.add(GUIP.getWarningColor());
+        } else if (!showZone && colors.contains(Color.yellow)) {
+            return List.of();
         }
         return colors;
     }

@@ -691,6 +691,8 @@ Two board-space components are world meshes that `GpuBattleView` draws:
 contours (`BoardFiringGeometry`) with the camera-facing S/M/L letters. 
 The visual range (`TacticalMark.SensorRange`) and the deployment zones (`BoardDeploymentGeometry`) stand
 upright through `BoardRangeBorder` in the tactical capture, which `GpuTactical` lays flat in the Tactical View.
+During deployment, a full-board Any zone leaves the terrain untinted except for elevation-only and deadly hexes.
+Bounded Any zones and other deployment restrictions keep their tint and perimeter.
 MegaMek's movement envelope, the sensor ranges and the zones lie flat on their hex's plane; `GpuTactical` depth-tests
 those markings two levels nearer (`PLANE_SEE_THROUGH_LEVELS`), so that the slopes and rocks inside their hex never
 cover them while a hill in front of the hex still does.

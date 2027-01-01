@@ -427,11 +427,13 @@ final class BoardTacticalMarks {
 
     /** The selected deployer's legal hexes, which BoardDeploymentGeometry turns into its zone. */
     private static void deployment(BoardTacticalGraphics graphics, BoardClientState view) {
+        if (view.getDeployingEntity() == null) { return; }
         Board board = view.getBoard();
+        boolean showZone = view.showsDeploymentZone();
         for (int x = 0; x < board.getWidth(); x++) {
             for (int y = 0; y < board.getHeight(); y++) {
                 Coords coords = new Coords(x, y);
-                List<Color> colors = view.deploymentColors(coords);
+                List<Color> colors = view.deploymentColors(coords, showZone);
                 if (!colors.isEmpty()) {
                     hexes(graphics, List.of(coords), hex -> colors.forEach(color -> ring(hex, color, 1)));
                 }

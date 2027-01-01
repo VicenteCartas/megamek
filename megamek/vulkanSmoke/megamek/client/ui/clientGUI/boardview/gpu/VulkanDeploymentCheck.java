@@ -24,7 +24,7 @@ import megamek.common.units.Entity;
 
 /** Exercise a real deployment turn on the same local client and renderer as the movement check. */
 final class VulkanDeploymentCheck {
-    private enum Step { OUTSIDE, PREVIEW, PLACE, CLEAR, REPLACE, FACE, TURN, SHIFT, SUBMIT, DONE }
+    private enum Step { OUTSIDE, PREVIEW, ANY, PLACE, CLEAR, REPLACE, FACE, TURN, SHIFT, SUBMIT, DONE }
 
     private Step step = Step.OUTSIDE;
     private GpuBoardSource source;
@@ -119,6 +119,23 @@ final class VulkanDeploymentCheck {
                 }
                 VulkanClientCheck.capture(session, "client-deploy-preview");
                 facing = (int) ghost.get().location().facing();
+                VulkanUiCheck.onSwing(() -> {
+                    unit.setStartingAnyNWx(Entity.STARTING_ANY_NONE);
+                    unit.setStartingAnyNWy(Entity.STARTING_ANY_NONE);
+                    unit.setStartingAnySEx(Entity.STARTING_ANY_NONE);
+                    unit.setStartingAnySEy(Entity.STARTING_ANY_NONE);
+                    source.refresh();
+                });
+                step = Step.ANY;
+            }
+            case ANY -> {
+                verifyEmpty(session);
+                if (!BoardDeploymentGeometry.zoneFills(frame.scene()).isEmpty()
+                      || session.board().scene().units().stream().noneMatch(u -> u.id() == actor
+                            && first.equals(u.location().coords()) && UnitPlacement.placingPreview(u, status))) {
+                    throw new AssertionError("Unrestricted deployment must keep the preview without a zone");
+                }
+                VulkanClientCheck.capture(session, "client-deploy-any");
                 // Both releases can arrive in one poll. Neither may submit the placement.
                 VulkanClientCheck.pickHex(session, first);
                 VulkanClientCheck.pickHex(session, first);

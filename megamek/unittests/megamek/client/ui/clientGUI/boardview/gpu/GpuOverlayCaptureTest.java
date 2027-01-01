@@ -26,6 +26,7 @@ import megamek.common.SpecialHexDisplay;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.enums.GamePhase;
+import megamek.common.equipment.EquipmentType;
 import org.junit.jupiter.api.Test;
 
 class GpuOverlayCaptureTest {
@@ -88,6 +89,49 @@ class GpuOverlayCaptureTest {
     }
 
     @Test
+    void deploymentOmitsOnlyTheUnrestrictedAnyZone() throws Exception {
+        try (GpuBoardFixture fixture = GpuBoardFixture.create(board())) {
+            SwingUtilities.invokeAndWait(() -> {
+                fixture.game.setPhase(GamePhase.DEPLOYMENT);
+                fixture.entity.setDeployed(false);
+                fixture.player.setStartingPos(Board.START_ANY);
+                fixture.view.markDeploymentHexesFor(fixture.entity);
+                assertTrue(marks(fixture.view).fills().stream().noneMatch(BoardDeploymentGeometry::isZone));
+
+                fixture.player.setStartingAnyNWx(1);
+                assertEquals(6 * 6, marks(fixture.view).fills().stream().filter(BoardDeploymentGeometry::isZone).count(),
+                      "Inherit a player's partial Any bounds");
+                fixture.entity.setStartingPos(Board.START_ANY);
+                fixture.entity.setStartingAnySEx(6);
+                assertTrue(marks(fixture.view).fills().stream().noneMatch(BoardDeploymentGeometry::isZone),
+                      "A unit's full-board Any overrides the player's restriction");
+                fixture.entity.setStartingAnySEy(1);
+                assertEquals(7 * 2, marks(fixture.view).fills().stream().filter(BoardDeploymentGeometry::isZone).count(),
+                      "Keep an individual unit's restricted area");
+            });
+        }
+    }
+
+    @Test
+    void unrestrictedDeploymentStillWarnsAboutDeadlyWater() throws Exception {
+        Board board = board();
+        board.setHex(RETAINED, new Hex(0, "water:2", ""));
+        board.setHex(EDITED, new Hex(0, "impassable:1", ""));
+        try (GpuBoardFixture fixture = GpuBoardFixture.create(board)) {
+            SwingUtilities.invokeAndWait(() -> {
+                fixture.game.setPhase(GamePhase.DEPLOYMENT);
+                fixture.entity.setDeployed(false);
+                fixture.entity.setStructureType(EquipmentType.T_STRUCTURE_INDUSTRIAL);
+                fixture.view.markDeploymentHexesFor(fixture.entity);
+                var zones = marks(fixture.view).fills().stream().filter(BoardDeploymentGeometry::isZone).toList();
+                assertEquals(List.of(Color.YELLOW.getRGB(), GUIPreferences.getInstance().getWarningColor().getRGB()),
+                      zones.stream().map(BoardTactical.Fill::argb).toList());
+                assertPlanes(zones, List.of(RETAINED), BoardTactical.Playback.HIDE_DURING_MOVEMENT);
+            });
+        }
+    }
+
+    @Test
     void deploymentBordersRemainFloatingAtEveryClippedBoardEdge() throws Exception {
         try (GpuBoardFixture fixture = GpuBoardFixture.create(board())) {
             SwingUtilities.invokeAndWait(() -> {
@@ -96,20 +140,23 @@ class GpuOverlayCaptureTest {
                 var reference = new BoardTacticalGraphics();
                 try {
                     preferences.setShowMapSheets(false);
-                    fixture.player.setStartingPos(Board.START_ANY);
+                    fixture.player.setStartingPos(Board.START_EDGE);
+                    fixture.player.setStartWidth(1);
                     fixture.entity.setDeployed(false);
                     fixture.game.setPhase(GamePhase.DEPLOYMENT);
                     fixture.view.markDeploymentHexesFor(fixture.entity);
                     BoardTactical capture = marks(fixture.view);
                     List<BoardTactical.Fill> borders = capture.fills().stream()
                           .filter(fill -> fill.argb() == Color.YELLOW.getRGB()).toList();
-                    assertEquals(7 * 6, borders.size(), "The real deployment painter covers the whole legal board");
+                    assertEquals(22, borders.size(), "The deployment painter covers every hex of the outer ring");
                     reference.setClip(new Rectangle2D.Float(0, 0, (7 * .75f + .25f) * BoardGeometry.TILE_WIDTH,
                           6.5f * BoardGeometry.TILE_HEIGHT));
                     reference.setColor(Color.YELLOW);
+                    int index = 0;
                     for (int x = 0; x < 7; x++) {
                         for (int y = 0; y < 6; y++) {
-                            BoardTactical.Fill border = borders.get(x * 6 + y);
+                            if (x > 0 && x < 6 && y > 0 && y < 5) { continue; }
+                            BoardTactical.Fill border = borders.get(index++);
                             assertNotNull(border.border(), "Deployment metadata at " + x + "," + y);
                             assertNotNull(border.planeAnchor(), "Deployment stays flat, including column/row zero");
                             assertTrue(border.border().zone(), "Only the selected deployer's legal hexes form a zone");
@@ -125,6 +172,7 @@ class GpuOverlayCaptureTest {
                           "Floating metadata must preserve every original clipped XY contour and playback rule");
                     assertFresh(fixture.view, capture);
                     fixture.view.markDeploymentHexesFor(null);
+                    fixture.player.setStartingPos(Board.START_ANY);
                     fixture.view.setShowAllDeployment(true);
                     fixture.game.setPhase(GamePhase.SET_ARTILLERY_AUTO_HIT_HEXES);
                     BoardTactical allPlayers = marks(fixture.view);
